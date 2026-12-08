@@ -788,7 +788,10 @@ def run_cli(command: list, env: dict, prompt: str | None = None) -> int:
     """
     if prompt is None:
         return subprocess.call(command, env=env)
-    return subprocess.run(command, env=env, input=prompt, text=True, check=False).returncode
+    # The CLI reads its stdin as UTF-8 (the proxy already speaks UTF-8 to CLI backends);
+    # the console code page would reject a prompt that contains another script's letters.
+    return subprocess.run(command, env=env, input=prompt, text=True, encoding="utf-8",
+                          check=False).returncode
 
 
 def run_owned(args: list, env: dict, cwd: str, prompt: str = "", timeout: int = 120) -> dict:
@@ -1347,7 +1350,7 @@ def check_connection(provider: str, config: dict | None = None) -> int:
 def local_cli_command(claude: str, compat: bool = False) -> list:
     try:
         version = subprocess.run([claude, "--version"], capture_output=True, text=True, timeout=10, check=True,
-                          creationflags=_NO_WINDOW)
+                          encoding="utf-8", errors="replace", creationflags=_NO_WINDOW)
     except (OSError, subprocess.SubprocessError, ValueError):
         raise LocalStartupError("local_cli_version_check_failed") from None
     match = re.match(r"(\d+)\.(\d+)\.(\d+)", version.stdout.strip())

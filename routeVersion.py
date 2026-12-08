@@ -85,7 +85,8 @@ def _git(args, timeout: int | None = None) -> tuple[int | None, str, str]:
     """
     command = ["git", "-C", str(ROOT), *args]
     try:
-        completed = subprocess.run(command, capture_output=True, text=True, check=False,
+        completed = subprocess.run(command, capture_output=True, text=True, encoding="utf-8",
+                                   errors="replace", check=False,
                                    timeout=timeout or GIT_TIMEOUT_SECONDS,
                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                                    env={**os.environ, "GIT_TERMINAL_PROMPT": "0",

@@ -221,7 +221,8 @@ class StartupTests(unittest.TestCase):
     def test_real_fast_forward_against_local_remote(self):
         remote, writer, client = (self.root / name for name in ("remote.git", "writer", "client"))
         def git(*args):
-            result = subprocess.run(["git", *map(str, args)], capture_output=True, text=True,
+            result = subprocess.run(["git", *map(str, args)], capture_output=True,
+                                    encoding="utf-8", errors="replace",
                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=30,
                                     env={**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
             self.assertEqual(result.returncode, 0, result.stderr)

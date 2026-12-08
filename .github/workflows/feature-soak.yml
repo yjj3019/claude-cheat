@@ -1,0 +1,59 @@
+name: Feature soak
+
+# On demand, not on every pull request: the suite proves a feature works once, this
+# workflow repeats one exercise per feature so a flake that only shows up in the tenth
+# run of a Windows session becomes visible. tests/run_feature_soak.py owns the feature
+# list, so a new surface is added there, not here.
+on:
+  workflow_dispatch:
+    inputs:
+      iterations:
+        description: 'Repetitions per feature'
+        required: false
+        default: '10'
+
+permissions:
+  contents: read
+
+jobs:
+  soak:
+    name: Soak ${{ matrix.feature }}
+    runs-on: windows-2022
+    # The launcher feature runs real PowerShell installs; ten of them are the slowest job.
+    timeout-minutes: 120
+    env:
+      PYTHONPATH: '.;tests'
+    strategy:
+      fail-fast: false
+      max-parallel: 13
+      matrix:
+        feature:
+          - proxy-routing-streaming
+          - local-routing
+          - openrouter-gateway
+          - cli-handover
+          - prompt-cache-usage
+          - dashboard-ui
+          - dashboard-server
+          - settings-config
+          - usage-ledger
+          - blackbox-diagnostics
+          - launcher-install
+          - cli-provider
+          - meta-release
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+
+      - name: Repeat this feature
+        run: python -B tests/run_feature_soak.py --feature ${{ matrix.feature }} --iterations ${{ inputs.iterations }}
