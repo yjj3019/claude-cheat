@@ -11,6 +11,11 @@ on:
         description: 'Repetitions per feature'
         required: false
         default: '10'
+      utf8_console:
+        description: 'Run children with PYTHONIOENCODING=utf-8 (the console variant that found the code-page bug)'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -23,6 +28,7 @@ jobs:
     timeout-minutes: 120
     env:
       PYTHONPATH: '.;tests'
+      SOAK_UTF8_CONSOLE: ${{ inputs.utf8_console }}
     strategy:
       fail-fast: false
       max-parallel: 13

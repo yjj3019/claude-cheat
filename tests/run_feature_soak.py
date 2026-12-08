@@ -35,7 +35,9 @@ EXIT_INCOMPLETE = 3
 FEATURES = {
     "proxy-routing-streaming": {
         "note": "model routing, streaming frames, request lifecycle, retry and circuit breaker",
-        "simulation": ["tests/simulate.mjs"],
+        # The soak phase asserts resident-memory drift and the latency ring under sustained
+        # mixed traffic; the plain run already checks session growth once.
+        "simulation": ["tests/simulate.mjs", "--soak", "600"],
         "node": [
             "tests/claudeRouteProxy.test.mjs", "tests/claudeRouteShape.test.mjs",
             "tests/sseFraming.test.mjs", "tests/streaming.test.mjs",
@@ -143,6 +145,10 @@ def child_env():
     environment["PYTHONDONTWRITEBYTECODE"] = "1"
     # Live providers cost money; the soak never opts in.
     environment.pop("CLAUDE_CHEAT_LIVE", None)
+    # The console variant that found the code-page decoding bug: with this set, children
+    # write UTF-8 to a pipeline instead of the code page their parent decodes with.
+    if (os.environ.get("SOAK_UTF8_CONSOLE") or "").lower() in ("1", "true", "yes"):
+        environment["PYTHONIOENCODING"] = "utf-8"
     return environment
 
 
