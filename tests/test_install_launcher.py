@@ -336,7 +336,13 @@ if ($env:OPENCLAUDE_TEST_USERPATH -cne $initial) { throw 'reinstalled entry not 
                         if child.poll() is None:
                             child.kill()
                             child.communicate()
-                self.assertEqual(user_path.read_text(encoding="utf-8"), initial if arguments else initial + ";" + str(target))
+                # CI starts python from an 8.3 temp path ("RUNNER~1") while PowerShell
+                # canonicalises $PSScriptRoot, so compare the resolved directories, not the
+                # spelling of the path the installer happened to be invoked with.
+                entries = user_path.read_text(encoding="utf-8").split(";")
+                expected = [initial] if arguments else [initial, str(target)]
+                self.assertEqual([os.path.normcase(os.path.realpath(entry)) for entry in entries],
+                                 [os.path.normcase(os.path.realpath(entry)) for entry in expected])
                 self.assertEqual((target / ".openclaude-user-path").exists(), not arguments)
                 for name in FORWARDERS:
                     self.assertEqual((target / name).exists(), not arguments, name)

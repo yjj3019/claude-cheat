@@ -66,11 +66,18 @@ async function withTimeout(promise, timeoutMs, label) {
 
 // A late abort() on an already-aborted controller is a no-op, so a leaked attempt timer
 // cannot be observed through the signal; the timer registry itself is the only witness.
+//
+// The patch sees every timer in the process, including node's own HTTP client (undici
+// schedules a body timer when a response resumes). Those are not the proxy's to clear, so
+// each entry records where it came from and only the proxy's timers count.
+const PROXY_TIMER = /claudeRouteProxy\.mjs/;
+
 function trackTimers(t, delays) {
   const realSetTimeout = globalThis.setTimeout, realClearTimeout = globalThis.clearTimeout;
   const created = [];
   globalThis.setTimeout = function (callback, delay, ...args) {
-    const entry = { delay, cleared: false, fired: false, handle: null };
+    const entry = { delay, cleared: false, fired: false, handle: null,
+      owned: PROXY_TIMER.test(new Error().stack ?? '') };
     entry.handle = realSetTimeout.call(globalThis, (...callbackArgs) => {
       entry.fired = true;
       if (typeof callback === 'function') callback(...callbackArgs);
@@ -87,7 +94,7 @@ function trackTimers(t, delays) {
     globalThis.setTimeout = realSetTimeout;
     globalThis.clearTimeout = realClearTimeout;
   });
-  return () => created.filter(entry => delays.includes(entry.delay));
+  return () => created.filter(entry => entry.owned && delays.includes(entry.delay));
 }
 
 async function startProxy(t, config = {}) {

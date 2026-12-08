@@ -1,0 +1,6 @@
+# Tools that only the checks need.
+#
+# The product itself imports the standard library only, so running OpenClaude
+# requires Python and Node and nothing else. Keep this list short and pinned: an
+# unpinned analyzer turns a review into a coin flip.
+ruff==0.17.6

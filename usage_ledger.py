@@ -32,6 +32,22 @@ EVENT_KEYS = frozenset(("instance_id", "event_seq", "timestamp", "provider", "re
 # Schema v3 adds prompt-cache token fields; they stay optional so a v1/v2 producer
 # keeps ingesting unchanged, and NULL means "not reported by that producer".
 CACHE_KEYS = frozenset(("cache_read_tokens", "cache_creation_tokens"))
+# Events are kept long enough to compare a year over year, then retired. Without a bound the
+# ledger grows forever: every month of use adds rows that no report will ever read again.
+RETENTION_DAYS = 400
+PRUNE_INTERVAL_SECONDS = 24 * 60 * 60
+
+
+def retention_seconds():
+    """Retention window in seconds; a non-positive or invalid override disables pruning."""
+    raw = os.environ.get("ROUTE_LEDGER_RETENTION_DAYS", "")
+    try:
+        days = float(raw) if raw else float(RETENTION_DAYS)
+    except ValueError:
+        days = float(RETENTION_DAYS)
+    if not math.isfinite(days) or days <= 0:
+        return 0.0
+    return days * 86400.0
 
 
 class LedgerError(ValueError):
@@ -305,6 +321,7 @@ class UsageLedger:
             with db:
                 db.execute("BEGIN IMMEDIATE")
                 inserted, _ = self._insert_rows(db, rows)
+                self._prune(db)
             return {"inserted": inserted, "duplicates": len(rows) - inserted}
         except sqlite3.Error:
             raise LedgerError("storage_unavailable") from None
@@ -312,21 +329,62 @@ class UsageLedger:
             db.close()
 
     @staticmethod
+    def _prune(db, now=None):
+        """Retire events past the retention window at most once a day."""
+        seconds = retention_seconds()
+        if not seconds:
+            return 0
+        now = time.time() if now is None else now
+        last = db.execute("SELECT value FROM collector_state WHERE name='pruned_at'").fetchone()
+        try:
+            if last is not None and 0 <= now - float(last[0]) < PRUNE_INTERVAL_SECONDS:
+                return 0
+        except (TypeError, ValueError):
+            pass
+        removed = db.execute("DELETE FROM events WHERE timestamp < ?", (now - seconds,)).rowcount
+        db.execute("INSERT INTO collector_state(name,value) VALUES('pruned_at',?) "
+                   "ON CONFLICT(name) DO UPDATE SET value=excluded.value", (str(now),))
+        return removed
+
+    @staticmethod
     def _insert_rows(db, rows, *, skip_conflicts=False):
         inserted = conflicts = 0
+        # One lookup per (instance, chunk of sequences) instead of a SELECT per row: a
+        # 512-event batch used to cost ~1024 statements inside the write transaction.
+        grouped = {}
         for row in rows:
-            existing = db.execute("SELECT instance_id,event_seq,timestamp,provider,requested_model,reported_model,"
-                                  "usage_measured,input_tokens,output_tokens,status,elapsed_ms,event_version,"
-                                  "cache_read_tokens,cache_creation_tokens "
-                                  "FROM events WHERE instance_id=? AND event_seq=?", row[:2]).fetchone()
-            if existing is not None:
-                if tuple(existing) != tuple(row):
+            grouped.setdefault(row[0], []).append(row)
+        existing = {}
+        columns = ("instance_id,event_seq,timestamp,provider,requested_model,reported_model,"
+                   "usage_measured,input_tokens,output_tokens,status,elapsed_ms,event_version,"
+                   "cache_read_tokens,cache_creation_tokens")
+        for instance, group in grouped.items():
+            sequences = [row[1] for row in group]
+            for start in range(0, len(sequences), 900):
+                chunk = sequences[start:start + 900]
+                placeholders = ",".join("?" * len(chunk))
+                for record in db.execute(
+                        f"SELECT {columns} FROM events WHERE instance_id=? AND event_seq IN ({placeholders})",
+                        (instance, *chunk)):
+                    existing[(record[0], record[1])] = record
+        pending = []
+        seen = {}
+        for row in rows:
+            key = (row[0], row[1])
+            record = existing.get(key)
+            if record is None:
+                record = seen.get(key)
+            if record is not None:
+                if tuple(record) != tuple(row):
                     if not skip_conflicts:
                         raise LedgerError("event_conflict")
                     conflicts += 1
             else:
-                db.execute("INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", row)
-                inserted += 1
+                seen[key] = row
+                pending.append(row)
+        if pending:
+            db.executemany("INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", pending)
+            inserted = len(pending)
         return inserted, conflicts
 
     @staticmethod

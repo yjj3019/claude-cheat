@@ -268,6 +268,32 @@ test('redactDiagnostic round-trips common credential shapes in one pass (S3)', a
   assert.equal(body.includes('[redacted:api-key]'), true);
 });
 
+test('redactDiagnostic covers query strings and generic credential keys (R2)', () => {
+  const cases = [
+    ['GET https://gateway.local/v1/messages?key=dummy-query-key-012345&model=x', 'dummy-query-key-012345'],
+    ['{"api_key":"dummy-json-key-012345"}', 'dummy-json-key-012345'],
+    ['{"password":"dummy-json-password"}', 'dummy-json-password'],
+    ['Authorization: Basic ZHVtbXktYmFzaWMtMDEyMzQ1', 'ZHVtbXktYmFzaWMtMDEyMzQ1'],
+    ['proxy-authenticate: token=dummy-proxy-token-012345', 'dummy-proxy-token-012345'],
+  ];
+  for (const [line, secret] of cases) {
+    const scrubbed = redactDiagnostic(line);
+    assert.equal(scrubbed.includes(secret), false, `raw credential leaked: ${line}`);
+    assert.equal(scrubbed.includes('[redacted:provider-key]'), true, `nothing was redacted: ${line}`);
+  }
+  // Ordinary failure text must survive so a diagnostic still explains what happened.
+  const kept = redactDiagnostic('{"error":{"type":"invalid_request","message":"model not found"}}');
+  assert.equal(kept.includes('model not found'), true);
+});
+
+test('an oversized model id is rejected before it is forwarded or logged (R2)', async t => {
+  const { calls, request } = await fixture(t);
+  const response = await request(requestBody('claude-sonnet-' + '1'.repeat(400)));
+  assert.equal(response.status, 400);
+  assert.match(await response.text(), /Model id too long/);
+  assert.equal(calls.length, 0, 'a rejected id must not reach the upstream');
+});
+
 test('beta diagnostics show bounded feature identifiers and redact nonstandard or credential-like values', async t => {
   const log = t.mock.method(console, 'error', () => {});
   const features = ['test-feature-2026-10-21', 'private-value-marker', 'sk-secret-2026-10-21',

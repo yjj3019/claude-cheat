@@ -15,6 +15,7 @@ caller that only wants to render a badge.
 """
 from __future__ import annotations
 
+import atomicReplace
 import json
 import os
 import re
@@ -319,7 +320,7 @@ def _save_update_cache(data: dict) -> None:
         payload = {"version": UPDATE_CACHE_VERSION, "saved_at": _iso(_now()), "data": data}
         temporary = UPDATE_CACHE_FILE.with_suffix(UPDATE_CACHE_FILE.suffix + ".tmp")
         temporary.write_text(json.dumps(payload), encoding="utf-8")
-        os.replace(temporary, UPDATE_CACHE_FILE)
+        atomicReplace.replace(temporary, UPDATE_CACHE_FILE)
     except OSError:
         pass
 

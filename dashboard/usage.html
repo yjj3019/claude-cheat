@@ -1,0 +1,12 @@
+<section class="card" aria-labelledby="usage-title">
+  <header class="card-h"><div><h2 id="usage-title">사용량과 실행기</h2>
+  <p class="sub">일 · 주 · 월별 관측값과 실행기별 요청 상태</p></div></header>
+  <div class="card-b"><div class="provider-pick"><label for="usage-period">조회 단위</label>
+    <select id="usage-period" class="input"><option value="day">일별 · 최근 31일</option><option value="week">주별 · 최근 12주</option><option value="month">월별 · 최근 13개월</option></select>
+    <button class="btn" type="button" onclick="loadUsage()">새로고침</button></div>
+    <p class="hint" id="usage-status" role="status" aria-live="polite">사용량 확인 중…</p>
+    <details class="measurement-notes"><summary>수집 범위와 집계 기준</summary>
+    <p class="hint">새 수집 시작 이후의 프록시 관측값입니다. 주는 월요일에 시작하며 날짜는 이 컴퓨터의 시간대입니다. 기존 이력과 직접 실행한 Sonnet은 포함되지 않을 수 있습니다.</p>
+    <p class="hint">요청·토큰·대기·지연은 이 실행기에서 관측한 작업량입니다. 호스트 CPU·메모리는 OS 표본, 프록시 RSS는 인증된 세션별 프로세스 표본이며 공유 GPU·GPU 메모리는 측정하지 않습니다. 합계와 표본 범위는 아래 카드에 표시합니다.</p>
+    </details>
+  </div></section><div class="grid" id="usage-grid"></div>

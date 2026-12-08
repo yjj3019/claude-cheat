@@ -712,7 +712,7 @@ backend.generate(request('grok'))
             def spawn(*args, **kwargs):
                 process["child"] = real_popen(*args, **kwargs)
                 return process["child"]
-            def attach(pid):
+            def attach(pid, identity=None):
                 process["child"].wait(timeout=15)  # the fake CLI exits inside the attach window
                 return None
             with patch.object(backend.subprocess, "Popen", side_effect=spawn), \

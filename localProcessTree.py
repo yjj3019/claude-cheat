@@ -30,24 +30,31 @@ class _ProcessEntry32(ctypes.Structure):
                 ("dwFlags", wintypes.DWORD), ("szExeFile", wintypes.WCHAR * 260)]
 
 
+_KERNEL = None
+
+
 def _kernel():
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    for name, args, result in [
-        ("OpenProcess", [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD], wintypes.HANDLE),
-        ("CreateJobObjectW", [wintypes.LPVOID, wintypes.LPCWSTR], wintypes.HANDLE),
-        ("SetInformationJobObject", [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD], wintypes.BOOL),
-        ("AssignProcessToJobObject", [wintypes.HANDLE, wintypes.HANDLE], wintypes.BOOL),
-        ("WaitForSingleObject", [wintypes.HANDLE, wintypes.DWORD], wintypes.DWORD),
-        ("GetProcessTimes", [wintypes.HANDLE, ctypes.POINTER(wintypes.FILETIME), ctypes.POINTER(wintypes.FILETIME),
-                             ctypes.POINTER(wintypes.FILETIME), ctypes.POINTER(wintypes.FILETIME)], wintypes.BOOL),
-        ("CreateToolhelp32Snapshot", [wintypes.DWORD, wintypes.DWORD], wintypes.HANDLE),
-        ("Process32FirstW", [wintypes.HANDLE, ctypes.c_void_p], wintypes.BOOL),
-        ("Process32NextW", [wintypes.HANDLE, ctypes.c_void_p], wintypes.BOOL),
-        ("CloseHandle", [wintypes.HANDLE], wintypes.BOOL),
-    ]:
-        function = getattr(kernel, name)
-        function.argtypes, function.restype = args, result
-    return kernel
+    """Resolve kernel32 entry points once; a long takeover calls this every second."""
+    global _KERNEL
+    if _KERNEL is None:
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        for name, args, result in [
+            ("OpenProcess", [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD], wintypes.HANDLE),
+            ("CreateJobObjectW", [wintypes.LPVOID, wintypes.LPCWSTR], wintypes.HANDLE),
+            ("SetInformationJobObject", [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD], wintypes.BOOL),
+            ("AssignProcessToJobObject", [wintypes.HANDLE, wintypes.HANDLE], wintypes.BOOL),
+            ("WaitForSingleObject", [wintypes.HANDLE, wintypes.DWORD], wintypes.DWORD),
+            ("GetProcessTimes", [wintypes.HANDLE, ctypes.POINTER(wintypes.FILETIME), ctypes.POINTER(wintypes.FILETIME),
+                                 ctypes.POINTER(wintypes.FILETIME), ctypes.POINTER(wintypes.FILETIME)], wintypes.BOOL),
+            ("CreateToolhelp32Snapshot", [wintypes.DWORD, wintypes.DWORD], wintypes.HANDLE),
+            ("Process32FirstW", [wintypes.HANDLE, ctypes.c_void_p], wintypes.BOOL),
+            ("Process32NextW", [wintypes.HANDLE, ctypes.c_void_p], wintypes.BOOL),
+            ("CloseHandle", [wintypes.HANDLE], wintypes.BOOL),
+        ]:
+            function = getattr(kernel, name)
+            function.argtypes, function.restype = args, result
+        _KERNEL = kernel
+    return _KERNEL
 
 
 def process_alive(pid):
@@ -219,7 +226,13 @@ def ensure_windows_local_tree():
     except (ValueError, TypeError) as error:
         # Killing this guardian could kill its parent; the CLI entry point must exit instead.
         raise RuntimeError(f"Local process cleanup unavailable: {error}") from None
-    _guardian.stdout.close()
+    finally:
+        # Every outcome releases the pipe: a failed guardian is never reused, and a leaked
+        # handle keeps the child's stdout open for the life of the launcher.
+        try:
+            _guardian.stdout.close()
+        except OSError:
+            pass
 
 
 class _BasicLimits(ctypes.Structure):
@@ -255,7 +268,7 @@ def close_job(job):
         _kernel().CloseHandle(job)
 
 
-def create_job_for(pid):
+def create_job_for(pid, identity=None):
     """Put one already-started process in a kill-on-close job and return its handle.
 
     Closing the handle terminates descendants the process left behind even when its root
@@ -263,6 +276,8 @@ def create_job_for(pid):
     non-Windows or when the job cannot be created/assigned (the caller keeps its existing
     cleanup path). Assignment after spawn has a small race, but a CLI's children normally
     start after argument parsing; a failed assignment never leaves an open job behind.
+    ``identity`` is the (pid, creation time) pair captured at spawn: when it no longer
+    matches, the pid was reused and the job is refused.
     """
     if os.name != "nt" or not isinstance(pid, int) or pid <= 0:
         return None
@@ -276,6 +291,12 @@ def create_job_for(pid):
         kernel.CloseHandle(job)
         return None
     try:
+        # A pid captured before the attach can already belong to another process. Attaching
+        # it to a kill-on-close job would kill a stranger, so the recorded identity must
+        # still match before the job takes ownership.
+        if identity is not None and process_identity(pid) != identity:
+            kernel.CloseHandle(job)
+            return None
         if not kernel.AssignProcessToJobObject(job, handle):
             kernel.CloseHandle(job)
             return None

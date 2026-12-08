@@ -20,6 +20,12 @@ To require the prompt-cache check for a release, set `LLAMA_CACHE_PROBE_REQUIRED
 
 Every PR and merge queue run includes `Prompt cache verification`. To reproduce the engine check on Windows x64 with Python 3.12 and Node.js 22, run `python -B tests/run_prompt_cache_check.py`. It downloads the pinned CPU engine and small model, verifies their SHA-256 digests, runs the probe on a temporary loopback server, and removes the files. CI also runs the proxy, CLI, and usage ledger regression tests. To block merges on the default branch, require the GitHub Actions status check with that exact name.
 
+`.github/workflows/ci.yml` runs the whole suite, not a subset: static parse gates (Ruff `E9,F63,F7,F82`, `node --check`, the PowerShell parser), the full Python `unittest` suite on `windows-2022` in three shards, and every `tests/*.test.mjs` on `windows-2022` in two shards. It ends in a single aggregate job named **`CI required`**; require that one name instead of the matrix jobs, because documentation-only pull requests skip the test jobs by design and the aggregate gate is the only check that is green in both cases.
+
+Both suites run through `tests/run_tests.py` and `tests/run_node_tests.mjs` rather than the bare test commands. Those runners require a completion report per shard and exit `3` when one is missing, so a test process that ends early (a stray `process.exit(0)`, an `os._exit(0)`, a killed interpreter) fails the build instead of leaving the shard looking green.
+
+For support, `python doctor.py --report` prints the same configuration and proxy checks the dashboard serves, plus runtime and launcher facts, with the home path, user name, host name, IPs and tokens redacted. It never starts a session or calls a provider.
+
 - The Windows process-tree tests (`test_local_lifecycle`) and the concurrency stress (`test_dashboard_concurrency`) are **skipped by default**: they spawn real process trees or 12 threads, so they are slow and load sensitive. Enable them with `$env:CLAUDE_CHEAT_SLOW = '1'`.
 - The process-tree suite needs **Git Bash**. `C:\Windows\System32\bash.exe` is WSL and cannot run the Windows python path the harness passes, so it skips itself.
 - The dashboard enforces a **Host allowlist** (127.0.0.1, localhost, ::1) against DNS rebinding and sends `nosniff`, `no-referrer` and `X-Frame-Options: DENY`. Write endpoints require the session token and a same-origin request.

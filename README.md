@@ -60,7 +60,9 @@ cd D:\AI-Codding\Claude\claude-cheat
 4. [Local LLM으로 전환하기](#4-local-llm으로-전환하기)
 5. [상세 문서](#5-상세-문서) — 동작 원리·문제 해결·검증(분리본)
 6. [무중단 재시작 (프록시 교체)](#6-무중단-재시작-프록시-교체)
-7. [파일 구성과 라이선스](#7-파일-구성과-라이선스)
+7. [검증 방법과 남은 한계](#7-검증-방법과-남은-한계)
+8. [파일 구성과 라이선스](#8-파일-구성과-라이선스)
+
 ## 1. 어떤 요청이 어디로 가나요?
 
 ```text
@@ -595,23 +597,24 @@ OpenClaude -Takeover        # 다른 터미널에서 실행
 
 CLI는 포트를 바꾸지 않으므로 재연결만 하면 계속 동작합니다. 드레인 대기 중 새 요청은 503으로 거절되며, 클라이언트는 재시도합니다. 동시에 여러 번 요청해도 **하나의 드레인만 실행**되고 종료 훅은 한 번만 호출됩니다. 강제 킬 없이 코드가 교체되는 경로는 이 방법뿐입니다.
 
-## 9. 검증 방법과 남은 한계
+## 7. 검증 방법과 남은 한계
 
 공개 저장소에는 개인 PC 구성, 계정 사용량, 청구 내역, 실제 세션 로그를 보관하지 않습니다. 아래 명령은 합성 데이터와 로컬 모의 서버로 검사하며 외부 모델을 호출하지 않습니다.
 
 ```powershell
 $env:CLAUDE_CHEAT_LIVE = '0'               # 기본 검증에서는 실제 CLI·제공자 추론을 비활성화
-node --test tests/*.test.mjs
-python -m unittest discover -s tests -p 'test_*.py' -v
+node tests/run_node_tests.mjs              # 전체 Node 검사(샤딩 가능)
+python -B tests/run_tests.py               # 전체 Python 검사(샤딩 가능)
 python openrouterAdvisor.py --self-test
 node --check claudeRouteProxy.mjs
+python -B doctor.py --report               # 세션 없이 설치 상태 점검(리다크션된 보고서)
 node tests/simulate.mjs --soak 3000        # 합성 트래픽·장기 세션·메모리
 node tests/fuzz.mjs --iterations 2000      # 프록시 퍼징(결정적 시드)
 python -m unittest discover -s tests -p test_fuzz_dashboard.py  # 대시보드 퍼징
 python tests/live_smoke.py --dry-run       # 설정 존재 여부만 확인(무과금)
 ```
 
-현재 저장소 기준 회귀 검사 수는 **Node 811개**, **Python 874개**(10개는 환경 의존 검사로 skip)입니다(2026-11-15 감사 수정 라운드 기준). 테스트 수는 릴리스마다 달라질 수 있으므로 위 명령으로 직접 확인하세요.
+현재 저장소 기준 회귀 검사 수는 **Node 907개**, **Python 987개**(10개는 환경 의존 검사로 skip)입니다(2026-12-08 측정). 테스트 수는 릴리스마다 달라지므로 위 명령으로 직접 확인하세요. PR 전 필수 검사와 표면별 선택 기준은 [`CONTRIBUTING.md`의 검증 계약](CONTRIBUTING.md#검증-계약)에 있습니다.
 
 - Windows 프로세스 트리 테스트(`test_local_lifecycle`)와 동시성 스트레스(`test_dashboard_concurrency`)는 **기본 스위트에서 건너뜁니다**. 실제 프로세스 트리를 띄우거나 서버에 12스레드를 걸기 때문에 느리고 부하에 민감합니다. 필요할 때만 `$env:CLAUDE_CHEAT_SLOW = '1'`로 켜세요.
 - 프로세스 트리 테스트는 **Git Bash**가 필요합니다. `C:\Windows\System32\bash.exe`(WSL)는 Windows 파이썬 경로를 실행하지 못해 자동으로 건너뜁니다.
@@ -698,7 +701,7 @@ python tests/bench_dashboard.py            # 10MB 로그 · 2,000개 세션 파�
 
 일반적인 검증 절차는 [연결·장애 복구 점검](docs/LIVE-VALIDATION.ko.md)을 참고하세요.
 
-## 10. 파일 구성과 라이선스
+## 8. 파일 구성과 라이선스
 
 | 파일 | 역할 |
 | --- | --- |

@@ -23,6 +23,7 @@ import time
 import argparse
 import uuid
 import localProcessTree
+import atomicReplace
 import routeConfig
 import routeCli
 import routeVersion
@@ -360,23 +361,13 @@ def log_route_marker(text: str) -> None:
 HANDOFF_FILE = Path(os.environ.get("ROUTE_HANDOFF_PATH") or (ROOT / ".session-handoff.json"))
 
 # Renaming over a file some Windows reader or scanner holds open fails with these.
-_WRITE_RETRY_WINERRORS = {5, 32, 33}  # ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
-_WRITE_RETRY_ATTEMPTS = 4
-
-
 def _rename_with_retry(source: Path, target: Path) -> bool:
     """os.replace with bounded jittered retries for Windows sharing/locking contention."""
-    for attempt in range(_WRITE_RETRY_ATTEMPTS):
-        try:
-            os.replace(source, target)
-            return True
-        except OSError as error:
-            if getattr(error, "winerror", None) not in _WRITE_RETRY_WINERRORS:
-                return False
-            if attempt == _WRITE_RETRY_ATTEMPTS - 1:
-                return False
-            time.sleep(0.05 * (2 ** attempt) + random.uniform(0, 0.01))
-    return False
+    try:
+        atomicReplace.replace(source, target)
+        return True
+    except OSError:
+        return False
 
 
 def write_json_state(path: Path, payload: dict) -> bool:
@@ -672,7 +663,13 @@ def keep_instance_alive(instance_dir, poll_seconds=2.0) -> int:
         if record is None:
             log_route_marker("keeper instance handoff gone; releasing the routed proxy")
             return 0
-        if not port_open(record.get("port")):
+        port = record.get("port")
+        if type(port) is not int or not 1 <= port <= 65535:
+            # A corrupt handoff must end the keeper, not raise out of it: an exception here
+            # would drop the keeper's pipe end and take a healthy proxy with it.
+            log_route_marker("keeper instance handoff has no usable port; releasing the routed proxy")
+            return 0
+        if not port_open(port):
             log_route_marker(f"keeper proxy port closed; releasing the routed proxy")
             return 0
         try:

@@ -1,0 +1,64 @@
+name: Bug report
+description: 재현 가능한 문제를 알려 주세요
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        보안 문제는 이 양식 대신 [비공개 신고](../security/advisories/new)를 사용해 주세요.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 무슨 일이 일어났나요
+      description: 기대한 동작과 실제 동작을 함께 적어 주세요.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 재현 절차
+      placeholder: |
+        1. OpenClaude.ps1 -Provider Local 실행
+        2. 대시보드에서 모델 변경
+        3. ...
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: 버전
+      description: `VERSION` 파일 값 또는 `OpenClaude.ps1 -Version` 출력
+    validations:
+      required: true
+
+  - type: dropdown
+    id: provider
+    attributes:
+      label: 사용 중인 백엔드
+      options:
+        - OpenRouter
+        - Local LLM
+        - CLI (Claude Code / Codex / Grok)
+        - 해당 없음 (대시보드·실행기 문제)
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 로그
+      description: |
+        관련 로그의 마지막 30줄 정도를 붙여 주세요. 키·토큰·프롬프트 본문은 지우고
+        올려 주세요.
+      render: shell
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 확인
+      options:
+        - label: 최신 `main`에서도 재현됩니다
+        - label: 로그에서 키·토큰·개인 정보를 제거했습니다

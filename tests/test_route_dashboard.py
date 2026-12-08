@@ -376,18 +376,22 @@ class SessionScanTests(unittest.TestCase):
     def test_provider_split_and_token_totals(self):
         self.append([self.assistant("msg_011ABC"), self.assistant("msg_other"),
                      {"type": "user", "timestamp": "2026-10-25T02:10:01.000Z", "message": {}}])
-        usage = dash.scan_sessions(projects=self.projects, now=datetime(2026, 10, 25, 11, 0))
+        # The dashboard buckets by local time, so the scan clock is derived from the
+        # record's own instant: CI runs in UTC while a developer machine is often KST.
+        record = datetime(2026, 10, 25, 2, 10, tzinfo=timezone.utc)
+        now = datetime.fromtimestamp(record.timestamp()) + timedelta(seconds=30)
+        hour = now.strftime("%Y-%m-%dT%H")
+        usage = dash.scan_sessions(projects=self.projects, now=now)
         self.assertEqual(usage["totals"]["plan"], [10, 2, 0, 4])
         self.assertEqual(usage["totals"]["external"], [10, 2, 0, 4])
         self.assertEqual(usage["session_count"], 1)
         row = usage["sessions"][0]
         self.assertEqual((row["turns"], row["plan"], row["external"]), (2, 1, 1))
         self.assertEqual(row["models"], [("claude-sonnet-5-5", 2)])
-        # 02:10Z is 11:10 in KST, so it counts toward the local day and hour.
         self.assertEqual(usage["today"]["external"], [10, 2, 0, 4])
-        self.assertEqual(usage["current_hour"], "2026-10-25T11")
+        self.assertEqual(usage["current_hour"], hour)
         self.assertEqual(len(usage["timeline"]), 24)
-        self.assertEqual(usage["timeline"][-1]["hour"], "2026-10-25T11")
+        self.assertEqual(usage["timeline"][-1]["hour"], hour)
         self.assertEqual(usage["timeline"][-1]["external"], {"turns": 1, "tokens": [10, 2, 0, 4]})
         self.assertEqual(usage["timeline"][-1]["plan"], {"turns": 1, "tokens": [10, 2, 0, 4]})
         self.assertIsNone(usage["cost_usd"])
@@ -1570,6 +1574,20 @@ class ServerTests(unittest.TestCase):
             self.assertFalse(dash.browser_command({"action":"open"})["present"])
 
 
+    def test_browser_commands_prefer_the_newest_tab_when_the_clock_ties(self):
+        # Windows reports one monotonic value for heartbeats that arrive together, so the
+        # newest tab cannot be found by timestamp alone; the command used to land on the
+        # tab that happened to be inserted first.
+        with mock.patch.object(dash, "_BROWSER_TABS", {}), mock.patch.object(dash.time, "monotonic", return_value=1000.0):
+            dash.browser_command({"action":"heartbeat", "tab":"tab-first-123"})
+            dash.browser_command({"action":"heartbeat", "tab":"tab-second-456"})
+            result = dash.browser_command({"action":"open"})
+            self.assertTrue(result["present"])
+            self.assertIsNone(dash.browser_command({"action":"heartbeat", "tab":"tab-first-123"})["command"])
+            second = dash.browser_command({"action":"heartbeat", "tab":"tab-second-456"})
+            self.assertEqual(second["command"]["page"], "refresh")
+
+
     def test_dashboard_server_binds_exclusively(self):
         self.assertFalse(dash.DashboardServer.allow_reuse_address)
         first = dash.DashboardServer(("127.0.0.1", 0), dash.Handler)
@@ -1580,6 +1598,67 @@ class ServerTests(unittest.TestCase):
                 dash.DashboardServer(("127.0.0.1", port), dash.Handler)
         finally:
             first.server_close()
+
+
+class RejectedRequestBodyTests(unittest.TestCase):
+    """A refusal that skips the body must not leave it queued for the socket close."""
+
+    def handler(self, body, content_length):
+        handler = dash.Handler.__new__(dash.Handler)
+        handler.headers = {} if content_length is None else {"content-length": str(content_length)}
+        handler.rfile = io.BytesIO(body)
+        handler.close_connection = False
+        return handler
+
+    def test_the_declared_body_is_taken_back_before_the_reply(self):
+        handler = self.handler(b'{"provider": "local"}', 21)
+        handler._drain_request_body()
+        self.assertEqual(handler.rfile.read(), b"", "the whole body must be consumed")
+
+    def test_a_body_the_handler_read_is_not_read_again(self):
+        handler = self.handler(b'{"provider": "local"}', 21)
+        handler._body_consumed = True
+        handler._drain_request_body()
+        self.assertEqual(handler.rfile.tell(), 0, "a consumed body must not wait for an EOF")
+
+    def test_draining_twice_is_harmless(self):
+        handler = self.handler(b"payload", 7)
+        handler._drain_request_body()
+        handler._drain_request_body()
+        self.assertEqual(handler.rfile.tell(), 7)
+
+    def test_a_missing_or_broken_length_is_ignored(self):
+        for content_length in (None, 0, -1):
+            with self.subTest(content_length=content_length):
+                handler = self.handler(b"payload", content_length)
+                handler._drain_request_body()
+                self.assertEqual(handler.rfile.tell(), 0)
+
+    def test_an_oversized_body_is_not_read_in_full(self):
+        handler = self.handler(b"x" * 16, 10 * dash.BYTES_CAP)
+        handler._drain_request_body()
+        self.assertEqual(handler.rfile.tell(), 16, "the cap bounds the read, EOF ends it")
+
+    def test_a_rejected_post_still_delivers_its_error_over_a_real_socket(self):
+        import threading
+        server = dash.DashboardServer(("127.0.0.1", 0), dash.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        # The body of an unauthorized request is never parsed, so it used to stay queued
+        # and Windows reset the socket on close; the reset could beat the client's read
+        # and turn the 403 into ConnectionAbortedError.
+        body = json.dumps({"provider": "local", "mode": "inference", "padding": "x" * 8192})
+        for _ in range(3):
+            conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)
+            try:
+                conn.request("POST", "/api/test", body=body,
+                             headers={"content-type": "application/json"})
+                response = conn.getresponse()
+                self.assertEqual((response.status, json.loads(response.read())),
+                                 (403, {"error": "token_required"}))
+            finally:
+                conn.close()
 
 
 class ConfigTests(unittest.TestCase):
@@ -5401,3 +5480,123 @@ class VersionCacheTests(unittest.TestCase):
                 release.set()
                 for thread in workers:
                     thread.join(2)
+
+
+class AttentionWriteTests(unittest.TestCase):
+    """The reconcile runs on every 2s snapshot; an unchanged state must not hit the disk."""
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        dash.ATTENTION_FILE = self.root / ".dashboard-attention.json"
+        self.writes = []
+        self.addCleanup(setattr, dash, "_attention_write", dash._attention_write)
+        dash._attention_write = self.writes.append
+
+    def test_unchanged_reconcile_does_not_rewrite_the_file(self):
+        dash.attention_snapshot([])
+        dash.attention_snapshot([])
+        dash.attention_snapshot([])
+        self.assertEqual(len(self.writes), 1, "an identical reconcile must persist once")
+
+    def test_a_new_alert_is_persisted_immediately(self):
+        dash.attention_snapshot([])
+        dash.attention_snapshot([{"level": "warn", "title": "새 경고", "detail": "",
+                                  "code": "attention_write_test"}])
+        self.assertEqual(len(self.writes), 2, "a state change must reach the file")
+
+
+class ConnectionDeadlineTests(unittest.TestCase):
+    """The per-read socket timeout cannot bound a trickling client; the watchdog must."""
+
+    class FakeConnection:
+        def __init__(self):
+            self.shutdown_calls = 0
+            self.close_calls = 0
+
+        def shutdown(self, how):
+            self.shutdown_calls += 1
+
+        def close(self):
+            self.close_calls += 1
+
+    def server(self):
+        server = dash.DashboardServer.__new__(dash.DashboardServer)
+        import threading
+        server.connection_deadline = 5.0
+        server._live_connections = {}
+        server._live_lock = threading.Lock()
+        return server
+
+    def test_only_connections_past_the_deadline_are_closed_once(self):
+        server = self.server()
+        stale, fresh = self.FakeConnection(), self.FakeConnection()
+        with server._live_lock:
+            server._live_connections[stale] = 0.0
+            server._live_connections[fresh] = 4.0
+        self.assertEqual(server._expire_connections(now=5.0), 1)
+        self.assertEqual((stale.shutdown_calls, stale.close_calls), (1, 1))
+        self.assertEqual((fresh.shutdown_calls, fresh.close_calls), (0, 0))
+        self.assertEqual(server._expire_connections(now=5.0), 0, "a closed socket is not closed twice")
+
+    def test_a_trickling_connection_is_cut_off(self):
+        import socket
+        import threading
+
+        class FastDeadlineServer(dash.DashboardServer):
+            connection_deadline = 0.4
+
+        server = FastDeadlineServer(("127.0.0.1", 0), dash.Handler)
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05},
+                         daemon=True).start()
+        self.addCleanup(server.shutdown)
+        port = server.server_address[1]
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as client:
+            client.sendall(b"GET /api/status HTTP/1.1\r\nHost: 127.0.0.1\r\n")  # no blank line
+            client.settimeout(5)
+            self.assertEqual(client.recv(1), b"", "a connection past its total deadline must close")
+
+
+class VersionRefreshAuthTests(unittest.TestCase):
+    """Re-arming the update check is a state change: a drive-by GET must not schedule work."""
+
+    def setUp(self):
+        import threading
+
+        self.server = dash.DashboardServer(("127.0.0.1", 0), dash.Handler)
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self._shutdown)
+
+    def _shutdown(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def get(self, path, headers=()):
+        import socket
+
+        request = [f"GET {path} HTTP/1.1", f"Host: 127.0.0.1:{self.port}", "Connection: close"]
+        request.extend(f"{name}: {value}" for name, value in headers)
+        with socket.create_connection(("127.0.0.1", self.port), timeout=10) as sock:
+            sock.sendall(("\r\n".join(request) + "\r\n\r\n").encode("latin-1"))
+            chunks = []
+            while True:
+                part = sock.recv(4096)
+                if not part:
+                    break
+                chunks.append(part)
+        return b"".join(chunks)
+
+    def test_refresh_needs_the_page_token(self):
+        with mock.patch.object(dash.routeVersion, "version_report", return_value={"layout": "test"}):
+            denied = self.get("/api/version?refresh=1")
+            self.assertIn(b"403", denied.split(b"\r\n", 1)[0])
+            self.assertIn(b"token_required", denied)
+            allowed = self.get("/api/version?refresh=1", [("x-dashboard-token", dash.TOKEN)])
+            self.assertIn(b"200", allowed.split(b"\r\n", 1)[0])
+
+    def test_a_plain_version_read_stays_open(self):
+        with mock.patch.object(dash.routeVersion, "version_report", return_value={"layout": "test"}):
+            response = self.get("/api/version")
+        self.assertIn(b"200", response.split(b"\r\n", 1)[0])
+
