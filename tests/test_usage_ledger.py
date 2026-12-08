@@ -544,5 +544,88 @@ class UsageLedgerTests(unittest.TestCase):
             self.assertEqual((row["cache_creation_tokens"], row["cache_creation_samples"]), (0, 1))
 
 
+class LedgerRetentionTests(unittest.TestCase):
+    """Rows past the retention window are retired; without a bound the ledger grows forever."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.ledger = UsageLedger(self.root)
+        self.addCleanup(self.ledger.close_scan)
+        self.session = str(uuid.uuid4())
+        self.now = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
+
+    def event(self, seq, timestamp):
+        return {"instance_id": self.session, "event_seq": seq, "timestamp": timestamp,
+                "provider": "cli", "requested_model": "synthetic-model", "reported_model": None,
+                "usage_measured": True, "input_tokens": 1, "output_tokens": 1,
+                "status": "ok", "elapsed_ms": 1.0}
+
+    def count(self):
+        db = self.ledger._connect(create=False)
+        try:
+            return db.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+        finally:
+            db.close()
+
+    def test_events_older_than_the_window_are_retired_on_ingest(self):
+        stale = (self.now - dt.timedelta(days=500)).isoformat()
+        self.ledger.ingest(self.session, [self.event(1, stale), self.event(2, self.now.isoformat())])
+        self.assertEqual(self.count(), 1, "only the in-window event survives")
+
+    def test_a_zero_window_keeps_every_event(self):
+        with patch.dict(os.environ, {"ROUTE_LEDGER_RETENTION_DAYS": "0"}):
+            self.ledger.ingest(self.session,
+                               [self.event(1, (self.now - dt.timedelta(days=900)).isoformat())])
+        self.assertEqual(self.count(), 1)
+
+    def test_an_invalid_override_falls_back_to_the_default(self):
+        with patch.dict(os.environ, {"ROUTE_LEDGER_RETENTION_DAYS": "not-a-number"}):
+            self.ledger.ingest(self.session, [self.event(1, self.now.isoformat())])
+        self.assertEqual(self.count(), 1)
+
+
+class LedgerBatchTests(unittest.TestCase):
+    """One batch is one lookup plus one executemany, with the same conflict semantics."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.ledger = UsageLedger(self.root)
+        self.addCleanup(self.ledger.close_scan)
+        self.session = str(uuid.uuid4())
+        self.now = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
+
+    def event(self, seq, elapsed=1.0):
+        return {"instance_id": self.session, "event_seq": seq, "timestamp": self.now.isoformat(),
+                "provider": "cli", "requested_model": "synthetic-model", "reported_model": None,
+                "usage_measured": True, "input_tokens": 1, "output_tokens": 1,
+                "status": "ok", "elapsed_ms": elapsed}
+
+    def count(self):
+        db = self.ledger._connect(create=False)
+        try:
+            return db.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+        finally:
+            db.close()
+
+    def test_a_full_batch_inserts_once_and_stays_idempotent(self):
+        batch = [self.event(seq) for seq in range(1, 513)]
+        self.assertEqual(self.ledger.ingest(self.session, batch), {"inserted": 512, "duplicates": 0})
+        self.assertEqual(self.ledger.ingest(self.session, batch), {"inserted": 0, "duplicates": 512})
+
+    def test_a_changed_row_is_still_a_conflict_and_rolls_back(self):
+        self.ledger.ingest(self.session, [self.event(1), self.event(2)])
+        with self.assertRaisesRegex(LedgerError, "event_conflict"):
+            self.ledger.ingest(self.session, [self.event(1, elapsed=99.0), self.event(3)])
+        self.assertEqual(self.count(), 2, "the rejected batch must not leave a partial row")
+
+    def test_duplicates_inside_one_batch_are_not_inserted_twice(self):
+        result = self.ledger.ingest(self.session, [self.event(1), self.event(1), self.event(2)])
+        self.assertEqual(result, {"inserted": 2, "duplicates": 1})
+
+
 if __name__ == "__main__":
     unittest.main()
