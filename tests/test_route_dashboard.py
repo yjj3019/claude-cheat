@@ -376,18 +376,22 @@ class SessionScanTests(unittest.TestCase):
     def test_provider_split_and_token_totals(self):
         self.append([self.assistant("msg_011ABC"), self.assistant("msg_other"),
                      {"type": "user", "timestamp": "2026-10-25T02:10:01.000Z", "message": {}}])
-        usage = dash.scan_sessions(projects=self.projects, now=datetime(2026, 10, 25, 11, 0))
+        # The dashboard buckets by local time, so the scan clock is derived from the
+        # record's own instant: CI runs in UTC while a developer machine is often KST.
+        record = datetime(2026, 10, 25, 2, 10, tzinfo=timezone.utc)
+        now = datetime.fromtimestamp(record.timestamp()) + timedelta(seconds=30)
+        hour = now.strftime("%Y-%m-%dT%H")
+        usage = dash.scan_sessions(projects=self.projects, now=now)
         self.assertEqual(usage["totals"]["plan"], [10, 2, 0, 4])
         self.assertEqual(usage["totals"]["external"], [10, 2, 0, 4])
         self.assertEqual(usage["session_count"], 1)
         row = usage["sessions"][0]
         self.assertEqual((row["turns"], row["plan"], row["external"]), (2, 1, 1))
         self.assertEqual(row["models"], [("claude-sonnet-5-5", 2)])
-        # 02:10Z is 11:10 in KST, so it counts toward the local day and hour.
         self.assertEqual(usage["today"]["external"], [10, 2, 0, 4])
-        self.assertEqual(usage["current_hour"], "2026-10-25T11")
+        self.assertEqual(usage["current_hour"], hour)
         self.assertEqual(len(usage["timeline"]), 24)
-        self.assertEqual(usage["timeline"][-1]["hour"], "2026-10-25T11")
+        self.assertEqual(usage["timeline"][-1]["hour"], hour)
         self.assertEqual(usage["timeline"][-1]["external"], {"turns": 1, "tokens": [10, 2, 0, 4]})
         self.assertEqual(usage["timeline"][-1]["plan"], {"turns": 1, "tokens": [10, 2, 0, 4]})
         self.assertIsNone(usage["cost_usd"])
