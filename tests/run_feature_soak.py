@@ -1,0 +1,257 @@
+# SPDX-License-Identifier: MIT
+"""Repeat every feature's exercise N times and report what breaks.
+
+The suite proves a feature works once. A feature that fails once in ten runs is still
+broken for the user who hits that run, so this runner repeats one feature at a time and
+reports the failing test names, not just an exit code.
+
+Usage:
+    python -B tests/run_feature_soak.py --iterations 10
+    python -B tests/run_feature_soak.py --feature dashboard-server --iterations 3
+    python -B tests/run_feature_soak.py --list
+
+Exit codes: 0 every iteration passed, 1 a test failed, 2 usage, 3 an iteration timed out
+(the run is incomplete, which is a different problem from a failing test).
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+EXIT_OK = 0
+EXIT_FAILED = 1
+EXIT_USAGE = 2
+EXIT_INCOMPLETE = 3
+
+# One entry per user-facing feature. A feature is exercised through its simulation (when
+# one exists) and its tests, because the simulation catches behaviour that assertions
+# describe only indirectly.
+FEATURES = {
+    "proxy-routing-streaming": {
+        "note": "model routing, streaming frames, request lifecycle, retry and circuit breaker",
+        "simulation": ["tests/simulate.mjs"],
+        "node": [
+            "tests/claudeRouteProxy.test.mjs", "tests/claudeRouteShape.test.mjs",
+            "tests/sseFraming.test.mjs", "tests/streaming.test.mjs",
+            "tests/stream_ownership.test.mjs", "tests/request_lifecycle.test.mjs",
+            "tests/retry_policy.test.mjs", "tests/request_rewrite.test.mjs",
+            "tests/circuit_fencing.test.mjs", "tests/routingObservability.test.mjs",
+        ],
+    },
+    "local-routing": {
+        "note": "local LLM routing, admission control, URL safety and the dual-provider split",
+        "node": [
+            "tests/localAdmission.test.mjs", "tests/localCompat.test.mjs",
+            "tests/localLlmIntegration.test.mjs", "tests/localUrlSafety.test.mjs",
+            "tests/sharedAdmission.test.mjs", "tests/dualProvider.test.mjs",
+        ],
+    },
+    "openrouter-gateway": {
+        "note": "OpenRouter compatibility, gateway, h2 and monitoring/observability",
+        "node": [
+            "tests/openrouterCompat.test.mjs", "tests/gateway_real.test.mjs",
+            "tests/h2_upstream.test.mjs", "tests/providerMonitoringSimulation.test.mjs",
+            "tests/monitoringHistory.test.mjs", "tests/observability.test.mjs",
+            "tests/metrics.test.mjs", "tests/logging.test.mjs",
+            "tests/modelPerformance.test.mjs",
+        ],
+    },
+    "cli-handover": {
+        "note": "CLI backends, smoke path, handover and budget accounting",
+        "node": [
+            "tests/cliBackendProxy.test.mjs", "tests/cli_smoke.test.mjs",
+            "tests/handover.test.mjs", "tests/live_budget.test.mjs",
+            "tests/bench_harness.test.mjs",
+        ],
+    },
+    "prompt-cache-usage": {
+        "note": "prompt-cache accounting and usage instrumentation",
+        "node": ["tests/prompt_cache_reference.test.mjs", "tests/usage_instrument.test.mjs"],
+    },
+    "dashboard-ui": {
+        "note": "dashboard DOM behaviour and browser presence",
+        "node": ["tests/dashboard_dom.test.mjs", "tests/browserPresence.test.mjs"],
+    },
+    "dashboard-server": {
+        "note": "dashboard HTTP surface, assets, concurrency, lifecycle and fuzzing",
+        "python": [
+            "tests.test_route_dashboard", "tests.test_dashboard_assets",
+            "tests.test_dashboard_concurrency", "tests.test_dashboard_lifecycle",
+            "tests.test_fuzz_dashboard",
+        ],
+    },
+    "settings-config": {
+        "note": "settings schema, history, local/OpenRouter config and gateway monitoring",
+        "python": [
+            "tests.test_route_config", "tests.test_config_history", "tests.test_local_config",
+            "tests.test_openrouter_config", "tests.test_gateway_monitoring",
+        ],
+    },
+    "usage-ledger": {
+        "note": "usage ledger, session accounting and the end-to-end usage path",
+        "python": [
+            "tests.test_usage_ledger", "tests.test_usage_sessions", "tests.test_usage_end_to_end",
+        ],
+    },
+    "blackbox-diagnostics": {
+        "note": "black box recording, doctor report, version check and quality probe",
+        "python": [
+            "tests.test_blackbox", "tests.test_doctor", "tests.test_route_version",
+            "tests.test_model_quality_probe",
+        ],
+    },
+    "launcher-install": {
+        "note": "installer, launcher arguments/scripts, startup and Windows runtime",
+        "python": [
+            "tests.test_install_launcher", "tests.test_launcher_arguments",
+            "tests.test_launcher_scripts", "tests.test_launcher_startup", "tests.test_windows_runtime",
+        ],
+    },
+    "cli-provider": {
+        "note": "CLI backends, handover contract, provider choice and local lifecycle",
+        "python": [
+            "tests.test_cli_backend", "tests.test_cli_integration", "tests.test_handover",
+            "tests.test_handover_contract", "tests.test_dual_provider", "tests.test_provider_choice",
+            "tests.test_route_cli", "tests.test_local_lifecycle", "tests.test_local_admission_env",
+        ],
+    },
+    "meta-release": {
+        "note": "suite runner, release consistency, requirements and audit regressions",
+        "python": [
+            "tests.test_suite_runner", "tests.test_release_consistency",
+            "tests.test_user_requirements", "tests.test_audit_regressions",
+            "tests.test_atomic_replace",
+        ],
+    },
+}
+
+FAILURE_LINE = re.compile(r"^(?:FAIL|ERROR): (\S+) \(\S+?\.(\S+)\)", re.MULTILINE)
+NODE_FAILURE = re.compile(r"^not ok \d+ - (.+?)$", re.MULTILINE)
+RAN_TESTS = re.compile(r"^Ran (\d+) tests? in", re.MULTILINE)
+NODE_PASS = re.compile(r"^# pass (\d+)$", re.MULTILINE)
+
+
+def child_env():
+    environment = dict(os.environ)
+    environment["PYTHONPATH"] = os.pathsep.join([str(ROOT), str(ROOT / "tests")])
+    environment["PYTHONDONTWRITEBYTECODE"] = "1"
+    # Live providers cost money; the soak never opts in.
+    environment.pop("CLAUDE_CHEAT_LIVE", None)
+    return environment
+
+
+def commands(feature):
+    group = FEATURES[feature]
+    steps = []
+    if group.get("simulation"):
+        steps.append(["node", *group["simulation"]])
+    if group.get("node"):
+        steps.append(["node", "--test", *group["node"]])
+    if group.get("python"):
+        steps.append([sys.executable, "-B", "-m", "unittest", *group["python"]])
+    return steps
+
+
+def decode(raw):
+    return raw.decode("utf-8", "replace")
+
+
+def run_step(command, timeout):
+    started = time.monotonic()
+    try:
+        completed = subprocess.run(command, cwd=str(ROOT), env=child_env(), timeout=timeout,
+                                   capture_output=True)
+    except subprocess.TimeoutExpired as error:
+        output = decode(error.stdout or b"") + decode(error.stderr or b"")
+        return EXIT_INCOMPLETE, output + f"\nTIMEOUT after {timeout}s\n", time.monotonic() - started
+    except OSError as error:
+        # A missing runtime is an incomplete run, not a passing one.
+        return EXIT_INCOMPLETE, f"{command[0]}: {error}\n", time.monotonic() - started
+    output = decode(completed.stdout) + decode(completed.stderr)
+    return completed.returncode, output, time.monotonic() - started
+
+
+def failures_in(output):
+    found = {f"{match.group(2)}: {match.group(1)}" for match in FAILURE_LINE.finditer(output)}
+    found |= {f"node: {match.group(1).strip()}" for match in NODE_FAILURE.finditer(output)}
+    return found
+
+
+def tests_in(output):
+    ran = sum(int(value) for value in RAN_TESTS.findall(output))
+    ran += sum(int(value) for value in NODE_PASS.findall(output))
+    return ran
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--iterations", type=int, default=10)
+    parser.add_argument("--feature", action="append", help="repeat only this feature (may repeat)")
+    parser.add_argument("--timeout", type=float, default=1800.0, help="deadline per command")
+    parser.add_argument("--report", help="write a JSON report to this path")
+    parser.add_argument("--list", action="store_true", help="print the feature names and exit")
+    args = parser.parse_args(argv)
+
+    if args.list:
+        for name, group in FEATURES.items():
+            print(f"{name:<24} {group['note']}")
+        return EXIT_OK
+    if args.iterations < 1:
+        print("--iterations must be at least 1", file=sys.stderr)
+        return EXIT_USAGE
+    selected = args.feature or list(FEATURES)
+    unknown = [name for name in selected if name not in FEATURES]
+    if unknown:
+        print(f"unknown feature(s): {', '.join(unknown)}", file=sys.stderr)
+        print(f"known: {', '.join(FEATURES)}", file=sys.stderr)
+        return EXIT_USAGE
+
+    report = {"iterations": args.iterations, "features": {}}
+    code = EXIT_OK
+    for feature in selected:
+        rows = []
+        group = FEATURES[feature]
+        print(f"=== {feature}: {group['note']}", flush=True)
+        for iteration in range(1, args.iterations + 1):
+            step_codes, found, ran = [], set(), 0
+            started = time.monotonic()
+            for command in commands(feature):
+                step_code, output, _seconds = run_step(command, args.timeout)
+                step_codes.append(step_code)
+                found |= failures_in(output)
+                ran += tests_in(output)
+                if step_code != 0 and not failures_in(output):
+                    # A step that fails without naming a test (crash, timeout, missing
+                    # runtime, lost shard) must not be reported as a clean run.
+                    tail = " | ".join(output.strip().splitlines()[-3:])[:400]
+                    found.add(f"exit {step_code}: {tail or 'no output'}")
+            elapsed = time.monotonic() - started
+            row = {"iteration": iteration, "exit": max(step_codes, default=0),
+                   "seconds": round(elapsed, 1), "tests": ran, "failures": sorted(found)}
+            rows.append(row)
+            status = "ok  " if row["exit"] == 0 and not found else "FAIL"
+            print(f"{status} iteration {iteration:>2}/{args.iterations} {elapsed:>7.1f}s "
+                  f"tests={ran}" + (f" :: {'; '.join(row['failures'][:3])}" if found else ""), flush=True)
+            if row["exit"] != 0:
+                code = max(code, row["exit"])
+            elif found:
+                code = max(code, EXIT_FAILED)
+        report["features"][feature] = rows
+        failed = [row for row in rows if row["failures"] or row["exit"] != 0]
+        print(f"--- {feature}: {len(rows) - len(failed)}/{len(rows)} clean iterations", flush=True)
+
+    if args.report:
+        Path(args.report).write_text(json.dumps(report, indent=2), encoding="utf-8")
+    if code != EXIT_OK:
+        print("\nFAILED: see the failing iterations above", file=sys.stderr)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
