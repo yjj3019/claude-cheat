@@ -3,9 +3,12 @@
 //
 // `node --test` exits zero when the process ends before the runner reports, for example
 // when a test calls process.exit(0) or a worker is killed by a watchdog. The shard then
-// looks green while its files never ran. This runner writes a JUnit report and requires
-// that report to be complete: a missing or truncated report is exit 3 (incomplete), which
-// is distinct from a failing test (exit 1).
+// looks green while its files never ran. This runner reads a JSON report written by
+// shardReporter.mjs and requires that report to be complete: a missing or truncated
+// report is exit 3 (incomplete), which is distinct from a failing test (exit 1).
+//
+// JUnit is not used because its `file` attribute only exists from Node 23 on, and CI runs
+// Node 22; the reporter API carries `file` on both.
 //
 // Usage:
 //   node tests/run_node_tests.mjs
@@ -15,7 +18,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..');
@@ -67,44 +70,20 @@ export function shardOf(files, index, count) {
 
 export function readReport(path, selectedFiles) {
   if (!existsSync(path)) {
-    return { problem: 'the shard produced no JUnit report (node exited before the runner reported)' };
+    return { problem: 'the shard produced no report (node exited before the runner finished)' };
   }
-  const report = readFileSync(path, 'utf8');
-  if (!report.trimEnd().endsWith('</testsuites>')) {
-    return { problem: 'the JUnit report is truncated' };
+  let report;
+  try {
+    report = JSON.parse(readFileSync(path, 'utf8'));
+  } catch {
+    return { problem: 'the shard report is not valid JSON' };
   }
-  const count = label => {
-    const match = new RegExp(`<!--\\s*${label}\\s+(\\d+)\\s*-->`).exec(report);
-    return match ? Number(match[1]) : null;
-  };
-  const tests = count('tests');
-  if (tests === null) return { problem: 'the JUnit report has no test count' };
-  const failures = count('fail') ?? 0;
-  const cancelled = count('cancelled') ?? 0;
-
-  // node writes a single testcase named after the file when the file never reported
-  // from inside: a bare placeholder means the process ended early (still exit 0), while
-  // one carrying a failure is an ordinary import error.
-  const cases = [];
-  const pattern = /<testcase\b([^>]*?)(\/>|>([\s\S]*?)<\/testcase>)/g;
-  for (let match = pattern.exec(report); match; match = pattern.exec(report)) {
-    const attrs = match[1];
-    const body = match[3] ?? '';
-    const attribute = name => new RegExp(`\\b${name}="([^"]*)"`).exec(attrs)?.[1];
-    cases.push({
-      name: attribute('name'),
-      file: attribute('file'),
-      failed: /failure=|error=|<failure\b|<error\b/.test(attrs + body),
-    });
+  if (typeof report.tests !== 'number' || !Array.isArray(report.files)) {
+    return { problem: 'the shard report has no test count' };
   }
-  const silent = cases.filter(entry => {
-    if (!entry.file || entry.failed) return false;
-    const name = entry.file.replace(/\\/g, '/').split('/').pop();
-    // node uses the relative file name when the shard runs from the tests directory and
-    // the absolute one otherwise; either way a placeholder is the file, not a test.
-    return entry.name === entry.file || entry.name === name;
-  }).map(entry => entry.file);
-  const covered = new Set(cases.map(entry => entry.file && entry.file.replace(/\\/g, '/').split('/').pop()));
+  const names = files => files.map(entry => entry.replace(/\\/g, '/').split('/').pop());
+  const covered = new Set(names(report.files));
+  const silent = names(report.placeholders ?? []);
   const missing = selectedFiles.filter(name => !covered.has(name));
   if (silent.length) {
     return { problem: `these file(s) ended before the runner reported: ${silent.join(', ')}` };
@@ -112,10 +91,10 @@ export function readReport(path, selectedFiles) {
   if (missing.length) {
     return { problem: `the report has no result for: ${missing.join(', ')}` };
   }
-  if (cancelled > 0) {
-    return { problem: `${cancelled} test(s) were cancelled, so the shard did not finish` };
+  if ((report.cancelled ?? 0) > 0) {
+    return { problem: `${report.cancelled} test(s) were cancelled, so the shard did not finish` };
   }
-  return { tests, failures, errors: 0 };
+  return { tests: report.tests, failures: report.failures ?? 0, errors: 0 };
 }
 
 export function main(argv = process.argv.slice(2)) {
@@ -145,16 +124,23 @@ export function main(argv = process.argv.slice(2)) {
   console.log(`shard ${label}: ${selected.length} of ${all.length} file(s): ${selected.join(', ')}`);
 
   const work = mkdtempSync(join(tmpdir(), 'node-shard-'));
-  const reportPath = join(work, 'junit.xml');
+  const reportPath = join(work, 'shard-report.json');
   const started = Date.now();
   // Run from the repository root with absolute paths: several test files spawn
   // `node tests/simulate.mjs`, which only resolves when the working directory is the root.
   // Passing absolute files keeps a custom --tests-dir working with the same rule.
   const files = selected.map(name => join(options.testsDir, name));
+  // The reporter is loaded by URL: on Windows a bare absolute path is parsed as a URL
+  // with the `c:` scheme and node refuses to import it.
+  const reporter = pathToFileURL(join(HERE, 'shardReporter.mjs')).href;
   const command = ['--test', '--test-reporter=spec', '--test-reporter-destination=stdout',
-    '--test-reporter=junit', `--test-reporter-destination=${reportPath}`, ...files];
+    `--test-reporter=${reporter}`, `--test-reporter-destination=${join(work, 'reporter.log')}`,
+    ...files];
   const run = spawnSync(process.execPath, command, {
-    cwd: ROOT, stdio: 'inherit', timeout: options.timeoutSeconds * 1000, env: process.env,
+    cwd: ROOT,
+    stdio: 'inherit',
+    timeout: options.timeoutSeconds * 1000,
+    env: { ...process.env, NODE_SHARD_REPORT: reportPath },
   });
   const timedOut = run.error?.code === 'ETIMEDOUT' || run.signal === 'SIGTERM';
   if (timedOut) {
