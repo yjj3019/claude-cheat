@@ -133,7 +133,7 @@ FEATURES = {
     },
 }
 
-FAILURE_LINE = re.compile(r"^(?:FAIL|ERROR): (\S+) \(\S+?\.(\S+)\)", re.MULTILINE)
+FAILURE_LINE = re.compile(r"^(?:FAIL|ERROR): \S+ \((.+?)\)", re.MULTILINE)
 NODE_FAILURE = re.compile(r"^not ok \d+ - (.+?)$", re.MULTILINE)
 RAN_TESTS = re.compile(r"^Ran (\d+) tests? in", re.MULTILINE)
 NODE_PASS = re.compile(r"^# pass (\d+)$", re.MULTILINE)
@@ -184,9 +184,17 @@ def run_step(command, timeout):
 
 
 def failures_in(output):
-    found = {f"{match.group(2)}: {match.group(1)}" for match in FAILURE_LINE.finditer(output)}
+    found = {match.group(1) for match in FAILURE_LINE.finditer(output)}
     found |= {f"node: {match.group(1).strip()}" for match in NODE_FAILURE.finditer(output)}
     return found
+
+
+def step_label(command):
+    """Name the step in a failure, so a soak failure says which exercise broke."""
+    for part in command[1:]:
+        if part.endswith((".mjs", ".py", ".test.mjs")) or part.startswith("tests."):
+            return Path(part).name
+    return Path(command[0]).name
 
 
 def tests_in(output):
@@ -228,15 +236,17 @@ def main(argv=None):
             step_codes, found, ran = [], set(), 0
             started = time.monotonic()
             for command in commands(feature):
+                label = step_label(command)
                 step_code, output, _seconds = run_step(command, args.timeout)
                 step_codes.append(step_code)
-                found |= failures_in(output)
+                named = failures_in(output)
+                found |= {f"{label}: {item}" for item in sorted(named)}
                 ran += tests_in(output)
-                if step_code != 0 and not failures_in(output):
+                if step_code != 0 and not named:
                     # A step that fails without naming a test (crash, timeout, missing
                     # runtime, lost shard) must not be reported as a clean run.
                     tail = " | ".join(output.strip().splitlines()[-3:])[:400]
-                    found.add(f"exit {step_code}: {tail or 'no output'}")
+                    found.add(f"{label}: exit {step_code}: {tail or 'no output'}")
             elapsed = time.monotonic() - started
             row = {"iteration": iteration, "exit": max(step_codes, default=0),
                    "seconds": round(elapsed, 1), "tests": ran, "failures": sorted(found)}
