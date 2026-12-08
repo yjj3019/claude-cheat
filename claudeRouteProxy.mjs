@@ -1184,9 +1184,10 @@ function streamValidator(model, clientModel, strictMeta, rejectThinking = false,
   const seenIds = new Set();
   const thinking = block => ['thinking', 'redacted_thinking'].includes(block?.type);
   // One pass over the frame's lines replaces three split(/\r?\n/) arrays per frame: the
-  // joined `data:` payload and the first `event:` name the previous code built twice.
-  // The rules are unchanged: every `data:` line is trimmed and joined with \n, and the
-  // first `event:` name is compared with the parsed event type.
+  // joined `data:` payload and the event name the previous code built twice.
+  // The rules are: every `data:` line is trimmed and joined with \n, the last non-empty
+  // `event:` name wins (that is what the SSE spec says when a frame repeats the field),
+  // and an empty `event:` value is not a name at all, so it cannot shadow the payload.
   const parseFrame = frame => {
     let data = '', named, lines = null, sawData = false;
     for (let start = 0; start <= frame.length;) {
@@ -1198,8 +1199,9 @@ function streamValidator(model, clientModel, strictMeta, rejectThinking = false,
         if (lines === null) lines = [];
         lines.push(line.slice(5).trim());
         sawData = true;
-      } else if (named === undefined && line.startsWith('event:')) {
-        named = line.slice(6).trim();
+      } else if (line.startsWith('event:')) {
+        const candidate = line.slice(6).trim();
+        if (candidate) named = candidate;
       }
       if (end === frame.length) break;
       start = end + 1;
@@ -1215,10 +1217,13 @@ function streamValidator(model, clientModel, strictMeta, rejectThinking = false,
     get usage() { return { ...diagnosticUsage, input_tokens: measuredInput, output_tokens: measuredOutput }; },
     validate(frame) {
       const { data, named } = parseFrame(frame);
-      if (!data) return frame + '\n\n';
-      if (data === '[DONE]') { if (!stopped) throw new Error('Premature stream terminator'); return ''; }
+      // A frame whose only data field is empty carries no event; forward it untouched
+      // instead of handing the parser a payload it cannot classify.
+      if (!data.trim()) return frame + '\n\n';
+      if (data.trim() === '[DONE]') { if (!stopped) throw new Error('Premature stream terminator'); return ''; }
       const event = JSON.parse(data);
-      if (named !== undefined && named !== event.type) throw new Error('Unexpected stream event');
+      const eventName = named ?? (typeof event.type === 'string' ? event.type : undefined);
+      if (eventName !== undefined && eventName !== event.type) throw new Error('Unexpected stream event');
       if (!STREAM_EVENTS.has(event.type)) throw new Error('Unexpected stream event');
       if (stopped) { if (event.type === 'ping') return ''; throw new Error('Event after message stop'); }
       if (event.type === 'message_start') {

@@ -1,0 +1,27 @@
+# Normalize what git stores, keep what each platform needs in the working tree.
+* text=auto eol=lf
+
+# Windows entry points. cmd.exe is the one consumer that breaks on LF in a batch
+# file, so these keep CRLF even though the repository stores LF everywhere else.
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# PowerShell already reads LF, but a CRLF file is what every Windows editor writes,
+# so pin it to avoid whole-file diffs from whichever machine edited it last.
+*.ps1 text eol=crlf
+
+# Source and documents are LF-only so a diff never shows a line as changed twice.
+*.py text eol=lf
+*.mjs text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+
+# Assets the proxy and the dashboard read byte-for-byte.
+*.png binary
+*.gif binary
+*.ico binary
+*.bundle binary
+*.db binary
+*.sqlite binary

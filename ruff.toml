@@ -1,0 +1,13 @@
+# The repository has no formatter or style baseline, so this file does not invent
+# one. CI selects the "will it even run" rules explicitly (syntax errors, undefined
+# names) with --select; everything here only describes the target interpreter and
+# the directories that are not source.
+target-version = "py312"
+line-length = 120
+
+extend-exclude = [
+    "__pycache__",
+    ".analysis",
+    ".usage-stats",
+    "node_modules",
+]
