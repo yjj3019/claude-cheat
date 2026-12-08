@@ -103,6 +103,17 @@ class MainTest(unittest.TestCase):
         self.assertEqual(code, doctor.EXIT_OK)
         self.assertEqual(out, "")
 
+    def test_default_output_is_redacted_like_the_report_flag(self):
+        home = str(Path.home())
+        report = {"schema_version": 1, "generated_at": "now", "version": "1.0.7",
+                  "platform": "test", "python": home, "status": "ok",
+                  "checks": [], "read_only": True}
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            doctor.main([], collect_fn=lambda: report)
+        self.assertNotIn(home, out.getvalue(), "the default view must not print the home path")
+        self.assertIn("<home>", out.getvalue())
+
     def test_json_output_is_parseable_and_redacted(self):
         _, out = self.run_main(["--json"], "ok")
         payload = json.loads(out)

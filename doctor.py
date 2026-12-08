@@ -219,7 +219,9 @@ def main(argv=None, collect_fn=collect):
     elif args.json:
         _emit(redactor.text(json.dumps(report, ensure_ascii=False, indent=2)) + "\n")
     elif not args.quiet:
-        _emit(render(report))
+        # The default view is pasted into issues as often as --report, and the module
+        # promises redacted output, so it passes the same redactor.
+        _emit(redactor.text(render(report)))
     return EXIT_FAILED if report.get("status") == "error" else EXIT_OK
 
 
