@@ -4359,9 +4359,14 @@ USAGE_PAGE = _page("usage")
 _BROWSER_TABS = {}
 _BROWSER_ACKS = {}
 _BROWSER_PRESENCE_LOCK = threading.Lock()
+# Heartbeats arrive in the same monotonic tick on Windows, so two tabs can share one
+# timestamp. Ordering by timestamp alone then depends on dict insertion order and a command
+# lands on the older tab; the sequence makes "most recent" exact.
+_BROWSER_SEQUENCE = 0
 BROWSER_COMMAND_TIMEOUT_SECONDS = 3.0
 
 def browser_command(payload):
+    global _BROWSER_SEQUENCE
     now = time.monotonic()
     with _BROWSER_PRESENCE_LOCK:
         for request_id, at in list(_BROWSER_ACKS.items()):
@@ -4389,7 +4394,7 @@ def browser_command(payload):
             tabs = list(_BROWSER_TABS.values())
             if not tabs:
                 return {"present": False}
-            chosen = max(tabs, key=lambda item: (payload.get("setup") is True and item.get("page") == "/settings", item.get("focused", False), item["visible"], item["at"]))
+            chosen = max(tabs, key=lambda item: (payload.get("setup") is True and item.get("page") == "/settings", item.get("focused", False), item["visible"], item.get("seen", 0)))
             chosen["command"] = {"id": secrets.token_hex(12), "page": "settings" if payload.get("setup") else "refresh"}
             chosen["command_deadline"] = now + BROWSER_COMMAND_TIMEOUT_SECONDS
             return {"present": True, "request_id": chosen["command"]["id"]}
@@ -4402,7 +4407,8 @@ def browser_command(payload):
         if tab not in _BROWSER_TABS and len(_BROWSER_TABS) >= 64:
             return {"error": "too_many_tabs"}
         state = _BROWSER_TABS.setdefault(tab, {"command": None})
-        state.update(at=now, visible=payload.get("visible") is True, focused=payload.get("focused") is True,
+        _BROWSER_SEQUENCE += 1
+        state.update(at=now, seen=_BROWSER_SEQUENCE, visible=payload.get("visible") is True, focused=payload.get("focused") is True,
                      page=payload.get("page") if payload.get("page") in {"/", "/settings", "/usage", "/blackbox"} else None)
         if state["command"] and state["command"]["id"] == payload.get("ack"):
             _BROWSER_ACKS[state["command"]["id"]] = now

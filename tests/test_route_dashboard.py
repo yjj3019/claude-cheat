@@ -1570,6 +1570,20 @@ class ServerTests(unittest.TestCase):
             self.assertFalse(dash.browser_command({"action":"open"})["present"])
 
 
+    def test_browser_commands_prefer_the_newest_tab_when_the_clock_ties(self):
+        # Windows reports one monotonic value for heartbeats that arrive together, so the
+        # newest tab cannot be found by timestamp alone; the command used to land on the
+        # tab that happened to be inserted first.
+        with mock.patch.object(dash, "_BROWSER_TABS", {}), mock.patch.object(dash.time, "monotonic", return_value=1000.0):
+            dash.browser_command({"action":"heartbeat", "tab":"tab-first-123"})
+            dash.browser_command({"action":"heartbeat", "tab":"tab-second-456"})
+            result = dash.browser_command({"action":"open"})
+            self.assertTrue(result["present"])
+            self.assertIsNone(dash.browser_command({"action":"heartbeat", "tab":"tab-first-123"})["command"])
+            second = dash.browser_command({"action":"heartbeat", "tab":"tab-second-456"})
+            self.assertEqual(second["command"]["page"], "refresh")
+
+
     def test_dashboard_server_binds_exclusively(self):
         self.assertFalse(dash.DashboardServer.allow_reuse_address)
         first = dash.DashboardServer(("127.0.0.1", 0), dash.Handler)
