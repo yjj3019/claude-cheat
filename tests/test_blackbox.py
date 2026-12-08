@@ -289,6 +289,42 @@ class BlackboxTests(unittest.TestCase):
         self.assertTrue(event["content_truncated"])
         self.assertEqual(event["content_omission"], "incomplete_or_oversized_record")
 
+    def test_a_transient_sharing_error_does_not_lose_the_write(self):
+        # Windows raises WinError 5 while another handle still has the destination open.
+        # That is a short delay, not a failed recording, so the write waits and retries.
+        self.box.start("metadata", {})
+        real_replace = os.replace
+        calls = []
+
+        def flaky_replace(source, destination):
+            calls.append(destination)
+            if len(calls) < 3:
+                error = PermissionError(13, "Access is denied", str(destination))
+                error.winerror = 5
+                raise error
+            return real_replace(source, destination)
+
+        with patch("os.replace", side_effect=flaky_replace):
+            self.box.mark({"metrics": {"requests": 1}})
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(json.loads(self.box.path.read_text(encoding="utf-8"))["events"][-1]["snapshot"]["requests"], 1)
+
+    def test_a_permanent_replace_failure_is_not_retried_forever(self):
+        self.box.start("metadata", {})
+        calls = []
+
+        def denied(source, destination):
+            calls.append(destination)
+            error = PermissionError(13, "Access is denied", str(destination))
+            error.winerror = 5
+            raise error
+
+        with patch("os.replace", side_effect=denied):
+            with self.assertRaises(PermissionError):
+                self.box.mark({})
+        self.assertGreater(len(calls), 1)
+        self.assertLessEqual(len(calls), 20)
+
 
 if __name__ == "__main__":
     unittest.main()
