@@ -39,3 +39,5 @@ openclaude.config.yaml.*
 .update-cache.json.tmp
 .openclaude-update.lock
 .openclaude-update-incomplete
+# Test runner scratch reports (deleted on success, kept only after a crash)
+.shard-*.json

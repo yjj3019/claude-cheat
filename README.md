@@ -603,17 +603,18 @@ CLI는 포트를 바꾸지 않으므로 재연결만 하면 계속 동작합니�
 
 ```powershell
 $env:CLAUDE_CHEAT_LIVE = '0'               # 기본 검증에서는 실제 CLI·제공자 추론을 비활성화
-node --test tests/*.test.mjs
-python -m unittest discover -s tests -p 'test_*.py' -v
+node tests/run_node_tests.mjs              # 전체 Node 검사(샤딩 가능)
+python -B tests/run_tests.py               # 전체 Python 검사(샤딩 가능)
 python openrouterAdvisor.py --self-test
 node --check claudeRouteProxy.mjs
+python -B doctor.py --report               # 세션 없이 설치 상태 점검(리다크션된 보고서)
 node tests/simulate.mjs --soak 3000        # 합성 트래픽·장기 세션·메모리
 node tests/fuzz.mjs --iterations 2000      # 프록시 퍼징(결정적 시드)
 python -m unittest discover -s tests -p test_fuzz_dashboard.py  # 대시보드 퍼징
 python tests/live_smoke.py --dry-run       # 설정 존재 여부만 확인(무과금)
 ```
 
-현재 저장소 기준 회귀 검사 수는 **Node 902개**(1개 skip), **Python 961개**(10개는 환경 의존 검사로 skip)입니다(2026-12-08 측정). 테스트 수는 릴리스마다 달라지므로 위 명령으로 직접 확인하세요. PR 전 필수 검사와 표면별 선택 기준은 [`CONTRIBUTING.md`의 검증 계약](CONTRIBUTING.md#검증-계약)에 있습니다.
+현재 저장소 기준 회귀 검사 수는 **Node 907개**, **Python 987개**(10개는 환경 의존 검사로 skip)입니다(2026-12-08 측정). 테스트 수는 릴리스마다 달라지므로 위 명령으로 직접 확인하세요. PR 전 필수 검사와 표면별 선택 기준은 [`CONTRIBUTING.md`의 검증 계약](CONTRIBUTING.md#검증-계약)에 있습니다.
 
 - Windows 프로세스 트리 테스트(`test_local_lifecycle`)와 동시성 스트레스(`test_dashboard_concurrency`)는 **기본 스위트에서 건너뜁니다**. 실제 프로세스 트리를 띄우거나 서버에 12스레드를 걸기 때문에 느리고 부하에 민감합니다. 필요할 때만 `$env:CLAUDE_CHEAT_SLOW = '1'`로 켜세요.
 - 프로세스 트리 테스트는 **Git Bash**가 필요합니다. `C:\Windows\System32\bash.exe`(WSL)는 Windows 파이썬 경로를 실행하지 못해 자동으로 건너뜁니다.

@@ -19,12 +19,15 @@ Claude Code 앞에 서서 요청을 OpenRouter·Local LLM·CLI 백엔드로 라�
 | `openrouterAdvisor.py` | 세션 오케스트레이션·프로바이더 선택·env 구성 |
 | `claudeRouteProxy.mjs` | HTTP 프록시: 모델별 라우팅, 검증, 재시도, SSE |
 | `routeConfig.py` | 설정 읽기·검증·원자적 저장 |
-| `routeDashboard.py` | 대시보드·설정/사용량 API (UI 문자열이 파일 안에 인라인) |
+| `routeDashboard.py` | 대시보드·설정/사용량 API |
+| `dashboard/` | 대시보드 UI 자산: `*.css`, `*.js`, `*.html` (모듈이 읽어서 조립) |
+| `doctor.py` | 세션 없이 설치 상태를 점검하고 리다크션된 보고서를 출력 |
 | `cliBackend.py` | Claude Code·Codex·Grok CLI 백엔드 |
 | `localProcessTree.py` | Windows Job 객체 기반 프로세스 트리 종료 |
 | `usage_ledger.py` | SQLite 사용량 원장 |
 | `routeVersion.py` | 버전·업데이트 확인 |
 | `tests/` | Python `unittest` 30여 개 + Node `node:test` 30여 개 |
+| `tests/run_tests.py`, `tests/run_node_tests.mjs` | 샤딩 러너. 테스트가 사라진 실행을 실패(exit 3)로 처리 |
 
 ## 작업 방식
 
@@ -57,9 +60,9 @@ Claude Code 앞에 서서 요청을 OpenRouter·Local LLM·CLI 백엔드로 라�
   것인지 확인한 뒤에만 종료합니다.
 - **비밀을 로그에 남기지 마세요.** 요청·응답·에러 문자열은 기존 redaction 경로를
   통과시킵니다.
-- **`routeDashboard.py`의 UI 문자열을 무심코 고치지 마세요.** HTML/CSS/JS가 이스케이프된
-  파이썬 리터럴로 들어 있어, 따옴표·백슬래시 하나가 페이지 전체를 깨뜨립니다. 수정 후에는
-  대시보드 테스트(`test_route_dashboard`, `dashboard_dom.test.mjs`)를 반드시 돌리세요.
+- **대시보드 UI는 `dashboard/`에서 고치세요.** `routeDashboard.py`는 자산을 읽어 조립할 뿐이므로,
+  HTML/CSS/JS를 파이썬 문자열로 되돌려 넣지 마세요. UI를 바꾸면 `tests/test_dashboard_assets.py`,
+  `test_route_dashboard`, `dashboard_dom.test.mjs`를 함께 돌립니다.
 - **로그·산출물을 커밋하지 마세요.** `*.log`, `.*-test-output.txt`, `.usage-stats/`,
   `.analysis/`는 무시 대상입니다.
 - **반복되는 리뷰 지적을 국소 패치로 덮지 마세요.** 같은 지적이 두 번 나오면 설계

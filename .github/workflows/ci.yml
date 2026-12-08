@@ -101,13 +101,17 @@ jobs:
           Write-Host "Parsed $($files.Count) PowerShell file(s)."
 
   python-tests:
-    name: Python tests
+    name: Python tests (shard ${{ matrix.shard }}/3)
     needs: changes
     if: ${{ github.event_name != 'pull_request' || needs.changes.outputs.code == 'true' }}
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 30
     env:
       PYTHONPATH: '.;tests'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -119,15 +123,21 @@ jobs:
 
       # The suite is self-contained: no credentials, no model, no network. Anything
       # that would cost tokens is skipped unless CLAUDE_CHEAT_LIVE=1 is set locally.
-      - name: Run the full unittest suite
-        run: python -B -m unittest discover -s tests -p "test_*.py"
+      # The runner fails with exit 3 when a shard loses tests instead of reporting
+      # them, which is a different failure from a failing test.
+      - name: Run the unittest shard
+        run: python -B tests/run_tests.py --shards 3 --shard-index ${{ matrix.shard }}
 
   node-tests:
-    name: Node tests
+    name: Node tests (shard ${{ matrix.shard }}/2)
     needs: changes
     if: ${{ github.event_name != 'pull_request' || needs.changes.outputs.code == 'true' }}
     runs-on: windows-2022
-    timeout-minutes: 30
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -138,11 +148,10 @@ jobs:
           node-version: '22'
           package-manager-cache: false
 
-      # Same command the README documents, run from the repository root because the
-      # tests resolve the proxy and fixtures by relative path.
-      - name: Run every *.test.mjs
-        shell: bash
-        run: node --test tests/*.test.mjs
+      # The runner requires a complete JUnit report per shard: a file that ends before
+      # node's runner reports is exit 3, not a silent pass.
+      - name: Run the node:test shard
+        run: node tests/run_node_tests.mjs --shards 2 --shard-index ${{ matrix.shard }}
 
   # One stable name for branch protection. Without this, a docs-only pull request is
   # "green" because every job skipped, and a matrix change silently leaves the old

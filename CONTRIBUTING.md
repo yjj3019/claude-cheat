@@ -26,21 +26,35 @@ cd claude-cheat
 | 변경한 표면 | 필수 로컬 검증 |
 | --- | --- |
 | 문서(`*.md`)만 | 없음. 링크와 명령이 실제와 맞는지만 확인 |
-| Python(`*.py`) | `python -B -m unittest discover -s tests -p "test_*.py"` |
-| Node/프록시(`*.mjs`, `*.js`) | `node --test "tests/*.test.mjs"` |
-| PowerShell(`*.ps1`, `*.cmd`) | 아래 정적 검사 + 관련 unittest |
+| Python(`*.py`) | `python -B tests/run_tests.py` |
+| Node/프록시(`*.mjs`, `*.js`) | `node tests/run_node_tests.mjs` |
+| 대시보드 UI(`dashboard/`) | `python -B -m unittest test_route_dashboard test_dashboard_assets` + `node --test tests/dashboard_dom.test.mjs` |
+| PowerShell(`*.ps1`, `*.cmd`) | 아래 정적 검사 + `python -B -m unittest test_install_launcher` |
 | CI·도구 설정 | 위 전부 + 정적 검사 |
 
-Python 테스트는 저장소 루트를 import 경로에 넣어야 합니다.
+테스트 러너는 저장소 루트에서 실행합니다. Python 테스트는 저장소 루트를 import 경로에 넣어야
+하므로 러너가 직접 설정합니다.
 
 ```powershell
-$env:PYTHONPATH = '.;tests'
-python -B -m unittest discover -s tests -p "test_*.py"
+python -B tests/run_tests.py                    # 전체
+python -B tests/run_tests.py --shards 3 --shard-index 2
+node tests/run_node_tests.mjs                   # 전체
+node tests/run_node_tests.mjs --shards 2 --shard-index 1
 ```
 
-전체 Python 스위트는 2026-12 기준 **961개 테스트, 약 14분**입니다. 네트워크·모델·키가
-필요한 검사는 `CLAUDE_CHEAT_LIVE=1`을 설정할 때만 실행되며, 기본값은 건너뜁니다.
-그 플래그를 켜면 실제 토큰이 과금될 수 있으니 PR 검증에는 쓰지 마세요.
+두 러너는 **테스트가 사라진 경우를 실패로 처리**합니다. 종료 코드는 `0` 통과, `1` 테스트
+실패, `2` 사용법 오류, `3` 미완료(러너가 완료 보고를 남기지 못함)입니다. 3번은 조용히
+초록으로 넘어가던 경우를 잡기 위한 것이므로, 원인을 확인하기 전에 무시하지 마세요.
+
+전체 스위트 규모는 2026-12 측정 기준 **Python 987개(샤딩 3개, 10개 skip, 약 15분)**, **Node 907개(샤딩 2개, 약 2분)** 입니다.
+네트워크·모델·키가 필요한 검사는 `CLAUDE_CHEAT_LIVE=1`을 설정할 때만 실행되며, 기본값은
+건너뜁니다. 그 플래그를 켜면 실제 토큰이 과금될 수 있으니 PR 검증에는 쓰지 마세요.
+
+### 지원 리포트
+
+무엇이 깨졌는지 사용자에게 물어볼 때는 `python doctor.py --report`를 요청하세요. 이 명령은
+세션을 시작하지 않고 설정·프록시·실행기 설치 상태만 읽어서, 홈 경로·사용자명·호스트·IP·
+토큰을 지운 붙여넣기용 보고서를 출력합니다.
 
 ### 정적 검사
 
