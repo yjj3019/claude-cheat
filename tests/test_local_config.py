@@ -604,6 +604,8 @@ class LocalProcessGuardTests(unittest.TestCase):
                 kernel.CloseHandle.assert_called_once_with(123)
                 process.kill.assert_not_called()
                 process.terminate.assert_not_called()
+                self.assertEqual(process.stdout.close.call_count, 1,
+                                 "a failed guardian must not leak its stdout pipe")
 
     def test_guardian_spawn_failure_closes_parent_handle(self):
         guard = route.localProcessTree
@@ -639,6 +641,63 @@ class LocalProcessGuardTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 guard.ensure_windows_local_tree()
         spawn.assert_not_called()
+
+
+class ProcessTreeOwnershipTests(unittest.TestCase):
+    """A pid captured at spawn can be reused; the job must not adopt a stranger."""
+
+    @unittest.skipUnless(os.name == "nt", "Windows job-object contract")
+    def test_job_attach_refuses_a_pid_whose_identity_changed(self):
+        guard = route.localProcessTree
+        kernel = mock.Mock()
+        kernel.CreateJobObjectW.return_value = 456
+        kernel.SetInformationJobObject.return_value = True
+        kernel.AssignProcessToJobObject.return_value = True
+        kernel.OpenProcess.return_value = 789
+        with mock.patch.object(guard, "_kernel", return_value=kernel), \
+             mock.patch.object(guard, "process_identity", return_value=(4321, 999)):
+            self.assertIsNone(guard.create_job_for(4321, (4321, 111)))
+        kernel.AssignProcessToJobObject.assert_not_called()
+        closed = [call.args[0] for call in kernel.CloseHandle.call_args_list]
+        self.assertIn(456, closed, "the unused job handle must be closed")
+        self.assertIn(789, closed, "the process handle must be closed")
+
+    @unittest.skipUnless(os.name == "nt", "Windows job-object contract")
+    def test_job_attach_proceeds_when_the_identity_matches(self):
+        guard = route.localProcessTree
+        kernel = mock.Mock()
+        kernel.CreateJobObjectW.return_value = 456
+        kernel.SetInformationJobObject.return_value = True
+        kernel.AssignProcessToJobObject.return_value = True
+        kernel.OpenProcess.return_value = 789
+        with mock.patch.object(guard, "_kernel", return_value=kernel), \
+             mock.patch.object(guard, "process_identity", return_value=(4321, 111)):
+            self.assertEqual(guard.create_job_for(4321, (4321, 111)), 456)
+        kernel.AssignProcessToJobObject.assert_called_once()
+
+    @unittest.skipUnless(os.name == "nt", "kernel32 is only resolved on Windows")
+    def test_kernel_entry_points_are_resolved_once(self):
+        guard = route.localProcessTree
+        with mock.patch.object(guard, "_KERNEL", None):
+            first = guard._kernel()
+            second = guard._kernel()
+        self.assertIs(first, second, "a long takeover must not re-resolve kernel32 every second")
+
+    def test_keeper_ends_on_a_handoff_without_a_usable_port(self):
+        with mock.patch.object(route, "_adopt_detached_handoff"), \
+             mock.patch.object(route, "read_instance_handoff", return_value={"port": "not-a-port"}), \
+             mock.patch.object(route, "port_open") as opened:
+            self.assertEqual(route.keep_instance_alive(Path("unused-instance")), 0)
+        opened.assert_not_called()
+
+    def test_keeper_still_uses_a_valid_port(self):
+        with mock.patch.object(route, "_adopt_detached_handoff"), \
+             mock.patch.object(route, "read_instance_handoff",
+                               side_effect=[{"port": 8787, "nonce": "n"}, None]), \
+             mock.patch.object(route, "port_open", return_value=True) as opened, \
+             mock.patch.object(route, "verify_owned_proxy", return_value=True):
+            self.assertEqual(route.keep_instance_alive(Path("unused-instance"), poll_seconds=0), 0)
+        opened.assert_called_once_with(8787)
 
 
 class LocalMetadataTests(LocalTestCase):

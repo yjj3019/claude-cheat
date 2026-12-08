@@ -672,7 +672,13 @@ def keep_instance_alive(instance_dir, poll_seconds=2.0) -> int:
         if record is None:
             log_route_marker("keeper instance handoff gone; releasing the routed proxy")
             return 0
-        if not port_open(record.get("port")):
+        port = record.get("port")
+        if type(port) is not int or not 1 <= port <= 65535:
+            # A corrupt handoff must end the keeper, not raise out of it: an exception here
+            # would drop the keeper's pipe end and take a healthy proxy with it.
+            log_route_marker("keeper instance handoff has no usable port; releasing the routed proxy")
+            return 0
+        if not port_open(port):
             log_route_marker(f"keeper proxy port closed; releasing the routed proxy")
             return 0
         try:

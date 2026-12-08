@@ -429,7 +429,7 @@ def _run(argv, prompt, env, cwd, timeout, cancelled, process_timing=None):
         except (BrokenPipeError, OSError, ValueError):
             pass  # A CLI that rejects authentication may exit before reading its prompt.
     try:
-        job = localProcessTree.create_job_for(process.pid)
+        job = localProcessTree.create_job_for(process.pid, identity)
         if os.name == "nt" and job is None and process.poll() is None:
             # A child that already died inside the Popen -> job-attach window must fall
             # through to the drain-and-diagnose path below (staged failure diagnostic /
