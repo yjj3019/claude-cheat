@@ -4423,7 +4423,38 @@ class Handler(BaseHTTPRequestHandler):
     # A local client that opens a socket and trickles headers must not hold a thread forever.
     timeout = 15
 
+    # A rejection that never reads the request body leaves those bytes in the receive queue,
+    # and Windows resets a socket that is closed with data still queued: the reset can reach
+    # the client before it reads the reply, which is how a 403 turned into a lost connection.
+    # Every reply therefore drains what the handler did not consume.
+    _body_consumed = False
+    _drain_chunk = 8192
+
+    def _drain_request_body(self):
+        if self._body_consumed:
+            return
+        self._body_consumed = True
+        try:
+            length = int(self.headers.get("content-length") or 0)
+        except (TypeError, ValueError):
+            return
+        if length <= 0:
+            return
+        # A body over the cap is refused unread; reading it in full would be the denial of
+        # service it was rejected for, so only the bytes already owed are taken back.
+        remaining = min(length, BYTES_CAP)
+        try:
+            while remaining > 0:
+                chunk = self.rfile.read(min(remaining, self._drain_chunk))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except (OSError, ValueError):
+            # A client that vanished mid-body has no reply left to protect.
+            self.close_connection = True
+
     def _send(self, status, content_type, payload, headers=None):
+        self._drain_request_body()
         body = payload.encode("utf-8")
         self.send_response(status)
         self.send_header("content-type", content_type)
@@ -4651,6 +4682,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, "application/json; charset=utf-8", json.dumps({"error": "invalid_length"}))
         if length > BYTES_CAP:
             return self._send(413, "application/json; charset=utf-8", json.dumps({"error": "request_too_large"}))
+        # From here the body belongs to this handler: a later rejection must not try to
+        # drain it again, because a read of bytes already taken would wait for an EOF.
+        self._body_consumed = True
         try:
             payload = json.loads(self.rfile.read(length) or b"{}")
         except ValueError:

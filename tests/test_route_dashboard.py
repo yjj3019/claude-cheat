@@ -1600,6 +1600,67 @@ class ServerTests(unittest.TestCase):
             first.server_close()
 
 
+class RejectedRequestBodyTests(unittest.TestCase):
+    """A refusal that skips the body must not leave it queued for the socket close."""
+
+    def handler(self, body, content_length):
+        handler = dash.Handler.__new__(dash.Handler)
+        handler.headers = {} if content_length is None else {"content-length": str(content_length)}
+        handler.rfile = io.BytesIO(body)
+        handler.close_connection = False
+        return handler
+
+    def test_the_declared_body_is_taken_back_before_the_reply(self):
+        handler = self.handler(b'{"provider": "local"}', 21)
+        handler._drain_request_body()
+        self.assertEqual(handler.rfile.read(), b"", "the whole body must be consumed")
+
+    def test_a_body_the_handler_read_is_not_read_again(self):
+        handler = self.handler(b'{"provider": "local"}', 21)
+        handler._body_consumed = True
+        handler._drain_request_body()
+        self.assertEqual(handler.rfile.tell(), 0, "a consumed body must not wait for an EOF")
+
+    def test_draining_twice_is_harmless(self):
+        handler = self.handler(b"payload", 7)
+        handler._drain_request_body()
+        handler._drain_request_body()
+        self.assertEqual(handler.rfile.tell(), 7)
+
+    def test_a_missing_or_broken_length_is_ignored(self):
+        for content_length in (None, 0, -1):
+            with self.subTest(content_length=content_length):
+                handler = self.handler(b"payload", content_length)
+                handler._drain_request_body()
+                self.assertEqual(handler.rfile.tell(), 0)
+
+    def test_an_oversized_body_is_not_read_in_full(self):
+        handler = self.handler(b"x" * 16, 10 * dash.BYTES_CAP)
+        handler._drain_request_body()
+        self.assertEqual(handler.rfile.tell(), 16, "the cap bounds the read, EOF ends it")
+
+    def test_a_rejected_post_still_delivers_its_error_over_a_real_socket(self):
+        import threading
+        server = dash.DashboardServer(("127.0.0.1", 0), dash.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        # The body of an unauthorized request is never parsed, so it used to stay queued
+        # and Windows reset the socket on close; the reset could beat the client's read
+        # and turn the 403 into ConnectionAbortedError.
+        body = json.dumps({"provider": "local", "mode": "inference", "padding": "x" * 8192})
+        for _ in range(3):
+            conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)
+            try:
+                conn.request("POST", "/api/test", body=body,
+                             headers={"content-type": "application/json"})
+                response = conn.getresponse()
+                self.assertEqual((response.status, json.loads(response.read())),
+                                 (403, {"error": "token_required"}))
+            finally:
+                conn.close()
+
+
 class ConfigTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(mock.patch.object(dash, "live_sessions", return_value=[]))
