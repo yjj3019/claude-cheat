@@ -16,6 +16,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import atomicReplace
 import localProcessTree
 import openrouterAdvisor as route
 
@@ -284,7 +285,7 @@ class AtomicJsonStateTests(unittest.TestCase):
         stderr = io.StringIO()
         with mock.patch.object(route.os, "replace", side_effect=denied), contextlib.redirect_stderr(stderr):
             self.write_handoff()
-        self.assertEqual(len(attempts), route._WRITE_RETRY_ATTEMPTS)
+        self.assertEqual(len(attempts), atomicReplace.ATTEMPTS)
         self.assert_replaced()
         events = [json.loads(line) for line in stderr.getvalue().splitlines() if line.strip()]
         self.assertEqual(events, [{"event": "state_write_fallback", "file": ".session-handoff.json"}])

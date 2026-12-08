@@ -20,6 +20,7 @@ Callers keep using the historical environment-style names (``OPENROUTER_MODEL`` 
 mapping to YAML keys lives in ``SECTIONS``. A service that has no section yet falls back,
 read-only, to its legacy dotenv file (``.env.openrouter`` / ``.env.local-llm``).
 """
+import atomicReplace
 import base64
 import contextlib
 import hashlib
@@ -27,7 +28,6 @@ import hmac
 import json
 import logging
 import os
-import random
 import re
 import tempfile
 import threading
@@ -123,8 +123,6 @@ SECTIONS = {
 }
 
 # Renaming over a file a Windows reader or scanner holds open fails with these.
-_RETRY_WINERRORS = {5, 32, 33}  # ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
-_RETRY_ATTEMPTS = 4
 _WRITE_LOCK = threading.Lock()
 # Characters that would break a line or are never meaningful in a setting; refused on write.
 FORBIDDEN = re.compile("[\x00-\x1f\x7f\u0085  ]")
@@ -421,15 +419,11 @@ def update_text(text, section, updates):
 
 def _replace_with_retry(source, target):
     """os.replace with bounded retries for Windows sharing/locking contention."""
-    for attempt in range(_RETRY_ATTEMPTS):
-        try:
-            os.replace(source, target)
-            return True
-        except OSError as error:
-            if getattr(error, "winerror", None) not in _RETRY_WINERRORS or attempt == _RETRY_ATTEMPTS - 1:
-                return False
-            time.sleep(0.05 * (2 ** attempt) + random.uniform(0, 0.01))
-    return False
+    try:
+        atomicReplace.replace(source, target)
+        return True
+    except OSError:
+        return False
 
 
 def read_legacy(path):

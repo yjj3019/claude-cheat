@@ -1,4 +1,5 @@
 """Bounded, credential-free startup evidence shared by launcher and monitoring."""
+import atomicReplace
 import json
 import os
 import tempfile
@@ -21,7 +22,7 @@ def record(root, instance, provider, stage, code, exit_code=None):
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 json.dump(data, handle)
-            os.replace(temporary, directory / (instance + ".json"))
+            atomicReplace.replace(temporary, directory / (instance + ".json"))
         finally:
             if os.path.exists(temporary):
                 os.unlink(temporary)

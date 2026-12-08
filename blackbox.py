@@ -15,6 +15,7 @@ import threading
 import time
 import uuid
 
+import atomicReplace
 import routeConfig
 
 MAX_BYTES = 2 * 1024 * 1024
@@ -29,26 +30,6 @@ _PRIVATE_KEY = re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\s
 
 def _stamp():
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
-
-
-# A reader may still hold the destination when a writer replaces it. Python 3.12 on
-# Windows then raises PermissionError(WinError 5) instead of replacing; the handle is gone
-# a moment later, so a short bounded wait keeps a status read from failing a write. This
-# is the same transient sharing error antivirus and indexers produce for a fresh file.
-_REPLACE_ATTEMPTS = 20
-_REPLACE_DELAY_SECONDS = 0.01
-
-
-def _replace_atomically(tmp, path):
-    for attempt in range(_REPLACE_ATTEMPTS):
-        try:
-            os.replace(tmp, path)
-            return
-        except OSError as error:
-            transient = getattr(error, "winerror", None) in (5, 32, 33)
-            if not transient or attempt == _REPLACE_ATTEMPTS - 1:
-                raise
-            time.sleep(_REPLACE_DELAY_SECONDS)
 
 
 def _redact(value):
@@ -280,7 +261,7 @@ class Blackbox:
         try:
             with os.fdopen(descriptor, "wb") as handle:
                 handle.write(raw)
-            _replace_atomically(tmp, self.path)
+            atomicReplace.replace(tmp, self.path)
         finally:
             try:
                 os.unlink(tmp)

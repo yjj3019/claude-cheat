@@ -15,6 +15,7 @@ actions explicitly update the shared configuration file. Run it next to a routin
 """
 
 import argparse
+import atomicReplace
 import contextlib
 import concurrent.futures
 import gzip
@@ -941,7 +942,7 @@ def _save_usage_states(states, now=None):
         temporary = USAGE_CACHE_FILE.with_name(
             f".{USAGE_CACHE_FILE.name}.{os.getpid()}.{secrets.token_hex(3)}.tmp")
         temporary.write_text(json.dumps(payload), encoding="utf-8")
-        os.replace(temporary, USAGE_CACHE_FILE)
+        atomicReplace.replace(temporary, USAGE_CACHE_FILE)
         _USAGE_CACHE_META["saved_at"] = time.monotonic()
     except OSError:
         pass
@@ -1967,7 +1968,7 @@ def _write_shown_instance(instance_id):
     try:
         temporary = SESSION_SELECTION_FILE.with_name(SESSION_SELECTION_FILE.name + ".tmp")
         temporary.write_text(instance_id, encoding="utf-8")
-        os.replace(temporary, SESSION_SELECTION_FILE)
+        atomicReplace.replace(temporary, SESSION_SELECTION_FILE)
     except OSError:
         pass
 
@@ -3443,7 +3444,7 @@ def _attention_write(state):
     temporary = ATTENTION_FILE.with_name(f".{ATTENTION_FILE.name}.{os.getpid()}.{secrets.token_hex(3)}.tmp")
     try:
         temporary.write_text(json.dumps(state, ensure_ascii=False, sort_keys=True), encoding="utf-8")
-        os.replace(temporary, ATTENTION_FILE)
+        atomicReplace.replace(temporary, ATTENTION_FILE)
     except OSError:
         try:
             temporary.unlink()
@@ -5031,7 +5032,7 @@ def _write_pid_record(port, path=None, *, host="127.0.0.1"):
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as stream:
                 json.dump(record, stream)
-            os.replace(temp, path)
+            atomicReplace.replace(temp, path)
         finally:
             temp.unlink(missing_ok=True)
     return record
