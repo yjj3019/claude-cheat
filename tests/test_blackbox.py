@@ -2,6 +2,7 @@
 import json
 import os
 import tempfile
+import time
 import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -246,6 +247,10 @@ class BlackboxTests(unittest.TestCase):
         path = directory / (session + ".jsonl")
         old = self.root / "old-file"
         old.write_text("old-user-data\n", encoding="utf-8")
+        # Creation stamps are rounded to the system clock tick (up to ~16ms), so a file
+        # written within one tick of the registration reads as freshly created. Let the
+        # clock move on so "existed before the session" is unambiguous.
+        time.sleep(0.05)
         self.box.start("detailed", {})
         token = self.box.prepare_launch(session, root)
         self.box.register_launch(token, {"session_id": session, "transcript_path": str(path)})

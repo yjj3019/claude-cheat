@@ -32,6 +32,24 @@ def _stamp():
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
 
+def _file_clock_ns():
+    """A reading of the clock that Windows stamps file creation times with.
+
+    Its tick is coarse (up to ~16ms), so ``time.time_ns`` and a creation stamp are only
+    comparable when both come from this clock: Python 3.13+ reads the precise timer, which
+    runs up to one tick ahead of the stamp and would reject a file the session just wrote.
+    """
+    if os.name == "nt":
+        import ctypes
+        import ctypes.wintypes
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        stamp = ctypes.wintypes.FILETIME()
+        kernel.GetSystemTimeAsFileTime(ctypes.byref(stamp))
+        ticks = (stamp.dwHighDateTime << 32) | stamp.dwLowDateTime
+        return ticks * 100 - 11644473600000000000
+    return time.time_ns()
+
+
 def _redact(value):
     # Pattern-based filtering is not a guarantee: detailed recordings remain sensitive.
     value = _PRIVATE_KEY.sub("[redacted:private-key]", value)
@@ -358,7 +376,7 @@ class Blackbox:
                 raise ValueError("invalid_registration")
             try:
                 path = Path(event["transcript_path"])
-                registered_ns = time.time_ns()
+                registered_ns = _file_clock_ns()
                 try:
                     path.lstat()
                 except FileNotFoundError:
@@ -407,8 +425,13 @@ class Blackbox:
                     handle, info = _open_transcript(capture["projects_root"], capture["path"], capture["expected_session_id"])
                     with handle:
                         if capture.get("pending"):
+                            # A registration without a file adopts the transcript only once the
+                            # file is provably newer. The stamp has a clock-tick resolution, so a
+                            # file that predates the registration inside the same tick reads as
+                            # fresh; ties are accepted on purpose, because a session whose own
+                            # transcript lands in that tick must not lose its recording.
                             birth_ns = getattr(info, "st_birthtime_ns", None)
-                            if type(birth_ns) is not int or birth_ns < capture.get("registered_ns", time.time_ns()):
+                            if type(birth_ns) is not int or birth_ns < capture.get("registered_ns", _file_clock_ns()):
                                 raise ValueError("transcript_unavailable")
                             capture.update(device=info.st_dev, inode=info.st_ino, pending=False)
                             value["detail_status"] = "connected"
