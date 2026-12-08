@@ -180,6 +180,37 @@ test('a broken passthrough stream keeps one traceId across its lines', { timeout
   assert.equal(metrics.last.outcome, 'failed');
 });
 
+test('the loopback route token is redacted from a relayed error body and the logs',
+  { timeout: 15000 }, async t => {
+    const logs = captureConsole(t);
+    const upstreamBody = JSON.stringify({ error: { type: 'api_error', message: `bad header ${NONCE}` } });
+    const proxy = await startProxy(t, {
+      fetchImpl: async url => {
+        if (url === PLAN) return new Response(upstreamBody, { status: 400, headers: { 'content-type': 'application/json' } });
+        return new Response('external failed', { status: 500 });
+      } });
+    const response = await proxy.send({ model: 'claude-opus-5-5' });
+    const clientBody = await response.text();
+    assert.equal(clientBody.includes(NONCE), false, 'the route token leaked to the client');
+    assert.equal(logs.lines.join('\n').includes(NONCE), false, 'the route token leaked to the log');
+  });
+
+test('hop-by-hop headers from the Plan reply are not relayed to the client',
+  { timeout: 15000 }, async t => {
+    const proxy = await startProxy(t, {
+      fetchImpl: async url => url === PLAN
+        ? new Response('upstream failed', { status: 500, headers: { 'content-type': 'text/plain',
+          'keep-alive': 'timeout=99', 'proxy-authenticate': 'Basic realm="upstream"', trailer: 'x-checksum' } })
+        : new Response('external failed', { status: 500 }) });
+    const response = await proxy.send({ model: 'claude-opus-5-5' });
+    // Node itself emits its own Keep-Alive value, so the upstream marker is what must vanish.
+    assert.notEqual(response.headers.get('keep-alive'), 'timeout=99', 'keep-alive must not be relayed');
+    for (const name of ['proxy-authenticate', 'trailer'])
+      assert.equal(response.headers.get(name), null, `${name} must not be relayed to the client`);
+    await response.text();
+  });
+
+
 test('a credential in an upstream error body is redacted in the client body and the logs',
   { timeout: 15000 }, async t => {
     const logs = captureConsole(t);

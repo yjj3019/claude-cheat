@@ -36,6 +36,19 @@ const REDACTED_API_KEY = '[redacted:api-key]';
 const REDACTED_PROVIDER_KEY = '[redacted:provider-key]';
 // A provider error body is relayed only up to this many bytes after scrubbing.
 const MAX_ERROR_BODY = 64 * 1024;
+// An SSE frame ends with a blank line: LF or CRLF, never a bare CR (the documented
+// contract). Returns {index:-1} while the buffer does not yet hold a complete frame.
+function nextFrameBoundary(text, from = 0) {
+  const crlf = text.indexOf('\r\n\r\n', from);
+  const lf = text.indexOf('\n\n', from);
+  if (crlf !== -1 && (lf === -1 || crlf < lf)) return { index: crlf, length: 4 };
+  return lf === -1 ? { index: -1, length: 0 } : { index: lf, length: 2 };
+}
+// Headers that describe one hop and must never be relayed to the client: the proxy owns
+// framing, so an upstream keep-alive or upgrade hint would contradict the local response.
+const HOP_BY_HOP_RESPONSE = new Set(['connection', 'keep-alive', 'proxy-authenticate',
+  'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'content-length',
+  'content-encoding']);
 export function redactDiagnostic(text, secrets = []) {
   if (typeof text !== 'string' || !text) return text;
   let output = text;
@@ -50,6 +63,13 @@ export function redactDiagnostic(text, secrets = []) {
   output = output.replace(/\b(?:ghp_|github_pat_|xai-|AKIA)[A-Za-z0-9_-]{8,}/g, REDACTED_API_KEY);
   output = output.replace(/("x-api-key"\s*:\s*")(?!\[redacted:)[^"]*(")/gi, `$1${REDACTED_API_KEY}$2`);
   output = output.replace(/(x-api-key\s*[:=]\s*)(?!\[redacted:)[^\s"',}]+/gi, `$1${REDACTED_API_KEY}`);
+  // Providers and gateways echo credentials in shapes the rules above do not name: a query
+  // string, a generic JSON key, or a local gateway's own token. Catch those before the text
+  // reaches the log mirror or a relayed error body.
+  output = output.replace(/([?&](?:key|api[_-]?key|token|access[_-]?token|auth|signature)=)(?!\[redacted:)[^&\s"'<>]+/gi,
+    `$1${REDACTED_PROVIDER_KEY}`);
+  output = output.replace(/("?(?:authorization|proxy-authorization|api[_-]?key|access[_-]?token|secret|password|token)"?\s*[:=]\s*"?(?:(?:basic|bearer)\s+)?)(?!\[redacted:)(?!(?:basic|bearer)\s+\[redacted:)[^\s"',}]+/gi,
+    `$1${REDACTED_PROVIDER_KEY}`);
   return output;
 }
 // The one logging sink: every structured line of this proxy goes through it.
@@ -1378,16 +1398,22 @@ async function bufferedResponse(upstream, model, clientModel, stream, signal, on
       await drainIfNeeded();
       if (sse) {
         eventPending += eventDecoder.decode(value, { stream: true });
-        let boundary, terminal = false;
-        while ((boundary = /\r?\n\r?\n/.exec(eventPending))) {
-          const frame = eventPending.slice(0, boundary.index);
-          eventPending = eventPending.slice(boundary.index + boundary[0].length);
+        let terminal = false;
+        let start = 0;
+        let boundary = nextFrameBoundary(eventPending, start);
+        // Advance with indexOf instead of re-slicing the remainder per frame: a chunk that
+        // carried N frames used to copy the whole tail N times (O(n²) in the chunk size).
+        while (boundary.index !== -1) {
+          const frame = eventPending.slice(start, boundary.index);
+          start = boundary.index + boundary.length;
           const text = guarded(() => validator.validate(frame));
           if (onFrame) emit(text); else if (text) output.push(text);
           // Keep draining buffered frames after the stop so a trailing protocol error is
           // still caught, then stop reading; the provider may leave the stream open.
           if (validator.stopped) terminal = true;
+          boundary = nextFrameBoundary(eventPending, start);
         }
+        if (start) eventPending = eventPending.slice(start);
         if (terminal) break;
       }
     }
@@ -1791,7 +1817,8 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
   };
   // Diagnostics are redacted once, at the sink: the configured credentials are the most
   // specific secrets and the generic rules catch any provider text that echoed a token.
-  const secrets = [key, localKey, altKey].filter(secret => typeof secret === 'string' && secret.length >= 4);
+  // The route token is a credential too, so a header echo cannot publish loopback access.
+  const secrets = [nonce, key, localKey, altKey].filter(secret => typeof secret === 'string' && secret.length >= 4);
   const diagnostics = text => emitDiagnostic(text, secrets);
   // Counters stay in memory and are written to a small file at most once a second, so the
   // dashboard can read routing load without talking to this process.
@@ -2498,6 +2525,9 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
       const compatAlias = compatProfile && ['sonnet', 'opus', 'haiku', 'fable'].includes(model);
       const configuredAlias = provider === 'openrouter' && model === openrouterModel;
       const altRequested = altExternalUrl !== null && model === altAlias;
+      // A model id is forwarded upstream and written to the route log; an unbounded one
+      // would cost a megabyte per request in the body, the log line and the metrics sample.
+      if (typeof model === 'string' && model.length > 256) return reject(400, 'Model id too long');
       if (!compatAlias && !configuredAlias && !altRequested && !isPro(model) && !isSonnet(model) && model !== DEEPSEEK) return reject(403, 'Model blocked');
       const oauthOK = /^Bearer\s+sk-ant-oat/.test(req.headers.authorization || '') && !req.headers['x-api-key'] &&
         (req.headers['anthropic-beta'] || '').includes('oauth-');
@@ -2604,7 +2634,7 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
           { method: 'POST', headers, body: proBody, redirect: 'error', signal: plan.signal }), plan.signal);
         const responseHeaders = {};
         for (const [name, value] of upstream.headers)
-          if (!['connection', 'transfer-encoding', 'content-length', 'content-encoding'].includes(name)) responseHeaders[name] = value;
+          if (!HOP_BY_HOP_RESPONSE.has(name)) responseHeaders[name] = value;
         // Claude's retry contract expects seconds, even when an upstream supplies a date.
         const retryHint = responseHeaders['retry-after'];
         if (retryHint && !/^\d+(?:\.\d+)?$/.test(retryHint.trim())) {

@@ -49,6 +49,20 @@ async function run(t, parts) {
   return { status: response.status, text: await response.text(), calls };
 }
 
+// A provider can deliver a burst of frames in one network chunk. Scanning the buffer with
+// indexOf must keep every event; the earlier per-frame re-slice copied the tail each time.
+test('one chunk carrying hundreds of frames keeps every event', async t => {
+  const deltas = Array.from({ length: 400 }, (_, index) => frame('content_block_delta',
+    { index: 0, delta: { type: 'text_delta', text: `chunk-${index};` } })).join('');
+  const head = frame('message_start') +
+    frame('content_block_start', { index: 0, content_block: { type: 'text', text: '' } });
+  const tail = frame('content_block_stop', { index: 0 }) + frame('message_delta') + frame('message_stop');
+  const { status, text, calls } = await run(t, [head + deltas + tail]);
+  assert.equal(status, 200);
+  assert.equal((text.match(/chunk-\d+;/g) || []).length, 400, 'every frame in the burst survives');
+  assert.equal(calls.length, 1, 'a valid burst must not trigger a retry');
+});
+
 // A `[DONE]` sentinel can arrive as its own `data:` line after an empty one, which
 // joins to "\n[DONE]". Comparing the joined payload literally rejected the frame.
 test('a [DONE] sentinel split across data lines terminates cleanly', async t => {
