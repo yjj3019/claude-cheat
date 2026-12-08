@@ -160,7 +160,8 @@ class LocalDiagnosticTests(LocalTestCase):
 
     def test_diagnostic_cli_rejects_conflicting_modes_before_network(self):
         for args in (["--diagnose-local"], ["--provider", "local", "--check-local", "--diagnose-local"]):
-            result = route.subprocess.run([route.sys.executable, SPEC.origin, *args], capture_output=True, text=True, timeout=10)
+            result = route.subprocess.run([route.sys.executable, SPEC.origin, *args], capture_output=True,
+                                          encoding="utf-8", errors="replace", timeout=10)
             self.assertEqual(result.returncode, 2)
             self.assertIn("--diagnose-local requires --provider local", result.stderr)
 
@@ -226,7 +227,8 @@ class LocalCliModeTests(LocalTestCase):
         for args in (["--local-compat"], ["--provider", "local", "--local-compat", "--local-mode"],
                      ["--provider", "local", "--local-compat", "--check-local"],
                      ["--provider", "local", "--local-compat", "--diagnose-local"]):
-            result = route.subprocess.run([route.sys.executable, SPEC.origin, *args], capture_output=True, text=True, timeout=10)
+            result = route.subprocess.run([route.sys.executable, SPEC.origin, *args], capture_output=True,
+                                          encoding="utf-8", errors="replace", timeout=10)
             self.assertEqual(result.returncode, 2)
             self.assertIn("--local-compat requires --provider local", result.stderr)
         for provider, local_only in (("local", False), ("openrouter", True)):
@@ -556,7 +558,8 @@ class LocalCliModeTests(LocalTestCase):
     def test_local_mode_cli_rejects_other_modes_before_network(self):
         for args in (["--local-mode"], ["--provider", "local", "--local-mode", "--check-local"],
                      ["--provider", "local", "--local-mode", "--diagnose-local"]):
-            result = route.subprocess.run([route.sys.executable, SPEC.origin, *args], capture_output=True, text=True, timeout=10)
+            result = route.subprocess.run([route.sys.executable, SPEC.origin, *args], capture_output=True,
+                                          encoding="utf-8", errors="replace", timeout=10)
             self.assertEqual(result.returncode, 2)
             self.assertIn("--local-mode requires --provider local", result.stderr)
 

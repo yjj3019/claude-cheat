@@ -33,8 +33,12 @@ class SuiteRunnerTest(unittest.TestCase):
     def run_runner(self, *args):
         environment = dict(os.environ)
         environment.pop("PYTHONPATH", None)
+        # Decode explicitly: text mode defaults to the console code page, and a shard that
+        # prints a byte that code page rejects would crash the reader thread, leaving
+        # stdout/stderr as None instead of reporting the outcome this test asserts.
         return subprocess.run([sys.executable, "-B", str(RUNNER), "--tests-dir", str(self.tests_dir), *args],
-                              cwd=str(ROOT), env=environment, capture_output=True, text=True, timeout=120)
+                              cwd=str(ROOT), env=environment, capture_output=True,
+                              encoding="utf-8", errors="replace", timeout=120)
 
     def test_passing_shard_exits_zero(self):
         self.write("test_ok.py", "import unittest\n\nclass T(unittest.TestCase):\n"
@@ -56,8 +60,21 @@ class SuiteRunnerTest(unittest.TestCase):
         self.write("test_exit.py", "import os, unittest\n\nclass T(unittest.TestCase):\n"
                                   "    def test_die(self):\n        os._exit(0)\n")
         done = self.run_runner()
-        self.assertEqual(done.returncode, EXIT_INCOMPLETE, done.stdout + done.stderr)
+        self.assertEqual(done.returncode, EXIT_INCOMPLETE, (done.stdout or "") + (done.stderr or ""))
         self.assertIn("INCOMPLETE", done.stderr)
+
+    def test_output_the_console_cannot_decode_does_not_hide_the_exit_code(self):
+        # A CLI backend prints whatever bytes it likes, and every code page refuses some of
+        # them (0x81 is undefined in cp1252 and a lead byte without a trail in cp949).
+        # Reading the shard output as text used to raise inside the reader thread, so the
+        # captured streams came back as None and the outcome could not be reported.
+        self.write("test_noise.py", "import sys, unittest\n\nclass T(unittest.TestCase):\n"
+                                    "    def test_noise(self):\n"
+                                    "        sys.stdout.buffer.write(b'\\x81\\n')\n"
+                                    "        sys.stdout.flush()\n")
+        done = self.run_runner()
+        self.assertEqual(done.returncode, EXIT_OK, (done.stdout or "") + (done.stderr or ""))
+        self.assertIn("ran 1 test(s)", done.stdout)
 
     def test_shard_index_out_of_range_is_a_usage_error(self):
         self.write("test_ok.py", "import unittest\n\nclass T(unittest.TestCase):\n"

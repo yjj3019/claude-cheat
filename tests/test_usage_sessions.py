@@ -45,8 +45,9 @@ if sys.stdin.readline().strip() == "publish":
     route.write_handoff(port=2222, nonce="new", proxy_pid=202, cli_pid=os.getpid(),
                         mode="ordinary", provider="local")
 """
-        with subprocess.Popen([sys.executable, "-c", writer], text=True, stdin=subprocess.PIPE,
-                              stdout=subprocess.PIPE, env={**os.environ, "ROUTE_HANDOFF_PATH": str(path)},
+        with subprocess.Popen([sys.executable, "-c", writer], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, encoding="utf-8", errors="replace",
+                              env={**os.environ, "ROUTE_HANDOFF_PATH": str(path)},
                               cwd=Path(route.__file__).parent) as child:
             try:
                 self.assertEqual(child.stdout.readline().strip(), "ready")

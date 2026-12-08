@@ -119,7 +119,7 @@ class UsageEndToEndTests(unittest.TestCase):
             fixture = {"url": url, "token": token, "kind": "codex", "usage": {"input_tokens": 30, "output_tokens": 4}}
             subprocess.run(["node", "--input-type=module", "-e", NODE_FIXTURE, temp, "cli"],
                            cwd=Path(__file__).resolve().parent.parent, input=json.dumps(fixture),
-                           capture_output=True, text=True, check=True, timeout=30)
+                           capture_output=True, encoding="utf-8", errors="replace", check=True, timeout=30)
             ledger = UsageLedger(temp)
             self.assertEqual(ledger.collect()["events_inserted"], 1)
             row, = ledger.report("day")["rows"]
@@ -169,7 +169,7 @@ print(json.dumps({'stopReason': 'end_turn', 'model': 'fixture-native',
                             bridge["expectedError"] = "invalid_usage"
                         result = subprocess.run(["node", "--input-type=module", "-e", NODE_FIXTURE, str(workspace), "cli"],
                                                 input=json.dumps(bridge), cwd=root_dir,
-                                                text=True, capture_output=True, timeout=30)
+                                                capture_output=True, encoding="utf-8", errors="replace", timeout=30)
                         self.assertEqual(result.returncode, 0, result.stderr)
                         ledger = UsageLedger(workspace)
                         self.assertEqual(ledger.collect()["events_inserted"], 1)
@@ -191,7 +191,7 @@ print(json.dumps({'stopReason': 'end_turn', 'model': 'fixture-native',
         with tempfile.TemporaryDirectory() as temp:
             result = subprocess.run(
                 ["node", "--input-type=module", "-e", NODE_FIXTURE, temp],
-                cwd=root_dir, text=True, capture_output=True, timeout=20, check=True,
+                cwd=root_dir, capture_output=True, encoding="utf-8", errors="replace", timeout=20, check=True,
             )
             local_id, plan_id = json.loads(result.stdout.strip())
             ledger = UsageLedger(temp)
@@ -220,7 +220,7 @@ print(json.dumps({'stopReason': 'end_turn', 'model': 'fixture-native',
         root_dir = Path(__file__).resolve().parent.parent
         with tempfile.TemporaryDirectory() as temp:
             result = subprocess.run(["node", "--input-type=module", "-e", NODE_FIXTURE, temp, "stream"],
-                                    cwd=root_dir, text=True, capture_output=True, timeout=20, check=True)
+                                    cwd=root_dir, capture_output=True, encoding="utf-8", errors="replace", timeout=20, check=True)
             _, _, stream_id = json.loads(result.stdout.strip())
             ledger = UsageLedger(temp)
             self.assertEqual(ledger.collect()["events_inserted"], 3)

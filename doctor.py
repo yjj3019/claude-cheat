@@ -150,7 +150,8 @@ def _first_line_contains(path, needle):
 
 def _version_of(command):
     try:
-        done = subprocess.run(command, capture_output=True, text=True, timeout=15)
+        done = subprocess.run(command, capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=15)
     except (OSError, subprocess.SubprocessError):
         return "unavailable"
     return (done.stdout or done.stderr or "").strip().splitlines()[0] if done.stdout or done.stderr else "unavailable"

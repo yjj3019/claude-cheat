@@ -544,7 +544,8 @@ class StoreTests(unittest.TestCase):
             path.write_text(template.replace("{PROVIDER}", provider).replace("{NAME}", name),
                             encoding="utf-8")
             workers.append(subprocess.Popen([sys.executable, str(path)], cwd=str(root),
-                                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True))
+                                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                            encoding="utf-8", errors="replace"))
         results = [worker.communicate(timeout=120) for worker in workers]
         for worker, (_out, error) in zip(workers, results):
             self.assertEqual(worker.returncode, 0, error[-600:])

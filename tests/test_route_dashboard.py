@@ -1177,8 +1177,8 @@ class PageTests(unittest.TestCase):
                 with tempfile.TemporaryDirectory() as directory:
                     path = Path(directory) / "page.js"
                     path.write_text(script, encoding="utf-8")
-                    result = subprocess.run([node, "--check", str(path)],
-                                            capture_output=True, text=True, timeout=60)
+                    result = subprocess.run([node, "--check", str(path)], capture_output=True,
+                                            encoding="utf-8", errors="replace", timeout=60)
                 self.assertEqual(result.returncode, 0, result.stderr[:400])
 
     def test_pages_are_separated(self):

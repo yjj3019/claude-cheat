@@ -330,7 +330,8 @@ class OpenRouterConfigTests(unittest.TestCase):
         for args in (["--provider", "local", "--openrouter-compat"], ["--openrouter-compat", "--local-mode"],
                      ["--openrouter-compat", "--local-compat"], ["--openrouter-compat", "--check-local"],
                      ["--openrouter-compat", "--diagnose-local"]):
-            result = route.subprocess.run([route.sys.executable, SPEC.origin, *args], capture_output=True, text=True, timeout=10)
+            result = route.subprocess.run([route.sys.executable, SPEC.origin, *args], capture_output=True,
+                                          encoding="utf-8", errors="replace", timeout=10)
             self.assertEqual(result.returncode, 2)
             self.assertIn("--openrouter-compat requires --provider openrouter", result.stderr)
         for provider, flags in (("local", {}), ("openrouter", {"local_only": True}), ("openrouter", {"local_compat": True})):
