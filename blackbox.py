@@ -129,7 +129,9 @@ def _snapshot(value):
 
 
 def _normal_path(path):
-    return os.path.normcase(os.path.abspath(os.fspath(path)))
+    # realpath also expands an 8.3 short name (CI's temp directory is "RUNNER~1"), which
+    # normcase alone keeps verbatim while the opened handle always reports the long form.
+    return os.path.normcase(os.path.realpath(os.fspath(path)))
 
 
 def _opened_path(handle):
