@@ -561,7 +561,7 @@ async function openModelPicker(provider) {
 
 document.getElementById('guide').innerHTML = GUIDE;
 document.getElementById('stamp').textContent = '모델·키 설정과 연결 확인 · 저장은 새 세션부터 적용';
-loadConfig();
+// loadConfig() already ran above; a second call in the same tick only duplicates the request.
 
 // Mark the service a live routed session is using, so a dual-install is visible here.
 const _renderPickerBase = renderPicker;
@@ -614,11 +614,11 @@ async function saveDualProvider(enabled) {
     if (result.saved) {
       CONFIG.dual_provider = enabled;
       if (status) status.textContent = enabled
-        ? '이중 공급자 별칭을 켰0습니다. 다음 새 세션의 /model에서 Local↔OpenRouter를 전환할 수 있습니다.'
-        : '이중 공급자 별칭을 걌습니다. 다음 새 세션부터 단일 공급자로 실행됩니다.';
+        ? '이중 공급자 별칭을 켰습니다. 다음 새 세션의 /model에서 Local↔OpenRouter를 전환할 수 있습니다.'
+        : '이중 공급자 별칭을 껐습니다. 다음 새 세션부터 단일 공급자로 실행됩니다.';
     }
   } catch (error) {
-    if (status) status.textContent = '대시보드 연결이 끊겤습니다. 서버 실행 상태를 확인하세요.';
+    if (status) status.textContent = '대시보드 연결이 끊겼습니다. 서버 실행 상태를 확인하세요.';
   }
 }
 

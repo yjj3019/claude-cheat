@@ -130,13 +130,6 @@ function kv(label, value, mono) {
   return `<div class="row-kv"><span class="k">${esc(label)}</span><span class="v${mono ? ' mono' : ''}">${value}</span></div>`;
 }
 
-async function loadConfig() {
-  try {
-    CONFIG = await (await fetch('/api/config', {cache:'no-store'})).json();
-    if (typeof renderSettings === 'function') renderSettings(true);
-  } catch (error) { /* keep the previous view */ }
-}
-
 function providerReady(provider) {
   const fields = (CONFIG && CONFIG[provider] && CONFIG[provider].fields) || {};
   return PROVIDERS[provider].fields
@@ -257,7 +250,16 @@ async function checkVersionNow() {
   const pill = document.getElementById('version-pill');
   if (pill) { pill.textContent = '확인 중…'; pill.className = 'pill pill-mute'; }
   try {
-    const response = await fetch('/api/version?refresh=1', {cache: 'no-store'});
+    // Re-arming the check is a state change, so it carries the page token like other writes.
+    const response = await fetch('/api/version?refresh=1',
+      {cache: 'no-store', headers: {'x-dashboard-token': TOKEN}});
+    if (response.status === 403) {
+      if (pill) {
+        pill.textContent = '토큰 필요';
+        pill.title = '업데이트 확인은 쓰기 토큰이 필요합니다. 런처가 출력한 #token=… 주소로 다시 접속하세요.';
+      }
+      return;
+    }
     if (response.ok) renderVersion(await response.json());
     setTimeout(loadVersion, 1500);
     setTimeout(loadVersion, 6000);

@@ -515,7 +515,11 @@ let tickFailures = 0;
 async function tick(force) {
   try {
     const headers = SNAP && SNAP.etag ? {'if-none-match': SNAP.etag} : {};
-    const response = await fetch('/api/snapshot', {cache:'no-store', headers});
+    // A hung response must not silence the poll: without a deadline the loop never reaches
+    // its own setTimeout and the page keeps showing stale numbers as if nothing were wrong.
+    const signal = typeof AbortSignal !== 'undefined' && AbortSignal.timeout
+      ? AbortSignal.timeout(10000) : undefined;
+    const response = await fetch('/api/snapshot', {cache:'no-store', headers, signal});
     if (response.status === 304 && SNAP) {
       if (force) toast('ok', '새로고침했습니다');
       return SNAP;
@@ -536,9 +540,15 @@ async function tick(force) {
 }
 loadConfig();
 let pollTimer = null;
+// One owner per tick: a visibility restore starts a fresh chain while the previous fetch may
+// still be in flight, and both chains used to reschedule themselves forever (double traffic
+// and a double full re-render after every tab switch).
+let pollGeneration = 0;
 async function poll() {
+  const generation = ++pollGeneration;
   clearTimeout(pollTimer);
   const data = await tick();
+  if (generation !== pollGeneration) return;
   const base = tickFailures
     ? Math.min(30000, 1000 * Math.pow(2, Math.min(tickFailures, 4)))
     : (document.hidden ? 15000 : (data && data.refresh_ms ? data.refresh_ms : 5000));
@@ -546,6 +556,7 @@ async function poll() {
 }
 document.addEventListener('visibilitychange', () => {
   clearTimeout(pollTimer);
+  pollGeneration += 1; // the paused chain must not reschedule when its fetch returns
   gatewayLast = null; // Hidden intervals are not replayed as live arrivals.
   if (!document.hidden) poll();
 });

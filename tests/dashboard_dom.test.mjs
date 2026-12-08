@@ -233,6 +233,32 @@ test('usage polling is bounded and pauses while the page is hidden', async () =>
   assert.equal(calls,before+1);
 });
 
+test('a visibility pause does not fork a second snapshot poll chain', async () => {
+  const context=buildContext(), handlers={}, timers=[]; context.AbortSignal=AbortSignal;
+  context.document.addEventListener=(event,handler)=>{const previous=handlers[event];handlers[event]=()=>{previous?.();handler();};};
+  context.setTimeout=(fn,delay)=>{timers.push({delay});return timers.length;};
+  context.clearTimeout=id=>{if(id&&timers[id-1])timers[id-1].cleared=true;};
+  let calls=0, releaseFirst;
+  const gate=new Promise(resolve=>{releaseFirst=resolve;});
+  const seenOptions=[];
+  const sandbox={...context,globalThis:null}; sandbox.globalThis=sandbox;
+  // The fixture asks for a 2000ms snapshot refresh. The shared heartbeat schedules other
+  // delays, so this delay is what identifies the snapshot chain under test.
+  const armed=()=>timers.filter(timer=>timer.delay===2000&&!timer.cleared);
+  sandbox.fetch=async (url,options)=>{if(url==='/api/snapshot'){calls++;seenOptions.push(options||{});
+    if(calls===1)await gate;}return {ok:true,status:200,json:async()=>fixture()};};
+  vm.createContext(sandbox);vm.runInContext(scriptBundle(),sandbox,{filename:'dashboard.js'});
+  await Promise.resolve();
+  assert.ok(seenOptions[0].signal, 'a hung snapshot must carry a deadline');
+  assert.equal(seenOptions[0].signal.aborted, false);
+  // Toggle while the first fetch is still pending: the paused chain must not reschedule.
+  context.document.hidden=false;handlers.visibilitychange();
+  releaseFirst();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(calls,2,'the toggle starts exactly one new fetch');
+  assert.equal(armed().length,1,'only one snapshot chain may stay armed after a tab switch');
+});
+
 test('flow header and proxy share the observed state on the first snapshot', () => {
   const context=buildContext(); const sandbox={...context,globalThis:null}; sandbox.globalThis=sandbox;
   vm.createContext(sandbox); vm.runInContext(scriptBundle(),sandbox);

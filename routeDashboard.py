@@ -3451,6 +3451,28 @@ def _attention_write(state):
             pass
 
 
+# The dashboard reconciles this file on every snapshot (2s while a route is active), so an
+# unconditional write would replace the file ~40k times a day even when nothing changed.
+# Only the content is compared: ``updated_at`` moves on every reconcile by construction.
+_ATTENTION_LAST_CONTENT = {"path": None, "value": None}
+
+
+def _attention_content(state):
+    return json.dumps({key: value for key, value in state.items() if key != "updated_at"},
+                      ensure_ascii=False, sort_keys=True)
+
+
+def _attention_write_if_changed(state):
+    """Persist only when the reconciled state differs; return whether a write happened."""
+    content = _attention_content(state)
+    path = str(ATTENTION_FILE)
+    if _ATTENTION_LAST_CONTENT["path"] == path and content == _ATTENTION_LAST_CONTENT["value"]:
+        return False
+    _attention_write(state)
+    _ATTENTION_LAST_CONTENT.update({"path": path, "value": content})
+    return True
+
+
 def attention_id(alert):
     """Stable identity for one alert, independent of changing detail values."""
     code = str(alert.get("code") or "")
@@ -3532,7 +3554,7 @@ def attention_snapshot(alerts=None, session=None, now=None, reconcile=True):
         state = _attention_read()
         if reconcile:
             state = _attention_reconcile(state, alerts or [], session, now)
-            _attention_write(state)
+            _attention_write_if_changed(state)
         items = [item for item in (state.get("items") or {}).values() if isinstance(item, dict)]
     public = [_attention_public(item, now) for item in items]
     public.sort(key=lambda item: ({"critical": 0, "warn": 1}.get(item.get("level"), 2),
@@ -3580,7 +3602,7 @@ def attention_action(item_id, action, minutes=None, now=None):
         else:
             item.update({"state": "open", "resolution": None, "resolved_at": None, "snooze_until": None,
                          "muted_until": None, "updated_at": _attention_iso(now)})
-        _attention_write(state)
+        _attention_write_if_changed(state)
         return _attention_public(item, now)
 
 
@@ -4555,6 +4577,11 @@ class Handler(BaseHTTPRequestHandler):
             # Cheap by construction: the first call answers "checking" while the checkout
             # read and the remote comparison run in the background; ?refresh=1 re-arms them.
             refresh = parse_qs(urlsplit(self.path).query).get("refresh", ["0"])[0] in ("1", "true", "yes")
+            if refresh and not self._authorized():
+                # Re-arming the background read is a state change: a page the operator never
+                # opened must not be able to schedule local work through a drive-by GET.
+                return self._send(403, "application/json; charset=utf-8",
+                                  json.dumps({"error": "token_required"}))
             try:
                 payload = {**routeVersion.version_report(refresh=refresh, include_update=False),
                            "update": {"state": "disabled"}}
@@ -4816,15 +4843,70 @@ class DashboardServer(ThreadingHTTPServer):
     block_on_close = False
     request_queue_size = 64
     # Each accepted socket owns a thread until the handler finishes. The 15s socket timeout
-    # bounds how long one thread can live, and this cap bounds how many can exist at once so
-    # a connection flood cannot turn into an unbounded thread pile.
+    # bounds a single read, so a client that trickles one byte just below that limit could
+    # hold a slot forever; this total lifetime is enforced by a watchdog instead.
     max_connections = 64
+    # Long enough for the slowest legitimate handler (an 8s provider fetch plus retries),
+    # short enough that a trickle of half-open sockets cannot deny the dashboard.
+    connection_deadline = 60.0
 
     def __init__(self, server_address, *args, **kwargs):
         if server_address[0] == "::1":
             self.address_family = socket.AF_INET6
         self._connection_slots = threading.BoundedSemaphore(self.max_connections)
+        self._live_connections = {}
+        self._live_lock = threading.Lock()
+        self._reaper_stop = threading.Event()
+        self._reaper_started = False
         super().__init__(server_address, *args, **kwargs)
+
+    def serve_forever(self, poll_interval=0.5):
+        # Start the watchdog only once the server is accepting: construction happens before
+        # the PID record is published, and the reaper must never be mistaken for a worker.
+        self._start_connection_reaper()
+        return super().serve_forever(poll_interval)
+
+    def _start_connection_reaper(self):
+        if self._reaper_started or not self.connection_deadline or self.connection_deadline <= 0:
+            return
+        self._reaper_started = True
+        interval = max(0.2, min(1.0, self.connection_deadline / 4))
+
+        def reap(stop=self._reaper_stop, interval=interval):
+            while not stop.wait(interval):
+                self._expire_connections()
+
+        threading.Thread(target=reap, name="dashboard-connection-reaper", daemon=True).start()
+
+    def _track_connection(self, connection):
+        with self._live_lock:
+            self._live_connections[connection] = time.monotonic()
+
+    def _forget_connection(self, connection):
+        with self._live_lock:
+            self._live_connections.pop(connection, None)
+
+    def _expire_connections(self, now=None):
+        """Close sockets that outlived the total deadline; return how many were closed."""
+        if not self.connection_deadline or self.connection_deadline <= 0:
+            return 0
+        now = time.monotonic() if now is None else now
+        with self._live_lock:
+            expired = [connection for connection, started in self._live_connections.items()
+                       if now - started >= self.connection_deadline]
+            for connection in expired:
+                self._live_connections.pop(connection, None)
+        for connection in expired:
+            # shutdown() wakes a handler blocked in recv(); close() then releases the slot.
+            try:
+                connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
+                connection.close()
+            except OSError:
+                pass
+        return len(expired)
 
     def process_request(self, connection, address):
         if not self._connection_slots.acquire(blocking=False):
@@ -4834,9 +4916,11 @@ class DashboardServer(ThreadingHTTPServer):
             except OSError:
                 pass
             return
+        self._track_connection(connection)
         try:
             super().process_request(connection, address)
         except BaseException:
+            self._forget_connection(connection)
             self._connection_slots.release()
             raise
 
@@ -4844,7 +4928,20 @@ class DashboardServer(ThreadingHTTPServer):
         try:
             super().process_request_thread(connection, address)
         finally:
+            self._forget_connection(connection)
             self._connection_slots.release()
+
+    def server_close(self):
+        self._reaper_stop.set()
+        super().server_close()
+
+    def handle_error(self, request, client_address):
+        # A monitor is polled by browsers that close tabs and by the watchdog above, so a
+        # reset pipe is normal operation and must not print a traceback on every poll.
+        error = sys.exc_info()[1]
+        if isinstance(error, (ConnectionError, TimeoutError, socket.timeout)):
+            return
+        super().handle_error(request, client_address)
 
     def server_bind(self):
         if os.name == "nt":
