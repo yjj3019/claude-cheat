@@ -1192,7 +1192,7 @@ class PageTests(unittest.TestCase):
         self.assertIn("saveSettings", settings)
         self.assertNotIn("renderGrid", settings)
         for page in (dash.PAGE, dash.SETTINGS_PAGE, dash.BLACKBOX_PAGE, dash.CONNECTORS_PAGE,
-                     dash.SKILLS_PAGE, dash.TRIGGERS_PAGE):
+                     dash.SKILLS_PAGE, dash.TRIGGERS_PAGE, dash.AUTOPILOT_PAGE):
             self.assertIn("location.hash", page)
             self.assertNotIn("__DASHBOARD_TOKEN__", page)
             self.assertNotIn(dash.TOKEN, page)
@@ -1202,6 +1202,7 @@ class PageTests(unittest.TestCase):
             self.assertIn('href="/connectors"', page)
             self.assertIn('href="/skills"', page)
             self.assertIn('href="/triggers"', page)
+            self.assertIn('href="/autopilot"', page)
 
         self.assertNotIn('id="blackbox-title"', dash.PAGE)
         self.assertIn('id="blackbox-title"', dash.BLACKBOX_PAGE)
@@ -5135,6 +5136,7 @@ class AutoUpdateTests(unittest.TestCase):
     def test_source_fingerprint_tracks_content_changes(self):
         self.assertIn(dash.ROOT / "routeVersion.py", dash.DASHBOARD_SOURCE_FILES)
         self.assertIn(dash.ROOT / "VERSION", dash.DASHBOARD_SOURCE_FILES)
+        self.assertIn(dash.ROOT / "autopilot.py", dash.DASHBOARD_SOURCE_FILES)
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "source.py"
             path.write_text("one", encoding="utf-8")

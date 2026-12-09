@@ -511,6 +511,17 @@ Claude Code 2.1.304 이상에서 플러그인·스킬·MCP·hooks·하위 에이
 - 트리거는 세션을 직접 시작하지 않습니다. 작업을 대기열에 넣고, 다음 세션이 시작될 때 한 번 전달합니다.
 - 자세한 의미론과 상태 전이는 [트리거 문서](docs/TRIGGERS.ko.md)에 있습니다.
 
+### 대시보드 오토파일럿
+
+대시보드의 **오토파일럿** 화면은 대기열의 작업을 사람 없이 실행합니다. 트리거가 "대기열에 넣기"라면 오토파일럿은 "실행"이며, 실수로 돈이 나가지 않도록 **문 두 개**를 통과해야 합니다.
+
+- 정책 파일(`openclaude.autopilot.json`)의 `enabled`와 환경 변수 `OPENCLAUDE_AUTOPILOT=1`이 **둘 다** 있어야 실행됩니다. 어느 하나만으로는 아무것도 시작하지 않습니다.
+- 하루 실행 상한과 최소 간격은 메모리가 아니라 SQLite 행으로 셉니다. 크래시가 실행 횟수를 환불하지 않고, 두 프로세스가 마지막 한 칸을 동시에 노려도 실행은 하나입니다.
+- 승인은 작업 한 건에 1회용이며 만료됩니다. 화면의 `계획`은 실행기를 부르지 않고 "지금 돌면 허용인가"만 답합니다.
+- 제한 시간 초과로 결과를 알 수 없으면 `UNKNOWN`으로 남기고 **자동 재시도하지 않습니다.** 다시 돌리려면 새 승인이 필요합니다.
+- 기본 실행기는 `claude -p`를 인자 목록으로 띄우고 프롬프트를 표준 입력으로 보냅니다. 셸을 거치지 않습니다.
+- 정책 키·예산·승인 규칙은 [오토파일럿 문서](docs/AUTOPILOT.ko.md)에 있습니다.
+
 Plan 로그인을 조회하지 않으며 CLI에는 로컬 프록시용 임시 Bearer 토큰만 전달합니다. Local 서버 키는 프록시만 보유합니다. 미지원 기능이나 Local 실패를 Plan으로 전환하지 않고 명시적으로 거절합니다. 프록시의 외부 시도는 한 번이며 CLI 자체 재시도는 별도입니다. CLI의 `system` 역할 컨텍스트 메시지(비어 있지 않은 문자열 또는 text 블록)는 모든 모드에서 역할·내용을 그대로 전달합니다. 도구·thinking 블록이 섞인 system 메시지와 알 수 없는 메시지 필드는 계속 거절합니다.
 
 Local 실패 안내는 아래 코드로 구분합니다. 실패 뒤 기본 대기시간은 30초이며, 안내에 남은 초를 올림해 표시합니다. 대기가 끝나면 새 요청으로 복구를 확인하세요. 실패한 작업이 자동으로 완료되지는 않습니다.
@@ -746,9 +757,11 @@ python tests/bench_dashboard.py            # 10MB 로그 · 2,000개 세션 파�
 | [triggerRegistry.py](triggerRegistry.py) | 예약 정의·검증·슬롯 계산 |
 | [runLedger.py](runLedger.py) | 발화 기록 SQLite 원장(선점·펜스·미확정·확인) |
 | [scheduler.py](scheduler.py) | 틱 루프·대기열·세션 전달 텍스트 |
+| [autopilot.py](autopilot.py) | 대기열 무인 실행 정책·일일 예산·승인 게이트·실행기 |
 | [manifestStore.py](manifestStore.py) | 두 레지스트리가 공유하는 JSON 매니페스트 읽기·원자적 쓰기·잠금 |
 | [openclaude.mcp.example.json](openclaude.mcp.example.json) | 커넥터 정의 예제(모두 꺼짐, 세션 전달 꺼짐) |
 | [openclaude.skills.example.json](openclaude.skills.example.json) | 스킬 설정 예제(고정 없음, 세션 전달 꺼짐) |
+| [openclaude.autopilot.example.json](openclaude.autopilot.example.json) | 오토파일럿 정책 예제(꺼짐, 승인 필요) |
 | [localProcessTree.py](localProcessTree.py) | Windows Local 전용 진입점의 Job 소유권·프로세스 트리 종료 감시 |
 | [claudeRouteProxy.mjs](claudeRouteProxy.mjs) | 모델별 라우팅·응답 검증·재시도·fallback·복구 |
 | [openclaude.config.example.yaml](openclaude.config.example.yaml) | 키가 없는 통합 설정 예제 (OpenRouter·Local) |
@@ -766,6 +779,7 @@ python tests/bench_dashboard.py            # 10MB 로그 · 2,000개 세션 파�
 | [docs/MCP-CONNECTORS.ko.md](docs/MCP-CONNECTORS.ko.md) | MCP 커넥터 사용법·보안 경계·외부 저장소 평가 |
 | [docs/SKILLS.ko.md](docs/SKILLS.ko.md) | 스킬 형식·검색 경로·세션 전달 상한 |
 | [docs/TRIGGERS.ko.md](docs/TRIGGERS.ko.md) | 예약 정의·틱 의미론·원장 상태 |
+| [docs/AUTOPILOT.ko.md](docs/AUTOPILOT.ko.md) | 무인 실행의 두 문·예산·승인·결과 어휘 |
 | [docs/AGENT-CAPABILITY-SURVEY.ko.md](docs/AGENT-CAPABILITY-SURVEY.ko.md) | 외부 저장소 7곳 분석과 차용/비차용 판단 |
 | [docs/CLAUDE-CODE-COMPATIBILITY.ko.md](docs/CLAUDE-CODE-COMPATIBILITY.ko.md) | Claude Code 버전 기준선과 릴리스 체크리스트 |
 

@@ -152,7 +152,8 @@ class TriggerPageTest(unittest.TestCase):
         self.assertNotIn('id="skills-title"', page)
 
     def test_every_page_links_to_the_trigger_page(self):
-        for kind in ("dashboard", "settings", "usage", "blackbox", "connectors", "skills"):
+        for kind in ("dashboard", "settings", "usage", "blackbox", "connectors", "skills",
+                     "autopilot"):
             with self.subTest(page=kind):
                 self.assertIn('href="/triggers"', dash._page(kind))
 

@@ -15,9 +15,9 @@ sys.path.insert(0, str(ROOT))
 import routeDashboard as dash  # noqa: E402
 
 ASSETS = ("page.css", "shared.js", "dashboard.js", "settings.js", "usage.js",
-          "blackbox.js", "connectors.js", "skills.js", "triggers.js", "dashboard.html",
-          "settings.html", "usage.html", "blackbox.html", "connectors.html", "skills.html",
-          "triggers.html")
+          "blackbox.js", "connectors.js", "skills.js", "triggers.js", "autopilot.js",
+          "dashboard.html", "settings.html", "usage.html", "blackbox.html", "connectors.html",
+          "skills.html", "triggers.html", "autopilot.html")
 
 
 class DashboardAssetsTest(unittest.TestCase):
@@ -47,6 +47,7 @@ class DashboardAssetsTest(unittest.TestCase):
             "JS_CONNECTORS": "connectors.js",
             "JS_SKILLS": "skills.js",
             "JS_TRIGGERS": "triggers.js",
+            "JS_AUTOPILOT": "autopilot.js",
             "DASHBOARD_BODY": "dashboard.html",
             "SETTINGS_BODY": "settings.html",
             "USAGE_BODY": "usage.html",
@@ -54,6 +55,7 @@ class DashboardAssetsTest(unittest.TestCase):
             "CONNECTORS_BODY": "connectors.html",
             "SKILLS_BODY": "skills.html",
             "TRIGGERS_BODY": "triggers.html",
+            "AUTOPILOT_BODY": "autopilot.html",
         }
         for attribute, name in expected.items():
             with self.subTest(attribute=attribute):
@@ -82,7 +84,8 @@ class DashboardAssetsTest(unittest.TestCase):
                              ("blackbox", dash.JS_SHARED + dash.JS_BLACKBOX),
                              ("connectors", dash.JS_SHARED + dash.JS_CONNECTORS),
                              ("skills", dash.JS_SHARED + dash.JS_SKILLS),
-                             ("triggers", dash.JS_SHARED + dash.JS_TRIGGERS)):
+                             ("triggers", dash.JS_SHARED + dash.JS_TRIGGERS),
+                             ("autopilot", dash.JS_SHARED + dash.JS_AUTOPILOT)):
             with self.subTest(page=kind):
                 html = dash._page(kind)
                 self.assertIn(dash.PAGE_CSS, html)

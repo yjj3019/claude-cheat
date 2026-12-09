@@ -159,6 +159,12 @@ FEATURES = {
             "tests.test_scheduler", "tests.test_trigger_dashboard",
         ],
     },
+    "agent-autopilot": {
+        "note": "unattended policy, durable budget, approvals and the dashboard surface",
+        "python": [
+            "tests.test_autopilot", "tests.test_autopilot_dashboard",
+        ],
+    },
 }
 
 FAILURE_LINE = re.compile(r"^(?:FAIL|ERROR): \S+ \((.+?)\)", re.MULTILINE)

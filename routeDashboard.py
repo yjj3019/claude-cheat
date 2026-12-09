@@ -46,6 +46,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 from pathlib import Path
 
+import autopilot
 import routeConfig
 import mcpRegistry
 import scheduler
@@ -214,6 +215,7 @@ HELP_SECTION = {
         ["GET·POST /api/mcp", "MCP 커넥터 목록·검사·도구 호출·세션 전달"],
         ["GET·POST /api/skills", "로컬 SKILL.md 목록·본문 열람·고정·세션 전달"],
         ["GET·POST /api/triggers", "예약 목록·틱 실행·대기열·발화 기록"],
+        ["GET·POST /api/autopilot", "오토파일럿 상태·계획·실행·승인·정책"],
         ["POST /api/default-provider", "기본 실행 서비스 저장 (auto/openrouter/local/cli/sonnet)"],
         ["POST /api/config", "서비스 설정 저장·삭제(clear)"],
         ["POST /api/test", "연결 검사 (metadata·inference·tool_roundtrip)"],
@@ -4264,6 +4266,7 @@ JS_BLACKBOX = _asset("blackbox.js")
 JS_CONNECTORS = _asset("connectors.js")
 JS_SKILLS = _asset("skills.js")
 JS_TRIGGERS = _asset("triggers.js")
+JS_AUTOPILOT = _asset("autopilot.js")
 DASHBOARD_BODY = _asset("dashboard.html")
 SETTINGS_BODY = _asset("settings.html")
 USAGE_BODY = _asset("usage.html")
@@ -4271,20 +4274,22 @@ BLACKBOX_BODY = _asset("blackbox.html")
 CONNECTORS_BODY = _asset("connectors.html")
 SKILLS_BODY = _asset("skills.html")
 TRIGGERS_BODY = _asset("triggers.html")
+AUTOPILOT_BODY = _asset("autopilot.html")
 
 _PAGE_TITLES = {"dashboard": "Claude-Cheat 라우팅 콘솔", "settings": "Claude-Cheat 서비스 설정",
                 "blackbox": "Claude-Cheat 블랙박스", "usage": "Claude-Cheat 사용량",
                 "connectors": "Claude-Cheat MCP 커넥터", "skills": "Claude-Cheat 스킬",
-                "triggers": "Claude-Cheat 트리거"}
+                "triggers": "Claude-Cheat 트리거", "autopilot": "Claude-Cheat 오토파일럿"}
 _PAGE_NAV = (("dashboard", "/", "대시보드"), ("settings", "/settings", "설정"),
              ("usage", "/usage", "사용량"), ("blackbox", "/blackbox", "블랙박스"),
-             ("connectors", "/connectors", "커넥터"), ("skills", "/skills", "스킬"), ("triggers", "/triggers", "트리거"))
+             ("connectors", "/connectors", "커넥터"), ("skills", "/skills", "스킬"), ("triggers", "/triggers", "트리거"),
+             ("autopilot", "/autopilot", "오토파일럿"))
 _PAGE_BODIES = {"dashboard": DASHBOARD_BODY, "settings": SETTINGS_BODY, "usage": USAGE_BODY,
                 "blackbox": BLACKBOX_BODY, "connectors": CONNECTORS_BODY, "skills": SKILLS_BODY,
-                "triggers": TRIGGERS_BODY}
+                "triggers": TRIGGERS_BODY, "autopilot": AUTOPILOT_BODY}
 _PAGE_SCRIPTS = {"dashboard": JS_DASHBOARD, "settings": JS_SETTINGS, "usage": JS_USAGE,
                  "blackbox": JS_BLACKBOX, "connectors": JS_CONNECTORS, "skills": JS_SKILLS,
-                 "triggers": JS_TRIGGERS}
+                 "triggers": JS_TRIGGERS, "autopilot": JS_AUTOPILOT}
 
 
 
@@ -4335,6 +4340,8 @@ def _page(kind="dashboard"):
         actions = '<button class="btn btn-sm" onclick="loadSkills(true)">다시 불러오기</button>'
     elif kind == "triggers":
         actions = '<button class="btn btn-sm" onclick="loadTriggers(true)">다시 불러오기</button>'
+    elif kind == "autopilot":
+        actions = '<button class="btn btn-sm" onclick="loadAutopilot(true)">다시 불러오기</button>'
     else:
         actions = ''
     body = _PAGE_BODIES[kind]
@@ -4385,6 +4392,7 @@ USAGE_PAGE = _page("usage")
 CONNECTORS_PAGE = _page("connectors")
 SKILLS_PAGE = _page("skills")
 TRIGGERS_PAGE = _page("triggers")
+AUTOPILOT_PAGE = _page("autopilot")
 
 
 
@@ -4443,7 +4451,7 @@ def browser_command(payload):
         state = _BROWSER_TABS.setdefault(tab, {"command": None})
         _BROWSER_SEQUENCE += 1
         state.update(at=now, seen=_BROWSER_SEQUENCE, visible=payload.get("visible") is True, focused=payload.get("focused") is True,
-                     page=payload.get("page") if payload.get("page") in {"/", "/settings", "/usage", "/blackbox", "/connectors", "/skills", "/triggers"} else None)
+                     page=payload.get("page") if payload.get("page") in {"/", "/settings", "/usage", "/blackbox", "/connectors", "/skills", "/triggers", "/autopilot"} else None)
         if state["command"] and state["command"]["id"] == payload.get("ack"):
             _BROWSER_ACKS[state["command"]["id"]] = now
             while len(_BROWSER_ACKS) > 128:
@@ -4456,7 +4464,10 @@ def browser_command(payload):
 # Connector edits are cheap; a probe starts a third-party process, so the two budgets are
 # separate: a page that reloads its list must not be able to spawn children in a loop.
 MCP_PROBE_LIMIT = 6
-_MCP_PROBE_RATE = {}
+# A budget starts empty but with its window fields present: `_rate_ok` reads ``window`` on
+# the very first call, and an empty dict raised there, inside the request handler, where a
+# browser sees a dropped connection instead of a code.
+_MCP_PROBE_RATE = {"window": -1, "counts": {}}
 
 
 def mcp_view(document, target):
@@ -4566,7 +4577,7 @@ def skill_action(payload, *, path=None, roots=None):
 
 
 TRIGGER_TICK_LIMIT = 6
-_TRIGGER_TICK_RATE = {}
+_TRIGGER_TICK_RATE = {"window": -1, "counts": {}}
 
 
 def trigger_view(path=None, *, ledger_path=None, inbox=None, now=None):
@@ -4617,6 +4628,140 @@ def trigger_action(payload, *, path=None, ledger_path=None, inbox=None, now=None
         return {"ok": False, "error": error.code, "detail": error.detail}
     except OSError:
         return {"ok": False, "error": "scheduler_failed"}
+
+
+# A run starts a paid CLI, so it gets a much tighter budget than the generic POST limit.
+# Only accepted runs spend it: a refusal is refunded below, because nothing ran.
+AUTOPILOT_RUN_LIMIT = 3
+_AUTOPILOT_RUN_RATE = {"window": -1, "counts": {}}
+# A queued prompt can carry private text, so the page only ever receives this preview.
+AUTOPILOT_PROMPT_PREVIEW = 160
+
+
+def _autopilot_inbox(inbox):
+    """The queue file: the caller's path, or the one ``scheduler`` writes by default."""
+    return Path(inbox) if inbox is not None else scheduler.inbox_path()
+
+
+def _autopilot_queue(entries):
+    """Queued tasks reduced to what a page may draw: the prompt is truncated, not shipped."""
+    rows = []
+    for entry in entries:
+        if not isinstance(entry, dict) or not entry.get("id"):
+            continue
+        prompt = entry.get("prompt")
+        prompt = " ".join(prompt.split()) if isinstance(prompt, str) else ""
+        truncated = len(prompt) > AUTOPILOT_PROMPT_PREVIEW
+        preview = prompt[:AUTOPILOT_PROMPT_PREVIEW - 1].rstrip() + "…" if truncated else prompt
+        rows.append({"id": entry.get("id"), "trigger": entry.get("trigger"),
+                     "title": entry.get("title") or entry.get("trigger"),
+                     "slot": entry.get("slot"), "created_at": entry.get("created_at"),
+                     "delivered_at": entry.get("delivered_at"), "prompt": preview,
+                     "prompt_chars": len(prompt), "prompt_truncated": truncated})
+    return rows
+
+
+def _autopilot_default_policy():
+    """The document a page sees before the first save: every limit at its safest value."""
+    return autopilot.normalize_policy({"version": autopilot.POLICY_VERSION})
+
+
+def autopilot_view(*, path=None, ledger_path=None, inbox=None, approval_path=None, now=None):
+    """One JSON-safe snapshot: status, the queue, the policy and the pending approvals.
+
+    Only the policy document crosses the boundary. The environment is represented by the
+    boolean ``armed`` that ``autopilot.status`` already computes, never by a value.
+    """
+    policy = autopilot.load_policy(path)
+    view = autopilot.status(policy=policy, ledger_path=ledger_path,
+                            approval_path=approval_path, now=now)
+    entries = scheduler.pending(path=_autopilot_inbox(inbox))
+    approvals = autopilot.pending_approvals(approval_path, now)
+    return {**view,
+            "policy": policy if policy is not None else _autopilot_default_policy(),
+            "queue": _autopilot_queue(entries),
+            # ``status`` counts the approvals; the page draws the records themselves.
+            "pending_approvals": approvals,
+            "pending_approval_count": len(approvals)}
+
+
+def autopilot_action(payload, *, path=None, ledger_path=None, inbox=None, approval_path=None,
+                     now=None, runner=None):
+    """One authenticated autopilot action; expected faults come back as codes.
+
+    ``runner`` is an internal seam for tests. It is deliberately not read from the payload:
+    a browser body that could name a runner would be able to start an arbitrary program.
+    """
+    if not isinstance(payload, dict):
+        return {"ok": False, "error": "invalid_payload"}
+    action = payload.get("action")
+    if action not in ("list", "plan", "run", "approve", "revoke", "policy"):
+        return {"ok": False, "error": "unknown_action"}
+    target_inbox = _autopilot_inbox(inbox)
+    try:
+        if action == "list":
+            return autopilot_view(path=path, ledger_path=ledger_path, inbox=target_inbox,
+                                  approval_path=approval_path, now=now)
+        if action == "plan":
+            tasks = scheduler.pending(path=target_inbox)
+            planned = autopilot.plan(tasks, policy=autopilot.load_policy(path),
+                                     ledger_path=ledger_path, approval_path=approval_path,
+                                     now=now)
+            return {**planned, "queue": _autopilot_queue(tasks)}
+        if action == "run":
+            task_id = payload.get("task_id")
+            if not isinstance(task_id, str) or not task_id:
+                return {"ok": False, "error": "invalid_payload", "detail": "task_id"}
+            tasks = scheduler.pending(path=target_inbox)
+            task = next((entry for entry in tasks if entry.get("id") == task_id), None)
+            if task is None:
+                return {"ok": False, "error": "task_not_found", "detail": task_id}
+            result = autopilot.run_task(task, policy=autopilot.load_policy(path),
+                                        ledger_path=ledger_path, inbox=target_inbox,
+                                        approval_path=approval_path, runner=runner, now=now)
+            # The page needs the queue and approvals after a run: both were consumed.
+            approvals = autopilot.pending_approvals(approval_path, now)
+            return {**result,
+                    "queue": _autopilot_queue(scheduler.pending(path=target_inbox)),
+                    "pending_approvals": approvals,
+                    "pending_approval_count": len(approvals)}
+        if action == "approve":
+            if not isinstance(payload.get("task_id"), str):
+                return {"ok": False, "error": "invalid_payload", "detail": "task_id"}
+            approval = autopilot.approve(
+                payload["task_id"], by=payload.get("by"), path=approval_path, now=now,
+                minutes=payload.get("minutes", autopilot.DEFAULT_APPROVAL_MINUTES))
+            return {**autopilot_view(path=path, ledger_path=ledger_path, inbox=target_inbox,
+                                     approval_path=approval_path, now=now),
+                    "approval": approval}
+        if action == "revoke":
+            if not isinstance(payload.get("task_id"), str):
+                return {"ok": False, "error": "invalid_payload", "detail": "task_id"}
+            revoked = autopilot.revoke(payload["task_id"], path=approval_path)
+            return {**autopilot_view(path=path, ledger_path=ledger_path, inbox=target_inbox,
+                                     approval_path=approval_path, now=now),
+                    "revoked": revoked}
+        # A policy edit is a read-modify-write under the file lock: sending one field must
+        # not silently reset the limits that were not sent.
+        raw = payload.get("policy")
+        if raw is None:
+            raw = {key: payload[key] for key in autopilot.POLICY_KEYS if key in payload}
+        if not isinstance(raw, dict):
+            return {"ok": False, "error": "invalid_payload", "detail": "policy"}
+        with autopilot.exclusive(path):
+            current = autopilot.load_policy(path)
+            merged = {**(current if current is not None else _autopilot_default_policy()), **raw}
+            autopilot.save_policy(merged, path)
+        return autopilot_view(path=path, ledger_path=ledger_path, inbox=target_inbox,
+                              approval_path=approval_path, now=now)
+    except autopilot.AutopilotError as error:
+        return {"ok": False, "error": error.code, "detail": error.detail}
+    except scheduler.SchedulerError as error:
+        return {"ok": False, "error": error.code, "detail": error.detail}
+    except runLedger.LedgerError as error:
+        return {"ok": False, "error": error.code, "detail": error.detail}
+    except OSError:
+        return {"ok": False, "error": "autopilot_failed"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -4702,6 +4847,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, "text/html; charset=utf-8", SKILLS_PAGE)
         elif path == "/triggers":
             self._send(200, "text/html; charset=utf-8", TRIGGERS_PAGE)
+        elif path == "/autopilot":
+            self._send(200, "text/html; charset=utf-8", AUTOPILOT_PAGE)
         elif path == "/api/config-history":
             if not self._authorized():
                 return self._send(403, "application/json; charset=utf-8", json.dumps({"error": "token_required"}))
@@ -4808,6 +4955,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(403, "application/json; charset=utf-8", json.dumps({"error": "token_required"}))
             return self._send(200, "application/json; charset=utf-8",
                               json.dumps(trigger_action({"action": "list"}), ensure_ascii=False))
+        elif path == "/api/autopilot":
+            # The queue carries task previews and the policy names local limits, so the
+            # snapshot is session data exactly like the trigger list.
+            if not self._authorized():
+                return self._send(403, "application/json; charset=utf-8", json.dumps({"error": "token_required"}))
+            return self._send(200, "application/json; charset=utf-8",
+                              json.dumps(autopilot_action({"action": "list"}), ensure_ascii=False))
         elif path == "/api/skills":
             # Skill descriptions and local paths are machine state, so the list is gated too.
             if not self._authorized():
@@ -4884,7 +5038,7 @@ class Handler(BaseHTTPRequestHandler):
         if not _host_allowed(self.headers.get("host")):
             return self._send(403, "application/json; charset=utf-8", json.dumps({"error": "host_rejected"}))
         path = self.path.split("?")[0]
-        if path not in ("/api/browser", "/api/config", "/api/config-history-restore", "/api/test", "/api/default-provider", "/api/config-reset", "/api/blackbox", "/api/select-session", "/api/attention", "/api/models-search", "/api/mcp", "/api/skills", "/api/triggers"):
+        if path not in ("/api/browser", "/api/config", "/api/config-history-restore", "/api/test", "/api/default-provider", "/api/config-reset", "/api/blackbox", "/api/select-session", "/api/attention", "/api/models-search", "/api/mcp", "/api/skills", "/api/triggers", "/api/autopilot"):
             return self._send(404, "application/json; charset=utf-8", json.dumps({"error": "not_found"}))
         if not self._authorized():
             return self._send(403, "application/json; charset=utf-8", json.dumps({"error": "token_required"}))
@@ -4936,6 +5090,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(429, "application/json; charset=utf-8",
                                   json.dumps({"error": "rate_limited", "limit_per_minute": TRIGGER_TICK_LIMIT}))
             result = trigger_action(payload)
+            return self._send(400 if "error" in result else 200, "application/json; charset=utf-8",
+                              json.dumps(result, ensure_ascii=False))
+        if path == "/api/autopilot":
+            # A run starts a paid CLI. The budget is refunded when the decision refuses the
+            # run, so a page that explains a closed gate cannot spend the real-run allowance.
+            if payload.get("action") == "run":
+                if not _rate_ok(self.client_address[0], limit=AUTOPILOT_RUN_LIMIT,
+                                state=_AUTOPILOT_RUN_RATE):
+                    return self._send(429, "application/json; charset=utf-8",
+                                      json.dumps({"error": "rate_limited",
+                                                  "limit_per_minute": AUTOPILOT_RUN_LIMIT}))
+                result = autopilot_action(payload)
+                if result.get("allowed") is not True:
+                    _rate_refund(self.client_address[0], state=_AUTOPILOT_RUN_RATE)
+            else:
+                result = autopilot_action(payload)
             return self._send(400 if "error" in result else 200, "application/json; charset=utf-8",
                               json.dumps(result, ensure_ascii=False))
         if path == "/api/skills":
@@ -5250,17 +5420,33 @@ _RATE_LOCK = threading.Lock()
 
 
 def _rate_ok(client, now=None, limit=RATE_LIMIT_PER_MINUTE, state=None):
-    """Sliding minute window per client; a local user never needs a burst above this."""
+    """Sliding minute window per client; a local user never needs a burst above this.
+
+    The window fields are filled in rather than assumed: a budget that starts as a bare
+    ``{}`` used to raise ``KeyError`` inside the request handler on its very first use,
+    which reached the browser as a dropped connection instead of a refusal code.
+    """
     state = _RATE if state is None else state
     now = time.monotonic() if now is None else now
     with _RATE_LOCK:
         window = int(now // 60)
-        if state["window"] != window:
+        if state.setdefault("window", -1) != window:
             state["window"] = window
-            state["counts"].clear()
-        count = state["counts"].get(client, 0) + 1
-        state["counts"][client] = count
+            state.setdefault("counts", {}).clear()
+        counts = state.setdefault("counts", {})
+        count = counts.get(client, 0) + 1
+        counts[client] = count
     return count <= limit
+
+
+def _rate_refund(client, now=None, state=None):
+    """Give a reservation back when the guarded action was refused before doing any work."""
+    state = _RATE if state is None else state
+    with _RATE_LOCK:
+        counts = state.setdefault("counts", {})
+        count = counts.get(client, 0)
+        if count > 0:
+            counts[client] = count - 1
 
 
 ALLOWED_HOSTS = {"127.0.0.1", "localhost", "::1"}
@@ -5408,7 +5594,10 @@ AUTO_UPDATE_LOG = ROOT / ".auto-update.log"
 AUTO_UPDATE_INTERVAL_SECONDS = 60.0
 AUTO_UPDATE_POLL_SECONDS = 5.0
 DASHBOARD_SOURCE_FILES = (Path(__file__).resolve(), ROOT / "browserPresence.js", ROOT / "monitoringPanel.js", ROOT / "startupDiagnostics.py", ROOT / "routeConfig.py", ROOT / "localProcessTree.py",
-                          ROOT / "routeHttp.py", ROOT / "modelQualityProbe.py", ROOT / "routeVersion.py", ROOT / "mcpRegistry.py", ROOT / "skillRegistry.py", ROOT / "triggerRegistry.py", ROOT / "scheduler.py", ROOT / "runLedger.py", ROOT / "manifestStore.py", ROOT / "VERSION",
+                          ROOT / "routeHttp.py", ROOT / "modelQualityProbe.py", ROOT / "routeVersion.py", ROOT / "mcpRegistry.py", ROOT / "skillRegistry.py", ROOT / "triggerRegistry.py", ROOT / "scheduler.py", ROOT / "runLedger.py", ROOT / "manifestStore.py", ROOT / "autopilot.py", ROOT / "VERSION",
+                          # Listed explicitly as well as through the glob below, so the
+                          # autopilot page cannot drop out of the fingerprint unnoticed.
+                          ROOT / "dashboard" / "autopilot.html", ROOT / "dashboard" / "autopilot.js",
                           # The UI is loaded from these files, so editing one has to move the
                           # fingerprint the same way editing this module does.
                           *sorted((ROOT / "dashboard").glob("*.*")))
