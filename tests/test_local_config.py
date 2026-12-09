@@ -16,6 +16,8 @@ from unittest import mock
 import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import scheduler
+
 
 SPEC = importlib.util.spec_from_file_location("local_config_route", Path(__file__).resolve().parents[1] / "openrouterAdvisor.py")
 route = importlib.util.module_from_spec(SPEC)
@@ -983,6 +985,66 @@ class SessionSkillsTest(unittest.TestCase):
         (self.roots[0] / "demo" / "SKILL.md").write_text("---\nnot a mapping\n---\n", encoding="utf-8")
         self.store()
         self.assertEqual(self.apply(), self.command())
+
+
+class SessionTriggersTest(unittest.TestCase):
+    """A session is handed the queued proactive tasks once, and only once."""
+
+    def setUp(self):
+        self.temp = self.enterContext(tempfile.TemporaryDirectory())
+        self.project = Path(self.temp)
+        self.path = self.project / "openclaude.triggers.json"
+        self.inbox = self.project / ".openclaude-trigger-inbox.jsonl"
+
+    def queue(self, count=1):
+        entries = [{"id": f"run-{index}", "trigger": "nightly", "title": "Night run",
+                    "prompt": f"Do task {index}.", "slot": f"2026-12-09T08:0{index}:00+09:00",
+                    "created_at": 1.0, "delivered_at": None} for index in range(count)]
+        scheduler.write_inbox(entries, self.inbox)
+        return entries
+
+    def command(self):
+        return ["claude", "--safe-mode", "--append-system-prompt", "Workspace context."]
+
+    def apply(self, command=None):
+        return route.apply_session_triggers(command or self.command(), path=self.path)
+
+    def test_without_a_queue_the_prompt_is_unchanged(self):
+        self.assertEqual(self.apply(), self.command())
+
+    def test_a_queued_task_is_appended_and_marked_delivered(self):
+        self.queue()
+        prompt = self.apply()[3]
+        self.assertTrue(prompt.startswith("Workspace context."))
+        self.assertIn("Proactive tasks", prompt)
+        self.assertIn("[nightly] Night run: Do task 0.", prompt)
+        self.assertTrue(scheduler.read_inbox(self.inbox)[0]["delivered_at"])
+
+    def test_the_second_session_does_not_repeat_the_task(self):
+        self.queue()
+        self.apply()
+        self.assertEqual(self.apply(), self.command())
+
+    def test_several_queued_tasks_arrive_together(self):
+        self.queue(2)
+        prompt = self.apply()[3]
+        self.assertIn("Do task 0.", prompt)
+        self.assertIn("Do task 1.", prompt)
+
+    def test_a_session_without_the_prompt_flag_is_untouched(self):
+        self.queue()
+        command = ["claude", "--safe-mode", "--model", "sonnet"]
+        self.assertEqual(self.apply(command), command)
+        self.assertFalse(scheduler.read_inbox(self.inbox)[0]["delivered_at"],
+                         "a command that cannot carry the tasks must not consume them")
+
+    def test_an_unreadable_inbox_never_stops_a_session(self):
+        self.inbox.mkdir()
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            command = self.apply()
+        self.assertEqual(command, self.command())
+        self.assertIn("Triggers skipped", stderr.getvalue())
 
 
 if __name__ == "__main__":

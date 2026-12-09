@@ -205,6 +205,16 @@ The dashboard's **Skills** page finds the `SKILL.md` folders on this machine, sh
 - A malformed `SKILL.md` stays visible as an error and the other skills are still listed. The body viewer resolves a name to the file discovery already found, so it cannot be used as an arbitrary file read.
 - A skill is prose. See [format and search paths](docs/SKILLS.ko.md) for the details.
 
+### Dashboard triggers
+
+The **Triggers** page schedules work for when nobody is watching and shows the queue the next `-LocalMode` session will receive. Schedules live in `openclaude.triggers.json`, fires are recorded in a SQLite ledger, and the queue is `.openclaude-trigger-inbox.jsonl` (all git-ignored).
+
+- One slot fires once: the ledger claims it with a single conditional insert, so a double tick or a second dashboard cannot duplicate it.
+- A missed slot is caught up as the newest one only. A machine that was off all day produces one task, not a burst.
+- A fire whose outcome cannot be confirmed stays `UNKNOWN` and is never retried automatically; a person closes it from the page.
+- Triggers do not start a session. They queue a task, and the next session is handed it once.
+- See [triggers](docs/TRIGGERS.ko.md) for the state model.
+
 The CLI gets a temporary loopback-proxy Bearer token, never the Local server key or Plan OAuth. Plan login is not queried. All proxy Plan paths are blocked, including native-feature bypass and failure fallback. A failed Local request stops after one upstream attempt. The CLI may still have its own retries. `system`-role context messages (nonblank strings or text blocks) keep their role and text in every mode; system turns carrying tool or thinking blocks and extra message fields remain blocked. Local-only requests allow 120 seconds for long-context compaction; ordinary mode retains its 30-second limit. Unsupported native server-tool history and token-count requests fail explicitly. Validate long-session compaction against your server and CLI version using the [compaction procedure](docs/LIVE-VALIDATION.ko.md#local-모드의-긴-대화압축-점검).
 
 Local-only error messages distinguish these cases. Failures retain the default 30-second cooldown and show remaining seconds rounded up. Send a new request after the wait to check recovery; the failed task does not complete automatically.

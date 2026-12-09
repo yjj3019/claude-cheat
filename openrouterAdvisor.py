@@ -1468,6 +1468,40 @@ def apply_session_skills(command, *, path=None, roots=None):
     return updated
 
 
+def apply_session_triggers(command, *, path=None):
+    """Hand the pending proactive tasks to a session, then mark them delivered.
+
+    A trigger records a task while nobody is watching; this is where the task reaches an
+    agent. Delivery is one-way and idempotent: the inbox row is stamped, the session prompt
+    is extended, and any failure prints one line and leaves the session contained.
+    """
+    if "--append-system-prompt" not in command:
+        return command
+    try:
+        import scheduler
+    except (ImportError, OSError, ValueError) as error:
+        print(f"Triggers skipped: {getattr(error, 'code', 'unavailable')}", file=sys.stderr)
+        return command
+    try:
+        inbox = scheduler.inbox_path(path)
+        outstanding = scheduler.pending(path=inbox)
+        if not outstanding:
+            return command
+        text = scheduler.session_text(outstanding)
+        # Delivery is stamped only after the prompt is built, so a session that fails to
+        # start leaves the task pending instead of consuming it silently.
+        scheduler.deliver(outstanding, inbox)
+    except (scheduler.SchedulerError, OSError, ValueError) as error:
+        print(f"Triggers skipped: {getattr(error, 'code', 'unavailable')}", file=sys.stderr)
+        return command
+    updated = list(command)
+    index = updated.index("--append-system-prompt") + 1
+    if index >= len(updated):
+        return command
+    updated[index] = f"{updated[index]}\n\n{text}"
+    return updated
+
+
 def takeover(provider: str = "auto", debug: bool = False, *, expected_instance=None) -> int:
     """Hand the live port to a fresh proxy so the running CLI keeps working across a restart."""
     record = read_handoff()
@@ -1831,6 +1865,7 @@ def launch(provider: str = "auto", local_only: bool = False, local_compat: bool 
             raise
         command = apply_session_mcp(command)
         command = apply_session_skills(command)
+        command = apply_session_triggers(command)
         if openrouter_compat:
             prompt_index = command.index("--append-system-prompt") + 1
             command[prompt_index] = command[prompt_index].replace("Local session", "OpenRouter session")

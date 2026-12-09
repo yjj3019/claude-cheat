@@ -39,6 +39,16 @@ openclaude.mcp.json.*.tmp
 # The per-session MCP configuration is generated for Claude Code and can carry values.
 .mcp-session.json
 .mcp-session.json.*.tmp
+# Triggers: the schedule, the fire ledger, the queue a session receives.
+openclaude.triggers.json
+.openclaude.triggers.json.lock
+openclaude.triggers.json.*.tmp
+.openclaude-trigger-runs.sqlite3
+.openclaude-trigger-runs.sqlite3-wal
+.openclaude-trigger-runs.sqlite3-shm
+.openclaude-trigger-inbox.jsonl
+..openclaude-trigger-inbox.jsonl.lock
+.openclaude-trigger-inbox.jsonl.*.tmp
 # The skill manifest records which local skills a session may see.
 openclaude.skills.json
 .openclaude.skills.json.lock

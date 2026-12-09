@@ -1,0 +1,63 @@
+<section class="card" aria-labelledby="triggers-title">
+  <header class="card-h"><div><h2 id="triggers-title">트리거</h2>
+  <p class="sub">사람이 없을 때 실행될 작업을 예약하고, 다음 세션이 받을 대기열을 확인합니다.</p></div></header>
+  <div class="card-b">
+    <p class="hint">예약은 <code>openclaude.triggers.json</code>에 저장되고, 발화 기록은 SQLite 원장에 남습니다. 틱은 슬롯을 <strong>한 번만</strong> 선점하며, 지난 슬롯이 여러 개면 가장 최근 것 하나만 처리합니다.</p>
+    <div class="connector-actions">
+      <button class="btn btn-sm" type="button" onclick="tickTriggers()">지금 틱 실행</button>
+      <button class="btn btn-sm btn-ghost" type="button" onclick="loadTriggers(true)">다시 불러오기</button>
+      <span class="hint" id="triggers-status" role="status" aria-live="polite">불러오는 중…</span>
+    </div>
+    <div class="connector-list" id="triggers-list"></div>
+  </div>
+</section>
+
+<section class="card" aria-labelledby="trigger-form-title">
+  <header class="card-h"><div><h2 id="trigger-form-title">트리거 추가·편집</h2>
+  <p class="sub">편집할 때 비워 둔 값은 기존 값을 유지합니다.</p></div></header>
+  <div class="card-b">
+    <div class="field"><label for="trigger-name">이름 (영문 소문자·숫자·-·_)</label>
+      <input class="input" id="trigger-name" placeholder="nightly" autocomplete="off" spellcheck="false"></div>
+    <div class="field"><label for="trigger-kind">종류</label>
+      <select class="input" id="trigger-kind" onchange="syncTriggerKind()">
+        <option value="daily">매일 (daily)</option>
+        <option value="weekly">매주 (weekly)</option>
+        <option value="interval">간격 (interval)</option>
+      </select></div>
+    <div class="field" id="trigger-at-field"><label for="trigger-at">시각 (HH:MM, 이 컴퓨터의 지역 시간)</label>
+      <input class="input" id="trigger-at" placeholder="02:30" autocomplete="off" spellcheck="false"></div>
+    <div class="field" id="trigger-days-field" hidden><label>요일</label>
+      <div class="trigger-days">
+        <label><input type="checkbox" value="mon">월</label><label><input type="checkbox" value="tue">화</label>
+        <label><input type="checkbox" value="wed">수</label><label><input type="checkbox" value="thu">목</label>
+        <label><input type="checkbox" value="fri">금</label><label><input type="checkbox" value="sat">토</label>
+        <label><input type="checkbox" value="sun">일</label>
+      </div></div>
+    <div class="field" id="trigger-every-field" hidden><label for="trigger-every">간격(분, 5~10080)</label>
+      <input class="input" id="trigger-every" inputmode="numeric" placeholder="30"></div>
+    <div class="field"><label for="trigger-prompt">작업 지시 (다음 세션이 받을 내용)</label>
+      <textarea class="input area" id="trigger-prompt" placeholder="지난 커밋에서 깨진 테스트가 있는지 확인하고 요약해줘" spellcheck="false"></textarea></div>
+    <div class="field"><label for="trigger-title">표시 제목 (선택)</label>
+      <input class="input" id="trigger-title" maxlength="200" placeholder="야간 점검" autocomplete="off"></div>
+    <div class="field"><label for="trigger-description">설명 (선택)</label>
+      <input class="input" id="trigger-description" maxlength="200" placeholder="무엇을 위한 예약인지" autocomplete="off"></div>
+    <div class="field"><label><input type="checkbox" id="trigger-enabled" checked> 사용</label>
+      <p class="hint">사용 중지한 트리거는 예약만 남고 발화하지 않습니다.</p></div>
+    <div class="connector-actions">
+      <button class="btn btn-primary" type="button" onclick="saveTrigger()">저장</button>
+      <button class="btn btn-ghost" type="button" onclick="resetTriggerForm()">새 트리거</button>
+      <span class="hint" id="trigger-form-status" role="status"></span>
+    </div>
+  </div>
+</section>
+
+<section class="card" aria-labelledby="trigger-queue-title">
+  <header class="card-h"><div><h2 id="trigger-queue-title">세션 대기열</h2>
+  <p class="sub">다음 로컬 세션이 받을 작업입니다. 전달되면 시각이 기록되고 다시 전달되지 않습니다.</p></div></header>
+  <div class="card-b">
+    <p class="hint" id="trigger-queue-status" role="status">불러오는 중…</p>
+    <div class="connector-list" id="trigger-queue"></div>
+    <p class="hint">최근 발화 기록</p>
+    <div class="connector-list" id="trigger-runs"></div>
+  </div>
+</section>
