@@ -238,11 +238,37 @@ def failures_in(output):
 
 
 def step_label(command):
-    """Name the step in a failure, so a soak failure says which exercise broke."""
+    """Name the step in a failure, so a soak failure says which exercise broke.
+
+    A node step runs every file of the feature in one invocation, so naming the first file
+    points the reader at the wrong place when another one fails; the count says what ran
+    without promising where the failure was.
+    """
+    if command[1:2] == ["--test"]:
+        return f"node tests ({_counted(len(command) - 2, 'file')})"
+    modules = [part for part in command if part.startswith("tests.")]
+    if modules:
+        return f"python tests ({_counted(len(modules), 'module')})"
     for part in command[1:]:
-        if part.endswith((".mjs", ".py", ".test.mjs")) or part.startswith("tests."):
+        if part.endswith((".mjs", ".py")):
             return Path(part).name
     return Path(command[0]).name
+
+
+def _counted(number, word):
+    return f"{number} {word}" if number == 1 else f"{number} {word}s"
+
+
+EXCERPT_MARKER = re.compile(r"^\s*(?:not ok \d+ - |(?:FAIL|ERROR): )")
+
+
+def excerpt(output, limit=60):
+    """The lines that explain a failure: from its first marker, not the tail of the run."""
+    lines = output.rstrip().splitlines()
+    start = next((index for index, line in enumerate(lines) if EXCERPT_MARKER.match(line)), None)
+    if start is None:
+        return lines[-limit:]
+    return lines[start:start + limit]
 
 
 def tests_in(output):
@@ -313,9 +339,9 @@ def main(argv=None):
                     found.add(f"{label}: exit {step_code}: {tail or 'no output'}")
                 if step_code != 0 or named:
                     # The test name alone does not say why it failed, and a repeated failure
-                    # is only diagnosable from its traceback. Keep the last lines in the log.
+                    # is only diagnosable from its traceback. Keep the failing block in the log.
                     print(f"    --- {label} exit {step_code}:", flush=True)
-                    for line in output.strip().splitlines()[-40:]:
+                    for line in excerpt(output):
                         print(f"    | {line[:300]}", flush=True)
             elapsed = time.monotonic() - started
             row = {"iteration": iteration, "exit": max(step_codes, default=0),
