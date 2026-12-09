@@ -134,5 +134,35 @@ class FeatureSoakCoverageTest(unittest.TestCase):
                         problems)
 
 
+class FeatureSoakReportTest(unittest.TestCase):
+    """A repeated failure must name its step and carry the block that explains it."""
+
+    def setUp(self):
+        self.soak = importlib.import_module("tests.run_feature_soak")
+
+    def test_a_multi_file_node_step_is_not_labelled_with_one_file(self):
+        # The label used to be the first file, which pointed at the wrong file whenever a
+        # later one failed.
+        label = self.soak.step_label(["node", "--test", "tests/a.test.mjs", "tests/b.test.mjs"])
+        self.assertEqual(label, "node tests (2 files)")
+
+    def test_a_simulation_step_is_labelled_with_its_script(self):
+        self.assertEqual(self.soak.step_label(["node", "tests/simulate.mjs", "--soak", "600"]),
+                         "simulate.mjs")
+
+    def test_a_python_step_counts_its_modules(self):
+        label = self.soak.step_label([sys.executable, "-B", "-m", "unittest", "tests.test_a"])
+        self.assertEqual(label, "python tests (1 module)")
+
+    def test_the_excerpt_starts_at_the_failure_not_the_tail(self):
+        output = "\n".join(["# chatty log"] * 200
+                           + ["not ok 7 - flaky", "  error: 'boom'"]
+                           + ["# summary"] * 50)
+        self.assertEqual(self.soak.excerpt(output, limit=5)[0], "not ok 7 - flaky")
+
+    def test_a_failure_without_a_marker_falls_back_to_the_tail(self):
+        self.assertEqual(self.soak.excerpt("a\nb\nc", limit=2), ["b", "c"])
+
+
 if __name__ == "__main__":
     unittest.main()
