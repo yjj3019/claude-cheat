@@ -310,18 +310,29 @@ class VersionModuleTests(unittest.TestCase):
                                     "remote_branch": "main", "remote_commit": REMOTE,
                                     "behind_by": 2, "ahead_by": 0, "error": None, "local_commit": HEAD})
         git = FakeGit(remote_sha=HEAD)
+        from_main_thread = []
+
+        def record(args, timeout=None):
+            # Another test can leave an update-check thread running; only a command this call
+            # issued itself may count as "the banner started git".
+            if threading.current_thread() is threading.main_thread():
+                from_main_thread.append(list(args))
+            return git(args, timeout)
+
         # This asserts the banner while the checkout read is unfinished. Pin that state by
         # never letting the read land: racing a real refresh thread made the test fail
         # whenever the thread won, because a warm cache is no longer a previous check.
-        with mock.patch.object(version, "_git", git), \
+        with mock.patch.object(version, "_git", record), \
                 mock.patch.object(version, "_local_signature", return_value=(1, 2)), \
                 mock.patch.object(version, "_refresh_local", lambda: None):
             clock = time.perf_counter()
             report = version.version_report()
             elapsed = time.perf_counter() - clock
         self.assertLess(elapsed, 0.2)
-        self.assertEqual([], git.calls, "a pending checkout must not start git here")
+        self.assertEqual([], from_main_thread, "a pending checkout must not start git here")
         self.assertTrue(report["update"]["previous_check"])
+        self.assertEqual("behind", report["update"]["state"])
+        self.assertEqual(REMOTE, report["update"]["remote_commit"])
         self.assertIn("업데이트 있음", version.notice(report))
         self.assertIn("마지막 확인 기준", version.notice(report))
 
