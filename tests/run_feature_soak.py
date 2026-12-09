@@ -140,6 +140,12 @@ FEATURES = {
             "tests.test_atomic_replace",
         ],
     },
+    "agent-connectors": {
+        "note": "MCP connector manifest, stdio client and the dashboard connector surface",
+        "python": [
+            "tests.test_mcp_registry",
+        ],
+    },
 }
 
 FAILURE_LINE = re.compile(r"^(?:FAIL|ERROR): \S+ \((.+?)\)", re.MULTILINE)

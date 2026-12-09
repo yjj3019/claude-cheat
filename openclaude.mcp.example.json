@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "apply_to_sessions": false,
+  "servers": [
+    {
+      "name": "filesystem",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-filesystem",
+        "C:\\Users\\Public"
+      ],
+      "env": {},
+      "enabled": false,
+      "description": "Read and write the listed folders only",
+      "timeout_s": 20
+    },
+    {
+      "name": "github",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-github"
+      ],
+      "env": {
+        "GITHUB_PERSONAL_ACCESS_TOKEN": "${GITHUB_PERSONAL_ACCESS_TOKEN}"
+      },
+      "enabled": false,
+      "description": "Repositories, issues and pull requests through a forwarded token",
+      "timeout_s": 20
+    }
+  ]
+}
