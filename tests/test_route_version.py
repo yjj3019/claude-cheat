@@ -401,7 +401,7 @@ class DashboardVersionTests(unittest.TestCase):
             return response.status, response.read(), dict(response.headers)
 
     def test_every_page_carries_the_version_control(self):
-        for page in ("dashboard", "settings", "usage", "blackbox", "connectors"):
+        for page in ("dashboard", "settings", "usage", "blackbox", "connectors", "skills"):
             with self.subTest(page=page):
                 html = dash._page(page)
                 self.assertIn('id="version-pill"', html)

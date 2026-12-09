@@ -21,6 +21,8 @@ Claude Code 앞에 서서 요청을 OpenRouter·Local LLM·CLI 백엔드로 라�
 | `routeConfig.py` | 설정 읽기·검증·원자적 저장 |
 | `routeDashboard.py` | 대시보드·설정/사용량 API |
 | `mcpRegistry.py` | MCP 커넥터 정의·검증·stdio 클라이언트·세션 설정 생성 |
+| `skillRegistry.py` | 로컬 SKILL.md 발견·검증·고정 목록·세션 안내 생성 |
+| `manifestStore.py` | 두 레지스트리 공용 JSON 매니페스트 읽기·원자적 쓰기·잠금 |
 | `dashboard/` | 대시보드 UI 자산: `*.css`, `*.js`, `*.html` (모듈이 읽어서 조립) |
 | `doctor.py` | 세션 없이 설치 상태를 점검하고 리다크션된 보고서를 출력 |
 | `cliBackend.py` | Claude Code·Codex·Grok CLI 백엔드 |

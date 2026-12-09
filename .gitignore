@@ -39,6 +39,10 @@ openclaude.mcp.json.*.tmp
 # The per-session MCP configuration is generated for Claude Code and can carry values.
 .mcp-session.json
 .mcp-session.json.*.tmp
+# The skill manifest records which local skills a session may see.
+openclaude.skills.json
+.openclaude.skills.json.lock
+openclaude.skills.json.*.tmp
 .dashboard.session
 .dashboard-attention.json
 .dashboard-attention.json.*.tmp

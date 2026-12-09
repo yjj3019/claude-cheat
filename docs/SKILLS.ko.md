@@ -1,0 +1,150 @@
+# 스킬 (`SKILL.md`) 사용법
+
+대시보드 **스킬** 화면과 `skillRegistry.py`가 다루는 범위를 정리합니다. 스킬은 실행되는
+프로그램이 아니라 **지시문**입니다. 그래서 위험은 코드 실행이 아니라 컨텍스트와 잘못된
+안내입니다.
+
+## 1. 폴더 형식
+
+한 스킬은 디렉터리 하나와 그 안의 `SKILL.md`입니다.
+
+```
+<프로젝트>/.openclaude/skills/code-review/SKILL.md
+<프로젝트>/.claude/skills/rhel-cve/SKILL.md
+```
+
+`SKILL.md`는 YAML 머리말과 본문으로 나뉩니다. 머리말은 이 저장소가 지원하는 **고정된
+부분집합**만 읽습니다: `key: value`, 인용 문자열, `[a, b]` 인라인 목록, 들여쓴 `- 항목`
+목록. 그 밖의 구조(중첩 매핑 등)는 추측하지 않고 거부합니다.
+
+```markdown
+---
+name: code-review
+description: 변경이 요청 범위에 맞는지 근거로 확인한다
+when_to_use: 사용자가 리뷰를 요청할 때
+allowed-tools: [Read, Grep]
+paths: [src/**]
+version: 1.2.0
+model: inherit
+argument-hint: <path>
+user-invocable: true
+disable-model-invocation: false
+---
+# code-review
+본문 지시문…
+```
+
+| 필드 | 필수 | 규칙 |
+| --- | --- | --- |
+| `name` | 아니오 | 없으면 폴더 이름. `[A-Za-z0-9][A-Za-z0-9_-]{0,63}` |
+| `description` | 사실상 | 없으면 본문 첫 문단. 최대 4,096자 |
+| `when_to_use` | 아니오 | 최대 512자. 색인에 `(when: …)`으로 표시 |
+| `allowed-tools` | 아니오 | 최대 32개, 각 `[A-Za-z0-9_:*.-]` 128자 |
+| `paths` | 아니오 | 최대 32개, 각 256자. 색인에 표시만 하고 자동 활성화하지 않음 |
+| `version` / `model` / `argument-hint` | 아니오 | 길이 상한만 검사 |
+| `user-invocable` / `disable-model-invocation` | 아니오 | `true/false/yes/no/on/off/1/0` |
+
+알 수 없는 머리말 키는 **무시**합니다. 여러 호스트가 같은 `SKILL.md`를 공유하므로 모르는
+키를 거부하면 생태계 파일을 읽을 수 없게 됩니다. 대신 이 저장소가 해석하는 키만 위 표에
+있습니다.
+
+## 2. 검색 경로와 우선순위
+
+1. `<프로젝트>/.openclaude/skills`
+2. `<프로젝트>/.claude/skills`
+3. 환경 변수 `OPENCLAUDE_SKILL_PATH`(경로 구분자로 여러 개)
+
+앞 경로가 이깁니다. 같은 이름이 뒤 경로에 또 있으면 그 항목은 **가려짐(shadowed)** 으로
+표시하고 세션 안내에서 제외합니다. 한 디렉터리 안에 `SKILL.md`가 없으면 스킬이 아닙니다.
+중첩 디렉터리는 스캔하지 않습니다(한 단계).
+
+`OPENCLAUDE_SKILL_PATH`는 사용자 홈 디렉터리를 읽는 **유일한** 경로입니다. 테스트와
+대시보드가 명시적 경로를 넘기면 홈 디렉터리는 읽지 않습니다.
+
+## 3. 검증과 오류 코드
+
+`SKILL.md`가 잘못되면 그 스킬만 오류로 남고 나머지는 계속 보입니다.
+
+| 코드 | 의미 |
+| --- | --- |
+| `skill_invalid` + `name` | 이름이 규칙에 맞지 않음 |
+| `skill_invalid` + `description_empty` | 머리말·본문 모두 설명이 없음 |
+| `skill_invalid` + `description_too_long` | 설명이 4,096자 초과 |
+| `skill_invalid` + `frontmatter_line` / `frontmatter_indent` | 머리말 줄 형식 오류 |
+| `skill_invalid` + `frontmatter_unterminated` | 닫는 `---`가 없음 |
+| `skill_invalid` + `frontmatter_too_large` | 머리말이 8 KiB 초과 |
+| `skill_invalid` + `allowed_tools_item` | 도구 이름 형식 오류 |
+| `skill_invalid` + `paths_too_many` / `paths_item_too_long` | 경로 개수·길이 초과 |
+| `skill_invalid` + `encoding` | UTF-8이 아님 |
+| `skill_too_large` | 파일이 256 KiB 초과 |
+| `skill_unreadable` | 파일을 읽을 수 없음 |
+
+설정 파일 `openclaude.skills.json`의 오류는 `manifest_invalid`, `manifest_unreadable`,
+`manifest_too_large`, `manifest_busy`로 구분합니다. `manifest_busy`는 다른 대시보드가 같은
+파일을 편집 중이라는 뜻이며, 잠금은 `manifestStore.py`가 프로세스 사이에서 처리합니다.
+
+## 4. 설정 파일
+
+```json
+{
+  "version": 1,
+  "apply_to_sessions": false,
+  "pinned": []
+}
+```
+
+| 키 | 의미 |
+| --- | --- |
+| `version` | 항상 `1` |
+| `apply_to_sessions` | 다음 `-LocalMode` 세션에 스킬 색인을 전달할지 |
+| `pinned` | 본문까지 전달할 스킬 이름(최대 8개, 대소문자 무시 중복 금지) |
+
+모르는 키는 거부합니다(`<키>_unknown`). 오타로 만든 키가 조용히 무시되면 화면에서 켠
+설정이 적용되지 않은 이유를 찾을 수 없기 때문입니다. `openclaude.skills.json`은
+git 무시 대상이며, [예제](../openclaude.skills.example.json)는 모두 꺼진 상태로 배포됩니다.
+
+## 5. 세션 전달
+
+`apply_to_sessions`가 켜져 있을 때만 동작합니다.
+
+1. 스킬을 스캔하고 이름·설명·사용 시점으로 **색인**을 만듭니다(색인 상한 4,000자, 초과분은
+   `(n more skills are installed…)` 한 줄로 대체).
+2. 고정한 스킬의 본문을 뒤에 붙입니다(스킬당 4,000자, 합계 8,000자, 잘리면 `[truncated]`).
+3. `--append-system-prompt`의 기존 작업 공간 안내 뒤에 이 블록을 붙입니다. 플래그는 하나만
+   쓰므로 CLI가 시스템 프롬프트를 두 번 받지 않습니다.
+4. 스캔·설정 읽기가 실패하면 세션은 그대로 시작하고 `Skills skipped: <코드>` 한 줄만
+   출력합니다. 커넥터 전달과 같은 원칙입니다.
+
+제외되는 항목: 가려진 중복, 형식 오류, `disable-model-invocation: true`. 모델이 실행할 수
+없는 이름을 프롬프트에 넣지 않기 위해서입니다.
+
+`paths`는 색인에 표시만 합니다. 경로 기반 자동 활성화는 아직 구현하지 않았습니다(아래 8절).
+
+## 6. 대시보드
+
+- `/skills` — 스킬 카드, 사용 가능/가려짐/형식 오류 배지, 토큰 추정치, 고정 토글, 본문 보기
+- `GET /api/skills` — 현재 목록과 설정(세션 토큰 필요)
+- `POST /api/skills` — `list`, `body`, `pin`, `unpin`, `session`
+
+`body`는 **이름**을 받고, 발견된 파일만 읽습니다. 이름으로 경로를 넘길 수 없으므로 이
+API가 임의 파일 읽기가 되지 않습니다. 편집 동작은 `openclaude.skills.json` 잠금 안에서
+읽고-고치고-쓰기를 수행합니다.
+
+## 7. 검증 방법
+
+```sh
+python -B tests/run_tests.py            # 전체
+python -B -m unittest tests.test_skill_registry tests.test_skill_dashboard
+python tests/run_feature_soak.py --check
+```
+
+`tests/test_skill_registry.py`는 머리말 파싱·검증·우선순위·상한을, `tests/test_skill_dashboard.py`는
+디스패처·페이지·토큰 없음 거부를 고정합니다. `tests/test_local_config.py`의 `SessionSkillsTest`는
+세션 명령이 어떻게 바뀌고 어떻게 바뀌지 않는지를 확인합니다.
+
+## 8. 아직 하지 않은 것
+
+- 경로 기반 조건부 활성화(`paths`로 세션 중 자동 활성화)
+- 스킬 본문의 프롬프트 인젝션 검사(현재는 사용자가 넣은 파일을 신뢰)
+- 원격 카탈로그·다운로드. 스킬은 로컬 파일만 읽습니다.
+- 스킬 사용 이력(어떤 스킬이 실제로 읽혔는지) 수집

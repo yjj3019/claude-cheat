@@ -492,6 +492,15 @@ Claude Code 2.1.304 이상에서 플러그인·스킬·MCP·hooks·하위 에이
 - 세션 전달은 기본 **꺼짐**입니다. 켜면 새 `-LocalMode` 세션에서만 생성된 `--mcp-config`를 쓰고 `--disallowedTools mcp__*`를 해제합니다. 실행 파일을 찾지 못하거나 전달할 변수가 없으면 세션은 기존의 MCP 없는 설정으로 시작하고 이유를 한 줄로 출력합니다(`MCP connectors skipped: <코드>`).
 - 커넥터는 사용자가 등록한 로컬 프로그램입니다. 신뢰할 수 있는 서버만 추가하고, 실행 권한·부작용은 해당 프로그램의 책임임을 확인하세요. [보안 경계](docs/MCP-CONNECTORS.ko.md)를 함께 읽어 주세요.
 
+### 대시보드 스킬
+
+대시보드의 **스킬** 화면은 이 컴퓨터의 `SKILL.md` 폴더를 찾아 이름·설명·사용 시점을 보여주고, 필요한 스킬만 세션에 고정합니다. `-LocalMode` 세션은 safe 모드로 시작해 사용자·프로젝트 skills 자동 로딩을 생략하므로, 스킬은 이 화면을 통해서만 전달됩니다.
+
+- 검색 경로는 프로젝트의 `.openclaude/skills` → `.claude/skills` 순서이며 앞 경로가 이깁니다. 같은 이름이 뒤 경로에도 있으면 **가려짐**으로 표시하고 세션에는 넣지 않습니다.
+- 세션 전달은 기본 **꺼짐**입니다. 켜면 다음 `-LocalMode` 세션이 이름·설명 목록(스킬당 ~1줄)을 받고, **고정한** 스킬만 본문이 들어갑니다. 안내 전체는 문자 상한(색인 4,000자·고정 본문 8,000자)이 있어 큰 스킬이 컨텍스트를 다 쓰지 못합니다.
+- 형식이 깨진 `SKILL.md`는 목록에 오류로 남고 나머지 스킬은 계속 보입니다. 본문 보기는 발견된 파일만 읽으므로 이름으로 임의 경로를 요청할 수 없습니다.
+- 스킬은 지시문(산문)입니다. [사용법과 형식](docs/SKILLS.ko.md)을 함께 읽어 주세요.
+
 Plan 로그인을 조회하지 않으며 CLI에는 로컬 프록시용 임시 Bearer 토큰만 전달합니다. Local 서버 키는 프록시만 보유합니다. 미지원 기능이나 Local 실패를 Plan으로 전환하지 않고 명시적으로 거절합니다. 프록시의 외부 시도는 한 번이며 CLI 자체 재시도는 별도입니다. CLI의 `system` 역할 컨텍스트 메시지(비어 있지 않은 문자열 또는 text 블록)는 모든 모드에서 역할·내용을 그대로 전달합니다. 도구·thinking 블록이 섞인 system 메시지와 알 수 없는 메시지 필드는 계속 거절합니다.
 
 Local 실패 안내는 아래 코드로 구분합니다. 실패 뒤 기본 대기시간은 30초이며, 안내에 남은 초를 올림해 표시합니다. 대기가 끝나면 새 요청으로 복구를 확인하세요. 실패한 작업이 자동으로 완료되지는 않습니다.
@@ -723,7 +732,10 @@ python tests/bench_dashboard.py            # 10MB 로그 · 2,000개 세션 파�
 | [routeConfig.py](routeConfig.py) | 통합 설정 읽기·검증·원자적 저장·백업 |
 | [routeDashboard.py](routeDashboard.py) | 상태 화면·설정·모델 목록·AI 진단 API |
 | [mcpRegistry.py](mcpRegistry.py) | MCP 커넥터 정의·검증·stdio 클라이언트·세션 설정 생성 |
+| [skillRegistry.py](skillRegistry.py) | 로컬 SKILL.md 발견·검증·고정 목록·세션 안내 생성 |
+| [manifestStore.py](manifestStore.py) | 두 레지스트리가 공유하는 JSON 매니페스트 읽기·원자적 쓰기·잠금 |
 | [openclaude.mcp.example.json](openclaude.mcp.example.json) | 커넥터 정의 예제(모두 꺼짐, 세션 전달 꺼짐) |
+| [openclaude.skills.example.json](openclaude.skills.example.json) | 스킬 설정 예제(고정 없음, 세션 전달 꺼짐) |
 | [localProcessTree.py](localProcessTree.py) | Windows Local 전용 진입점의 Job 소유권·프로세스 트리 종료 감시 |
 | [claudeRouteProxy.mjs](claudeRouteProxy.mjs) | 모델별 라우팅·응답 검증·재시도·fallback·복구 |
 | [openclaude.config.example.yaml](openclaude.config.example.yaml) | 키가 없는 통합 설정 예제 (OpenRouter·Local) |
@@ -739,6 +751,8 @@ python tests/bench_dashboard.py            # 10MB 로그 · 2,000개 세션 파�
 | [docs/DASHBOARD-MONITORING-AUDIT.ko.md](docs/DASHBOARD-MONITORING-AUDIT.ko.md) | 모니터링 정밀 감사와 반영 상태(P0/P1) |
 | [docs/DASHBOARD-MENU-AUDIT.ko.md](docs/DASHBOARD-MENU-AUDIT.ko.md) | 감사 당시 네 메뉴의 구조·완성도·문구 정확성 |
 | [docs/MCP-CONNECTORS.ko.md](docs/MCP-CONNECTORS.ko.md) | MCP 커넥터 사용법·보안 경계·외부 저장소 평가 |
+| [docs/SKILLS.ko.md](docs/SKILLS.ko.md) | 스킬 형식·검색 경로·세션 전달 상한 |
+| [docs/AGENT-CAPABILITY-SURVEY.ko.md](docs/AGENT-CAPABILITY-SURVEY.ko.md) | 외부 저장소 7곳 분석과 차용/비차용 판단 |
 | [docs/CLAUDE-CODE-COMPATIBILITY.ko.md](docs/CLAUDE-CODE-COMPATIBILITY.ko.md) | Claude Code 버전 기준선과 릴리스 체크리스트 |
 
 `openrouterAdvisor.py`라는 이름은 이전 구현에서 유지한 이름입니다. 이 실행기는 별도 MCP 상담 도구가 아니라 라우팅 세션을 관리하며, 지원되는 원본 Sonnet 실행에서 Claude Code의 네이티브 Advisor 옵션을 전달합니다. 개인 진단 스크립트·로그인 파일·실제 API 키·개인 설정은 배포하지 않습니다.

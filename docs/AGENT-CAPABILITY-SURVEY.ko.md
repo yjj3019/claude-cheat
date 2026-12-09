@@ -1,0 +1,195 @@
+# 외부 저장소 7곳 소스 분석과 이 저장소에 반영한 것
+
+목표는 **능동형 AI Agent**입니다. 그러려면 세션에 무엇을 줄 수 있는지(커넥터·스킬·도구)를
+열거할 수 있어야 하고, 사람이 없을 때 무엇이 실행됐는지 증명할 수 있어야 합니다. 이 문서는
+지정된 7개 저장소를 그 기준으로 읽고, **무엇을 가져왔고 무엇을 가져오지 않았는지**를 근거와
+함께 남깁니다.
+
+## 1. 방법과 한계
+
+- 각 저장소를 `%TEMP%\repo-eval\`에 클론해 구조·진입점·핵심 모듈을 직접 읽었습니다
+  (n8n은 `packages/{cli,core,workflow}`만 sparse checkout).
+- `path:line` 근거는 실제로 열어 확인한 줄입니다. 인용한 주장은 별도 검증 단계에서 다시
+  대조했고, 틀린 앵커는 고쳤습니다. 아래 표의 "확인 깊이"가 저장소마다 다른 이유입니다.
+- 라이선스는 확인했지만 코드를 복사하지 않았습니다. 옮긴 것은 **규칙과 실패 처리**이고,
+  구현은 이 저장소의 표준 라이브러리·`unittest` 제약에 맞춰 새로 썼습니다.
+
+| 저장소 | 정체 | 이 저장소와의 관계 | 확인 깊이 | 판정 |
+| --- | --- | --- | --- | --- |
+| `openclaude` (Twigpine) | TypeScript/Bun 에이전트 런타임 | 스킬 로딩 규칙이 직접 해당 | 핵심 모듈 정독 | **적용** |
+| `skill-myway` | `SKILL.md` 팩과 검증 도구 | 스킬 형식·검증 규율 | 주장별 검증 완료 | **적용** |
+| `AI-Harness` | 에이전트 검증 하네스 + `toolbroker` | 실행 원장·승인·감사 | 주장별 검증 완료 | **부분 적용 / 다음 단계** |
+| `open-webui` | FastAPI 기반 채팅 서비스 | 자동화(트리거) 데이터 모델 | 진입점·모델 확인 | **다음 단계 참조** |
+| `n8n` | 워크플로 자동화 엔진 | webhook·사람 대기(HITL) 의미론 | 디렉터리·파일 단위 확인 | **다음 단계 참조** |
+| `claude-code-local` | MLX 로컬 추론 서버 + 실행 키트 | 겹치지 않음(모델 서버 계층) | 진입점·크기 확인 | 참고만 |
+| `dsh-tui` | DSH용 터미널 UI 번들 | 겹치지 않음(렌더링 계층) | 구조 확인 | 참고만 |
+
+## 2. 저장소별 판단
+
+### 2.1 `openclaude` — 스킬 로딩 규칙을 그대로 배울 수 있는 유일한 곳
+
+`src/skills/loadSkillsDir.ts`(1,232줄)가 사실상 이 생태계의 스킬 로딩 명세입니다.
+
+- 검색 경로와 우선순위: `getSkillsPath`(87), `getProjectSkillsPaths`(105). **깊은 경로가
+  이기고**, 같은 깊이면 `.openclaude`가 `.claude`보다 앞섭니다(`compareSkillDirPrecedence`, 115-121).
+- **프로그레시브 디스클로저**: 컨텍스트에는 `name`·`description`·`when_to_use`만 올리고 본문은
+  호출 시점에 읽습니다(`estimateSkillFrontmatterTokens`, 127-132).
+- 머리말 필드 집합: `allowed-tools`, `paths`(조건부 활성화), `argument-hint`, `model`,
+  `disable-model-invocation`, `context: fork`, `agent`, `hooks`, `shell`(230-310).
+- `paths` 머리말이 있는 스킬은 세션이 그 경로를 건드릴 때만 활성화됩니다
+  (`activateConditionalSkillsForPaths`, 1262).
+
+**가져온 것**: 경로 순서와 가려짐(shadowed) 판정, 색인/본문 분리, 머리말 필드 이름과 의미.
+이번 라운드의 `skillRegistry.py`가 이 세 가지를 그대로 따릅니다. 스킬 1개를 세션에 넣는
+비용을 `tokens`(약 4자/토큰)로 미리 보여주는 것도 같은 아이디어입니다.
+
+**가져오지 않은 것**: 조건부 `paths` 활성화(세션 프롬프트에 이미 색인을 넣으므로 이득이 작고,
+경로 감시 스레드가 필요합니다), `context: fork`·`hooks` 같은 실행 의미론(이 저장소는 세션을
+대신 실행하지 않습니다).
+
+참고로 `src/proactive/index.ts`(65줄)는 "능동"이라는 이름과 달리 **상태 플래그와 리스너**
+뿐입니다(`activateProactive`/`pauseProactive`/`setContextBlocked`). 스케줄러는 없습니다. 이름에
+끌려 기능이 있다고 가정하면 안 된다는 사례로 남깁니다.
+
+### 2.2 `skill-myway` — 검증 규율을 가져왔다
+
+- `scripts/validate_repo.py:485` `check_skills`: 이름이 디렉터리와 같아야 하고(501),
+  `[a-z0-9-]{1,64}`(503), 설명 1,024자 상한(21, 517), **긍정 트리거 문구 정규식**(519).
+  본문이 언급한 `references/…`·`scripts/…` 파일이 실제로 있는지도 확인합니다(523-531).
+- `scripts/simulate_eval.py:177` `route_checks`: 스킬 설명끼리 문자 트라이그램 Dice 유사도로
+  **중복 후보를 걸러냅니다**(0.75 차단, 0.5 경고, 186-189).
+- `scripts/activation_check.py:200` `classify_activation`: 실제 로딩 여부를 **이벤트 로그로만**
+  판정하고 모델 자기보고를 증거로 쓰지 않습니다.
+- `scripts/windows_job.py:31`·`:43`: stdin 한 바이트를 게이트로 삼아 **Job Object에 넣은 뒤에**
+  자식이 exec 되게 합니다(`KILL_ON_JOB_CLOSE` 75, `AssignProcessToJobObject` 83).
+- `scripts/install_skills.py:26`·`:55`: 옆 디렉터리에 스테이징 → 배타적 rename → 이전 트리를
+  백업으로 옮기고 실패하면 복구합니다.
+
+**가져온 것**: "스캔해서 검증한다"는 태도. 설명이 비었거나 이름이 규칙에 맞지 않거나 참조
+파일이 없으면 **그 항목만** 오류로 남기고 나머지는 계속 보여줍니다(`discover`). 트리거 문구
+요구는 완화했습니다(설명이 없으면 본문 첫 문단으로 대체, 오류 코드로 노출).
+`install_skills`의 원자성 아이디어는 이번에 `manifestStore.py`로 두 레지스트리가 공유하는
+쓰기 경로에 반영했습니다(고유 임시 이름 → replace 재시도).
+
+**가져오지 않은 것**: 12개 도메인 스킬 본문(Office 의존성 `openpyxl`·`python-pptx`·`docx`가
+필요해 "표준 라이브러리만" 제약을 깹니다), LLM 평가 하네스(실제 유료 CLI 실행이 전제),
+3개 호스트용 매니페스트 버전 동기화.
+
+### 2.3 `AI-Harness` — 다음 단계의 안전 코어
+
+`toolbroker/`만 제품 코드이고 나머지는 문서·CLI 게이트입니다. 그 `toolbroker`가 정확히
+**능동형 에이전트에 빠진 조각**입니다.
+
+- `toolbroker/broker.py:189` `execute`: 승인 검증 → `BEGIN IMMEDIATE` → 이미 완료면 재생 →
+  전송 **전에** `IN_FLIGHT` 기록 → 응답을 확정할 수 없으면 durable `UNKNOWN`(252-260).
+- `broker.py:350` `reconcile(operator=…)`: 사람이 이름을 남겨야만 확정되고 **재전송하지 않습니다**.
+- `toolbroker/server.py:19`·`:165`: 동시 처리 상한과 503 백프레셔, 상수 시간 토큰 비교,
+  요청 본문을 로그에 남기지 않음.
+- `.claude/workflows/phase-gate.js:183` 락 디렉터리(`owner.json`), `:762` 해시 체인 검증,
+  `scripts/task-graph.js:13` 준비 상태 계산(EXTERNAL 효과는 조정 전 차단, 145).
+- `scripts/skill-audit.js:19` `REJECT`: 프롬프트 인젝션 문구·`curl | sh`·숨은 제어문자·인라인
+  자격증명 패턴.
+
+**가져온 것(이번)**: 스킬을 프롬프트에 넣기 **전에** 거부 기준이 필요하다는 원칙. 이번
+구현은 최소선만 지켰습니다 — 제어 문자 거부, UTF-8 강제, 크기 상한, `disable-model-invocation`
+존중, 이름으로만 본문 접근. 패턴 목록 기반 인젝션 검사는 아직 없습니다(문서 8절에 남김).
+
+**다음 단계**: 트리거 실행 원장. 근거는 위 `broker.py:189`·`:350`입니다. 스케줄은 60줄이면
+되지만, **사람이 없을 때 부작용이 중복·유실되지 않는다**는 보장이 없으면 예약 실행을 켤 수
+없습니다.
+
+**가져오지 않은 것**: Ed25519 증명 서명(로컬 단일 사용자에겐 HMAC 비밀 파일로 충분), bash 훅
+가드(Claude Code 세션에서만 동작해 CLI 백엔드·프록시 트래픽을 못 막습니다), `npx`로 받아
+실행하는 MCP 예제(네트워크·서드파티 실행).
+
+### 2.4 `open-webui` — 트리거 데이터 모델의 참조
+
+`backend/open_webui/models/automations.py`(609줄)가 자동화 스키마입니다.
+
+- `Automation` 테이블: `data`에 `{triggers, action}`, 실행 사이 상태 `state`,
+  `last_run_at`·`next_run_at`·`expires_at`, `ix_automation_next_run` 인덱스(30-51).
+- `backend/open_webui/tools/builtin.py`는 "네이티브 함수 호출이 켜지면 자동 제공되는 도구"로,
+  FastAPI·SQLAlchemy에 강하게 결합돼 있습니다.
+
+**가져올 것(다음)**: `next_run_at` 인덱스 + `expires_at` + `state` 3종 세트. 이 저장소의
+사용량 원장(`usage_ledger.py`)이 이미 SQLite를 쓰므로 같은 방식으로 옮길 수 있습니다.
+
+**가져오지 않은 것**: 도구 런타임 자체. 채팅 서버의 도구는 세션 CLI의 도구와 다른 문제이고,
+이 저장소는 이미 MCP로 도구를 받습니다.
+
+### 2.5 `n8n` — webhook과 사람 대기
+
+`packages/cli/src/webhooks/`에 `engine-v2-webhooks.ts`, `hitl-interaction-webhooks.ts`,
+`waiting-webhooks.ts`, `streaming-webhook-response-*.ts`가 있습니다. 트리거를 **이벤트 수신**과
+**사람이 응답할 때까지 대기**로 나눠 구현한 구조입니다.
+
+**가져올 것(다음)**: "대기"를 1급 상태로 두는 것. 예약 실행이 승인 대기 중이면 그 사실이
+대시보드에 남아야 하고, 타임아웃되면 조용히 사라지지 않고 실패로 기록돼야 합니다.
+
+**가져오지 않은 것**: 워크플로 DSL·노드 생태계. 이 저장소에는 그 실행기가 없고, 필요하지도
+않습니다.
+
+### 2.6 `claude-code-local` — 계층이 다르다
+
+`proxy/server.py`(2,492줄)는 Apple Silicon MLX에서 **Anthropic Messages API를 흉내내는 단일
+파일 서버**입니다(도구 호출 형식 변환 포함, 파일 머리말 2-16). `smart-router/router.py`(255줄),
+`agent/agent.py`(956줄), `install.ps1`/`install.sh`, `launchers/`, `portable/`가 함께 옵니다.
+README의 "keep going"은 사용 한도에 걸렸을 때 로컬 모델로 이어가는 사용법입니다.
+
+**가져오지 않은 것**: 이 저장소의 프록시는 이미 로컬 LLM·OpenRouter·CLI 백엔드를 라우팅하므로
+모델 서버를 새로 품을 이유가 없습니다. MLX는 Windows에서 동작하지 않습니다.
+
+**배운 것**: "한 파일 서버 + 얇은 실행 키트"라는 배포 형태는 이 저장소의 `openrouterAdvisor.py`
++ `claudeRouteProxy.mjs` 구조와 같습니다. 즉 이 부분은 이미 같은 해법을 쓰고 있습니다.
+
+### 2.7 `dsh-tui` — 겹치지 않는다
+
+`src/`는 `tui/`·`render.ts`·`markdown.ts`·`promptHistory.ts`·`sanitize.ts`·`sessionId.ts`·
+`startup.ts`·`updateCheck.ts`로 구성된 **DSH 프로필용 번들**입니다(`cordis.patch.yml`,
+`presets/`). 터미널 렌더링·입력 기록이 관심사이고, 커넥터·스킬·트리거 계층은 없습니다.
+
+**가져오지 않은 것**: 전부. 다만 `sanitize.ts`가 있는 위치(렌더 경계에서 이스케이프)는
+대시보드가 스킬 본문을 `textContent`로만 넣는 이유와 같은 원칙입니다.
+
+## 3. 이번에 구현한 것
+
+### 3.1 MCP 커넥터 (PR #24, `main`에 병합)
+
+`mcpRegistry.py`(신규) + 대시보드 `/connectors` + `-LocalMode` 세션 전달(기본 꺼짐).
+근거는 2.3절의 "도구는 열거 가능해야 한다"와, 이 저장소가 모든 세션에
+`--mcp-config {"mcpServers":{}}`를 넘겨 **설치한 커넥터가 보이지 않던** 상태였기 때문입니다.
+
+### 3.2 스킬 (이번 PR)
+
+`skillRegistry.py`(신규) + `manifestStore.py`(두 레지스트리 공용 JSON 쓰기·잠금) +
+대시보드 `/skills` + `-LocalMode` 세션 색인 전달(기본 꺼짐, 상한 있음).
+
+- 검색 경로·우선순위·가려짐: 2.1절 규칙.
+- 색인/본문 분리와 `tokens` 추정: 2.1절 프로그레시브 디스클로저.
+- 잘못된 파일은 그 항목만 오류로: 2.2절 검증 규율.
+- 프롬프트 삽입 전 최소 방어: 2.3절 감사 원칙의 축소판.
+
+## 4. 다음 순서 (구현 예정)
+
+1. **트리거 + 실행 원장**: `next_run_at`(2.4절) + `IN_FLIGHT`/`UNKNOWN`/`reconcile`(2.3절) +
+   대기 상태 노출(2.5절). 예약 실행을 켜려면 이 세 가지가 먼저입니다.
+2. **스킬 인젝션 감사**: 2.3절 `REJECT` 패턴 목록을 `skillRegistry` 검증에 추가.
+3. **스킬 사용 증거**: 2.2절 `activation_check`처럼 "제공한 스킬 중 무엇이 실제로 읽혔는지"를
+   이벤트에서 확인해 대시보드에 표시.
+
+## 5. 검증
+
+```sh
+python -B tests/run_tests.py
+node tests/run_node_tests.mjs
+python tests/run_feature_soak.py --check
+```
+
+스킬 표면은 `tests/test_skill_registry.py`, `tests/test_skill_dashboard.py`,
+`tests/test_local_config.py::SessionSkillsTest`가 고정합니다. 커넥터 표면은
+`tests/test_mcp_registry.py`, `tests/test_mcp_dashboard.py`입니다.
+
+## 6. 참고 링크
+
+- [MCP 커넥터 사용법](MCP-CONNECTORS.ko.md)
+- [스킬 형식과 세션 전달](SKILLS.ko.md)

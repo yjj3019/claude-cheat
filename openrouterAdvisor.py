@@ -1435,6 +1435,39 @@ def apply_session_mcp(command, *, path=None):
     return updated
 
 
+def apply_session_skills(command, *, path=None, roots=None):
+    """Append the skills index to an isolated session's system prompt.
+
+    Skills are prose the agent may read, so delivery is one extra paragraph on the prompt
+    the session already carries. Like the connector handoff this is opt-in: a manifest that
+    says ``"apply_to_sessions": false`` changes nothing, and a scan that fails prints one
+    line instead of stopping the session.
+    """
+    if "--append-system-prompt" not in command:
+        return command
+    try:
+        import skillRegistry
+    except (ImportError, OSError, ValueError) as error:
+        print(f"Skills skipped: {getattr(error, 'code', 'unavailable')}", file=sys.stderr)
+        return command
+    try:
+        manifest = Path(path) if path is not None else ROOT / skillRegistry.MANIFEST_NAME
+        text = skillRegistry.session_text_for_manifest(manifest, project=Path.cwd(), roots=roots)
+    except (skillRegistry.SkillError, OSError, ValueError) as error:
+        print(f"Skills skipped: {getattr(error, 'code', 'unavailable')}", file=sys.stderr)
+        return command
+    if not text:
+        return command
+    updated = list(command)
+    index = updated.index("--append-system-prompt") + 1
+    if index >= len(updated):
+        return command
+    # The flag carries the workspace context; the skill index is appended to that text so
+    # the session still passes exactly one system prompt.
+    updated[index] = f"{updated[index]}\n\n{text}"
+    return updated
+
+
 def takeover(provider: str = "auto", debug: bool = False, *, expected_instance=None) -> int:
     """Hand the live port to a fresh proxy so the running CLI keeps working across a restart."""
     record = read_handoff()
@@ -1797,6 +1830,7 @@ def launch(provider: str = "auto", local_only: bool = False, local_compat: bool 
                 raise OpenRouterStartupError(exc.code) from None
             raise
         command = apply_session_mcp(command)
+        command = apply_session_skills(command)
         if openrouter_compat:
             prompt_index = command.index("--append-system-prompt") + 1
             command[prompt_index] = command[prompt_index].replace("Local session", "OpenRouter session")

@@ -146,6 +146,12 @@ FEATURES = {
             "tests.test_mcp_registry", "tests.test_mcp_dashboard",
         ],
     },
+    "agent-skills": {
+        "note": "skill discovery, the pin manifest and the dashboard skill surface",
+        "python": [
+            "tests.test_skill_registry", "tests.test_skill_dashboard",
+        ],
+    },
 }
 
 FAILURE_LINE = re.compile(r"^(?:FAIL|ERROR): \S+ \((.+?)\)", re.MULTILINE)
