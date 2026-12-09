@@ -204,6 +204,7 @@ The dashboard's **Skills** page finds the `SKILL.md` folders on this machine, sh
 - Session delivery is off by default. When enabled, the next `-LocalMode` session receives the index (about one line per skill) and only pinned skills contribute their body. The whole block is capped (4,000 characters for the index, 8,000 for pinned bodies), so a large skill cannot spend the context window.
 - A malformed `SKILL.md` stays visible as an error and the other skills are still listed. The body viewer resolves a name to the file discovery already found, so it cannot be used as an arbitrary file read.
 - A description or body that matches a prompt-injection pattern ("ignore previous instructions", `curl | sh`, hidden control characters, credential shapes) is kept out of the **session** only. The skill stays installed and the page marks it `excluded from sessions · reason`; the session block just says how many were withheld.
+- Each card carries **usage evidence** ("N uses · invoked/read · last …"). The proxy reads the conversation history it already routes and records only the **skill name** for a `Skill` tool call or a read of `…/SKILL.md`, in `.usage-stats/instances/<session>/skills.jsonl` - no path, prompt, body or output. Evidence rides the **next request**, so "no evidence" means "not observed yet", not "never used".
 - A skill is prose. See [format and search paths](docs/SKILLS.ko.md) for the details.
 
 ### Dashboard triggers
@@ -216,6 +217,7 @@ The **Triggers** page schedules work for when nobody is watching and shows the q
 - Triggers do not start a session. They queue a task, and the next session is handed it once.
 - While the dashboard runs, an **automatic tick** fires every 60 seconds by default (`--watchdog-seconds`, 15 to 3600, `0` disables it). It ticks once immediately at start, so a restart picks up a slot that passed while the machine was down. The page's "automatic tick" banner shows the last tick and how many slots fired or runs executed.
 - The dashboard does not have to be open: `python watchdog.py` runs the same loop as a console process and `--once` ticks a single time. It prints one JSON object per line, and the autopilot's two gates, budget and approvals still decide whether anything runs.
+- To start that loop at every logon, `installWatchdogTask.ps1 -Action Install` registers a **per-user** scheduled task (`Status`, `Uninstall` and `-DryRun` included, no administrator rights). It registers from a task XML rather than `schtasks` switches because the switch defaults would stop it: a 72-hour execution limit, no start on battery, and no working directory. See [the logon watchdog task](docs/WATCHDOG-TASK.ko.md).
 - See [triggers](docs/TRIGGERS.ko.md) for the state model.
 
 ### Dashboard autopilot
@@ -237,6 +239,7 @@ The **Webhooks** page wakes the queue from an external event. A hook listens at 
 - When the signature carries `t=` (a timestamp) it must fall inside a 300-second window, which blocks replay. The body cap is 64 KiB.
 - A request carrying an `Origin` header is refused even with a correct signature: a webhook sender is a script, not a browser.
 - Rate limiting has two layers: 60 requests per minute per client, and a per-hook window of 1 to 120. A request refused for being over the limit is not recorded, so a flood cannot extend its own lockout.
+- Each hook has its own `enabled` flag (default on, older definition files included), so one noisy hook can be silenced without turning the receiver off. A disabled hook is refused as `webhook_hook_disabled` (404) before the body cap, the rate slot or the signature, so it costs nothing to reject.
 - An accepted request appends one task to the existing queue, so delivery and execution follow the trigger and autopilot paths.
 - A `template` names scalars from the body and builds the task sentence (`review issue {{body.issue.title}} …`). The whole body and headers cannot be injected, each value is capped at 200 characters and the render at 4,000, and the approval gate still applies.
 - The secret is never shown again after saving. The admin API needs the session token; the receiving path does not. See [webhooks](docs/WEBHOOKS.ko.md) for the full contract.

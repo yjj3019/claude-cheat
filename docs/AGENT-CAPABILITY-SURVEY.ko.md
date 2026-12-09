@@ -246,11 +246,66 @@ HMAC 서명·재생 창·훅별 분당 창으로 축소해 옮겼습니다. 수�
   외부 이벤트로 프롬프트가 만들어지는 경로에서 무인 실행을 켤 때는 승인을 함께 켜라고
   문서가 안내합니다.
 
+### 3.10 훅별 활성/중지 (PR #33)
+
+3.5절 수신기에는 문서 전체 스위치 하나뿐이라, 훅이 여럿일 때 시끄러운 하나를 끄려면 그 훅을
+지우거나 수신기를 통째로 꺼야 했습니다. 2.5절 n8n의 노드별 활성화와 같은 자리를 훅 단위
+`enabled`(기본 참, 기존 정의 파일 호환)로 채웠습니다.
+
+- 판정 순서가 계약입니다: 문서 `enabled` → 훅 `enabled`(`webhook_hook_disabled`, 404) →
+  본문 상한 → 훅별 분당 윈도 → HMAC → 대기열. 이미 거절하기로 한 요청이 레이트 슬롯을 쓰거나
+  서명을 계산하지 않는다는 3.5절 규칙을 훅 수준까지 내렸습니다.
+- 끈 훅은 목록에서 사라지지 않습니다. 정의·이력은 남고 수신만 거절되므로, 다시 켜면 그대로
+  동작합니다.
+
+### 3.11 스킬 사용 증거 (PR #34)
+
+2.2절 `activation_check`의 질문 — "제공한 스킬 중 무엇이 실제로 읽혔는가" — 에 답합니다.
+설치 목록과 세션 색인은 **제공한 것**이고, 사용 여부는 세션이 다음 요청에 실어 보내는 대화
+기록에만 남습니다.
+
+- 증거는 두 가지입니다: `Skill` 도구 호출(`via: skill`), 그리고 `Read`의 `file_path`가
+  `…/SKILL.md`인 경우(`via: read`, 폴더 이름이 스킬 이름). 그 밖의 도구 호출과 다른 파일은
+  증거가 아닙니다.
+- 4절에 "스트리밍 경로를 건드리지 않는 설계가 먼저 필요하다"고 적어 두었던 지점의 답이
+  이것입니다. 프록시는 라우팅하면서 **이미 파싱한** 요청 본문을 그대로 다시 훑을 뿐이고,
+  응답·SSE 경로는 손대지 않습니다. 요청당 8개 이름·4,000블록 상한, 같은 이름은 한 요청에 한
+  번, 사용량 이벤트와 같은 큐 규율(상한 있는 메모리 큐 + `setImmediate` + `appendFile`,
+  `0600`)을 씁니다.
+- 기록은 `.usage-stats/instances/<세션>/skills.jsonl`의 **이름 한 줄**입니다. 경로·프롬프트·
+  본문·출력은 넣지 않고, 이름은 slug 규칙을 통과해야 합니다. 이 파일은 세션 뒤에도 남고
+  대시보드가 읽으므로, 트랜스크립트가 될 수 있는 것을 남기지 않는 편이 맞습니다.
+- 리더(`skillUsage.py`)는 파일을 신뢰하지 않습니다: 스키마·인스턴스·이름·`via`·시각을 검증하고
+  30일·인스턴스 32개·파일 512 KiB·이벤트 2만 개·이름 200개 상한 안에서 **설치된 이름만**
+  집계합니다.
+- `/skills`는 카드마다 "사용 증거: N회 · 호출/읽음 · 마지막 …"을 보여 줍니다. 증거 없음은
+  "안 썼다"가 아니라 "아직 관찰되지 않았다"입니다(계측 이전 세션, 마지막 턴에서만 쓴 세션).
+  증거가 **다음 요청**에 실린다는 점과 함께 `docs/SKILLS.ko.md`에 적었습니다.
+
+### 3.12 로그온 워치독 작업 (PR #35)
+
+3.6·3.8절의 시계는 대시보드가 열려 있거나 터미널이 살아 있어야 했습니다. `installWatchdogTask.ps1`이
+같은 콘솔 루프를 **사용자별** 작업 스케줄러 작업으로 등록해, 둘 다 닫아 둔 PC에서도 슬롯이
+깨어나게 합니다.
+
+- `schtasks /Create` 스위치가 아니라 XML로 등록합니다. 스위치의 기본값 세 개가 목적을 조용히
+  무너뜨립니다: 실행 제한 `PT72H`(사흘 뒤 정지), 배터리 사용 중 시작 금지·전원 분리 시 중단,
+  작업 디렉터리 지정 불가. XML은 `PT0S`·배터리 허용·`WorkingDirectory`를 명시하고, 덕분에
+  `cmd.exe /d /s /c "cd /d ..."` 래퍼가 사라졌습니다.
+- `LeastPrivilege` + `InteractiveToken`: 관리자 권한·서비스·`SYSTEM` 계정을 쓰지 않습니다.
+  없는 작업의 `Uninstall`·`Status`는 오류가 아니라 `State: absent`(종료 코드 0)입니다.
+- 프로세스 감시와 재시작은 하지 않습니다(다음 로그온에 다시 시작). 로그도 남기지 않습니다.
+
 ## 4. 다음 순서 (구현 예정)
 
-1. **스킬 사용 증거**: 2.2절 `activation_check`처럼 "제공한 스킬 중 무엇이 실제로 읽혔는지"를
-   이벤트에서 확인해 대시보드에 표시. 프록시 요청 본문을 읽어야 하므로 스트리밍 경로를
-   건드리지 않는 설계가 먼저 필요합니다.
+1. **서비스 형태 실행**: 로그오프 상태나 부팅 직후에도 도는 워치독. 3.12절 작업은 로그온한
+   세션에만 살고, 자격 증명 관리와 세션 0 동작이라는 결정이 남아 있습니다.
+2. **경로 기반 스킬 활성화**: `paths` 필드를 실제 조건부 활성화로([SKILLS 8절](SKILLS.ko.md)).
+3. **대기열 항목의 개별 취소·재시도 UI**([TRIGGERS 8절](TRIGGERS.ko.md)).
+4. **사용 증거의 즉시성**: 지금은 증거가 다음 요청에 실립니다. 세션 종료 시점을 알아야
+   마지막 턴의 사용까지 그 세션에 붙일 수 있습니다.
+5. **사용 증거의 단위**: 집계는 이름 단위입니다. 세션·기간별 추이를 보려면 원장처럼 별도
+   롤업이 필요합니다.
 
 ## 5. 검증
 
@@ -261,11 +316,13 @@ python tests/run_feature_soak.py --check
 ```
 
 표면별 고정 파일: 커넥터 `tests/test_mcp_registry.py`·`test_mcp_dashboard.py`, 스킬
-`test_skill_registry.py`·`test_skill_dashboard.py`·`test_local_config.py::SessionSkillsTest`,
+`test_skill_registry.py`·`test_skill_dashboard.py`·`test_skill_usage.py`·`skill_evidence.test.mjs`·
+`test_local_config.py::SessionSkillsTest`,
 트리거 `test_trigger_schedule.py`·`test_run_ledger.py`·`test_scheduler.py`·`test_trigger_dashboard.py`,
 오토파일럿 `test_autopilot.py`·`test_autopilot_dashboard.py`,
 웹훅 `test_webhook_registry.py`·`test_webhook_dashboard.py`,
-자동 틱 `test_watchdog.py`·`test_watchdog_dashboard.py`.
+자동 틱 `test_watchdog.py`·`test_watchdog_dashboard.py`,
+로그온 작업 `test_launcher_scripts.py`.
 
 ## 6. 참고 링크
 
