@@ -15,8 +15,8 @@ sys.path.insert(0, str(ROOT))
 import routeDashboard as dash  # noqa: E402
 
 ASSETS = ("page.css", "shared.js", "dashboard.js", "settings.js", "usage.js",
-          "blackbox.js", "connectors.js", "dashboard.html", "settings.html", "usage.html",
-          "blackbox.html", "connectors.html")
+          "blackbox.js", "connectors.js", "skills.js", "dashboard.html", "settings.html",
+          "usage.html", "blackbox.html", "connectors.html", "skills.html")
 
 
 class DashboardAssetsTest(unittest.TestCase):
@@ -44,11 +44,13 @@ class DashboardAssetsTest(unittest.TestCase):
             "JS_USAGE": "usage.js",
             "JS_BLACKBOX": "blackbox.js",
             "JS_CONNECTORS": "connectors.js",
+            "JS_SKILLS": "skills.js",
             "DASHBOARD_BODY": "dashboard.html",
             "SETTINGS_BODY": "settings.html",
             "USAGE_BODY": "usage.html",
             "BLACKBOX_BODY": "blackbox.html",
             "CONNECTORS_BODY": "connectors.html",
+            "SKILLS_BODY": "skills.html",
         }
         for attribute, name in expected.items():
             with self.subTest(attribute=attribute):
@@ -75,7 +77,8 @@ class DashboardAssetsTest(unittest.TestCase):
                              ("settings", dash.JS_SHARED + dash.JS_SETTINGS),
                              ("usage", dash.JS_SHARED + dash.JS_USAGE),
                              ("blackbox", dash.JS_SHARED + dash.JS_BLACKBOX),
-                             ("connectors", dash.JS_SHARED + dash.JS_CONNECTORS)):
+                             ("connectors", dash.JS_SHARED + dash.JS_CONNECTORS),
+                             ("skills", dash.JS_SHARED + dash.JS_SKILLS)):
             with self.subTest(page=kind):
                 html = dash._page(kind)
                 self.assertIn(dash.PAGE_CSS, html)

@@ -48,6 +48,7 @@ from pathlib import Path
 
 import routeConfig
 import mcpRegistry
+import skillRegistry
 from routeHttp import NoRedirect as _NoRedirect, request_json as _http_json
 import routeVersion
 # Reuse the launcher's Windows process identity: a recorded pid is only a dashboard while
@@ -208,6 +209,7 @@ HELP_SECTION = {
         ["GET /api/usage-stats", "기간별 사용량 (?period=day|week|month)"],
         ["GET·POST /api/blackbox", "블랙박스 상태 조회와 시작·문제 표시·종료"],
         ["GET·POST /api/mcp", "MCP 커넥터 목록·검사·도구 호출·세션 전달"],
+        ["GET·POST /api/skills", "로컬 SKILL.md 목록·본문 열람·고정·세션 전달"],
         ["POST /api/default-provider", "기본 실행 서비스 저장 (auto/openrouter/local/cli/sonnet)"],
         ["POST /api/config", "서비스 설정 저장·삭제(clear)"],
         ["POST /api/test", "연결 검사 (metadata·inference·tool_roundtrip)"],
@@ -4256,22 +4258,24 @@ JS_SETTINGS = _asset("settings.js")
 JS_USAGE = _asset("usage.js")
 JS_BLACKBOX = _asset("blackbox.js")
 JS_CONNECTORS = _asset("connectors.js")
+JS_SKILLS = _asset("skills.js")
 DASHBOARD_BODY = _asset("dashboard.html")
 SETTINGS_BODY = _asset("settings.html")
 USAGE_BODY = _asset("usage.html")
 BLACKBOX_BODY = _asset("blackbox.html")
 CONNECTORS_BODY = _asset("connectors.html")
+SKILLS_BODY = _asset("skills.html")
 
 _PAGE_TITLES = {"dashboard": "Claude-Cheat 라우팅 콘솔", "settings": "Claude-Cheat 서비스 설정",
                 "blackbox": "Claude-Cheat 블랙박스", "usage": "Claude-Cheat 사용량",
-                "connectors": "Claude-Cheat MCP 커넥터"}
+                "connectors": "Claude-Cheat MCP 커넥터", "skills": "Claude-Cheat 스킬"}
 _PAGE_NAV = (("dashboard", "/", "대시보드"), ("settings", "/settings", "설정"),
              ("usage", "/usage", "사용량"), ("blackbox", "/blackbox", "블랙박스"),
-             ("connectors", "/connectors", "커넥터"))
+             ("connectors", "/connectors", "커넥터"), ("skills", "/skills", "스킬"))
 _PAGE_BODIES = {"dashboard": DASHBOARD_BODY, "settings": SETTINGS_BODY, "usage": USAGE_BODY,
-                "blackbox": BLACKBOX_BODY, "connectors": CONNECTORS_BODY}
+                "blackbox": BLACKBOX_BODY, "connectors": CONNECTORS_BODY, "skills": SKILLS_BODY}
 _PAGE_SCRIPTS = {"dashboard": JS_DASHBOARD, "settings": JS_SETTINGS, "usage": JS_USAGE,
-                 "blackbox": JS_BLACKBOX, "connectors": JS_CONNECTORS}
+                 "blackbox": JS_BLACKBOX, "connectors": JS_CONNECTORS, "skills": JS_SKILLS}
 
 
 
@@ -4318,6 +4322,8 @@ def _page(kind="dashboard"):
         actions = '<button class="btn btn-sm" onclick="loadConfig(true)">다시 불러오기</button>'
     elif kind == "connectors":
         actions = '<button class="btn btn-sm" onclick="loadConnectors(true)">다시 불러오기</button>'
+    elif kind == "skills":
+        actions = '<button class="btn btn-sm" onclick="loadSkills(true)">다시 불러오기</button>'
     else:
         actions = ''
     body = _PAGE_BODIES[kind]
@@ -4362,13 +4368,11 @@ def _page(kind="dashboard"):
 
 
 PAGE = _page("dashboard")
-
-
-PAGE = _page("dashboard")
 SETTINGS_PAGE = _page("settings")
 BLACKBOX_PAGE = _page("blackbox")
 USAGE_PAGE = _page("usage")
 CONNECTORS_PAGE = _page("connectors")
+SKILLS_PAGE = _page("skills")
 
 
 
@@ -4427,7 +4431,7 @@ def browser_command(payload):
         state = _BROWSER_TABS.setdefault(tab, {"command": None})
         _BROWSER_SEQUENCE += 1
         state.update(at=now, seen=_BROWSER_SEQUENCE, visible=payload.get("visible") is True, focused=payload.get("focused") is True,
-                     page=payload.get("page") if payload.get("page") in {"/", "/settings", "/usage", "/blackbox", "/connectors"} else None)
+                     page=payload.get("page") if payload.get("page") in {"/", "/settings", "/usage", "/blackbox", "/connectors", "/skills"} else None)
         if state["command"] and state["command"]["id"] == payload.get("ack"):
             _BROWSER_ACKS[state["command"]["id"]] = now
             while len(_BROWSER_ACKS) > 128:
@@ -4503,6 +4507,50 @@ def mcp_action(payload, *, path=None):
         return {"ok": False, "error": error.code, "detail": error.detail}
     except (OSError, ValueError):
         return {"ok": False, "error": "mcp_failed"}
+
+
+def skill_action(payload, *, path=None, roots=None):
+    """One authenticated skill action; a broken skill comes back as a code, not an exception.
+
+    The body viewer takes a *name*, never a path: the file that is read is the one
+    discovery found, so a request cannot turn this into an arbitrary file read.
+    """
+    if not isinstance(payload, dict):
+        return {"error": "invalid_payload"}
+    action = payload.get("action")
+    if action not in ("list", "body", "pin", "unpin", "session"):
+        return {"error": "unknown_action"}
+    target = skillRegistry.manifest_path(path)
+    try:
+        document = skillRegistry.load_document(target)
+        installed = skillRegistry.discover(roots)
+        if action == "list":
+            return skillRegistry.view(target, skills=installed)
+        if action == "body":
+            skill = skillRegistry.find_skill(installed, payload.get("name"))
+            if skill is None:
+                return {"ok": False, "error": "skill_not_found"}
+            if skill.get("error"):
+                return {"ok": False, "error": skill["error"], "detail": skill.get("detail")}
+            return {"ok": True, "name": skill["name"], "body": skillRegistry.read_body(skill),
+                    "path": skill["path"], "tokens": skill["tokens"]}
+        with skillRegistry.exclusive(target):
+            document = skillRegistry.load_document(target)
+            if action == "session":
+                enabled = payload.get("enabled")
+                if not isinstance(enabled, bool):
+                    raise skillRegistry.SkillError("manifest_invalid", "apply_to_sessions")
+                document = skillRegistry.set_apply_to_sessions(document, enabled)
+            else:
+                document = skillRegistry.set_pinned(document, payload.get("name"),
+                                                    action == "pin")
+            skillRegistry.save_document(document, target)
+        return {**skillRegistry.view(target, skills=installed), "pinned": document["pinned"],
+                "apply_to_sessions": document["apply_to_sessions"]}
+    except skillRegistry.SkillError as error:
+        return {"ok": False, "error": error.code, "detail": error.detail}
+    except (OSError, ValueError):
+        return {"ok": False, "error": "skills_failed"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -4584,6 +4632,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, "text/html; charset=utf-8", USAGE_PAGE)
         elif path == "/connectors":
             self._send(200, "text/html; charset=utf-8", CONNECTORS_PAGE)
+        elif path == "/skills":
+            self._send(200, "text/html; charset=utf-8", SKILLS_PAGE)
         elif path == "/api/config-history":
             if not self._authorized():
                 return self._send(403, "application/json; charset=utf-8", json.dumps({"error": "token_required"}))
@@ -4684,6 +4734,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(403, "application/json; charset=utf-8", json.dumps({"error": "token_required"}))
             return self._send(200, "application/json; charset=utf-8",
                               json.dumps(mcp_action({"action": "list"}), ensure_ascii=False))
+        elif path == "/api/skills":
+            # Skill descriptions and local paths are machine state, so the list is gated too.
+            if not self._authorized():
+                return self._send(403, "application/json; charset=utf-8", json.dumps({"error": "token_required"}))
+            return self._send(200, "application/json; charset=utf-8",
+                              json.dumps(skill_action({"action": "list"}), ensure_ascii=False))
         elif path == "/api/snapshot":
             try:
                 snapshot = cached_snapshot()
@@ -4754,7 +4810,7 @@ class Handler(BaseHTTPRequestHandler):
         if not _host_allowed(self.headers.get("host")):
             return self._send(403, "application/json; charset=utf-8", json.dumps({"error": "host_rejected"}))
         path = self.path.split("?")[0]
-        if path not in ("/api/browser", "/api/config", "/api/config-history-restore", "/api/test", "/api/default-provider", "/api/config-reset", "/api/blackbox", "/api/select-session", "/api/attention", "/api/models-search", "/api/mcp"):
+        if path not in ("/api/browser", "/api/config", "/api/config-history-restore", "/api/test", "/api/default-provider", "/api/config-reset", "/api/blackbox", "/api/select-session", "/api/attention", "/api/models-search", "/api/mcp", "/api/skills"):
             return self._send(404, "application/json; charset=utf-8", json.dumps({"error": "not_found"}))
         if not self._authorized():
             return self._send(403, "application/json; charset=utf-8", json.dumps({"error": "token_required"}))
@@ -4797,6 +4853,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(429, "application/json; charset=utf-8",
                                   json.dumps({"error": "rate_limited", "limit_per_minute": MCP_PROBE_LIMIT}))
             result = mcp_action(payload)
+            return self._send(400 if "error" in result else 200, "application/json; charset=utf-8",
+                              json.dumps(result, ensure_ascii=False))
+        if path == "/api/skills":
+            result = skill_action(payload)
             return self._send(400 if "error" in result else 200, "application/json; charset=utf-8",
                               json.dumps(result, ensure_ascii=False))
         if path == "/api/attention":
@@ -5265,7 +5325,7 @@ AUTO_UPDATE_LOG = ROOT / ".auto-update.log"
 AUTO_UPDATE_INTERVAL_SECONDS = 60.0
 AUTO_UPDATE_POLL_SECONDS = 5.0
 DASHBOARD_SOURCE_FILES = (Path(__file__).resolve(), ROOT / "browserPresence.js", ROOT / "monitoringPanel.js", ROOT / "startupDiagnostics.py", ROOT / "routeConfig.py", ROOT / "localProcessTree.py",
-                          ROOT / "routeHttp.py", ROOT / "modelQualityProbe.py", ROOT / "routeVersion.py", ROOT / "mcpRegistry.py", ROOT / "VERSION",
+                          ROOT / "routeHttp.py", ROOT / "modelQualityProbe.py", ROOT / "routeVersion.py", ROOT / "mcpRegistry.py", ROOT / "skillRegistry.py", ROOT / "manifestStore.py", ROOT / "VERSION",
                           # The UI is loaded from these files, so editing one has to move the
                           # fingerprint the same way editing this module does.
                           *sorted((ROOT / "dashboard").glob("*.*")))

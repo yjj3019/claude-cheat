@@ -196,6 +196,15 @@ The dashboard's **Connectors** page registers local MCP servers, probes their to
 - Session delivery is opt-in. Once enabled, a new session gets a generated `--mcp-config` and loses `--disallowedTools mcp__*`. If a command cannot be resolved or a forwarded variable is unset, the session keeps its MCP-free configuration and prints one `MCP connectors skipped: <code>` line.
 - A connector is a local program the user registered. Only add servers you trust; execution and side effects belong to that program. Read the [security boundary](docs/MCP-CONNECTORS.ko.md) as well.
 
+### Dashboard skills
+
+The dashboard's **Skills** page finds the `SKILL.md` folders on this machine, shows their name, description and when-to-use line, and pins the ones a session should see. A `-LocalMode` session starts in safe mode, which skips user and project skill discovery, so a skill reaches a session only through this page.
+
+- Search order is the project's `.openclaude/skills`, then `.claude/skills`; the earlier root wins. A name that appears again in a later root is reported as shadowed and is never offered.
+- Session delivery is off by default. When enabled, the next `-LocalMode` session receives the index (about one line per skill) and only pinned skills contribute their body. The whole block is capped (4,000 characters for the index, 8,000 for pinned bodies), so a large skill cannot spend the context window.
+- A malformed `SKILL.md` stays visible as an error and the other skills are still listed. The body viewer resolves a name to the file discovery already found, so it cannot be used as an arbitrary file read.
+- A skill is prose. See [format and search paths](docs/SKILLS.ko.md) for the details.
+
 The CLI gets a temporary loopback-proxy Bearer token, never the Local server key or Plan OAuth. Plan login is not queried. All proxy Plan paths are blocked, including native-feature bypass and failure fallback. A failed Local request stops after one upstream attempt. The CLI may still have its own retries. `system`-role context messages (nonblank strings or text blocks) keep their role and text in every mode; system turns carrying tool or thinking blocks and extra message fields remain blocked. Local-only requests allow 120 seconds for long-context compaction; ordinary mode retains its 30-second limit. Unsupported native server-tool history and token-count requests fail explicitly. Validate long-session compaction against your server and CLI version using the [compaction procedure](docs/LIVE-VALIDATION.ko.md#local-모드의-긴-대화압축-점검).
 
 Local-only error messages distinguish these cases. Failures retain the default 30-second cooldown and show remaining seconds rounded up. Send a new request after the wait to check recovery; the failed task does not complete automatically.

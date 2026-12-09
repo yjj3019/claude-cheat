@@ -1191,7 +1191,8 @@ class PageTests(unittest.TestCase):
         self.assertNotIn("saveSettings", dashboard)
         self.assertIn("saveSettings", settings)
         self.assertNotIn("renderGrid", settings)
-        for page in (dash.PAGE, dash.SETTINGS_PAGE, dash.BLACKBOX_PAGE, dash.CONNECTORS_PAGE):
+        for page in (dash.PAGE, dash.SETTINGS_PAGE, dash.BLACKBOX_PAGE, dash.CONNECTORS_PAGE,
+                     dash.SKILLS_PAGE):
             self.assertIn("location.hash", page)
             self.assertNotIn("__DASHBOARD_TOKEN__", page)
             self.assertNotIn(dash.TOKEN, page)
@@ -1199,6 +1200,7 @@ class PageTests(unittest.TestCase):
             self.assertIn('href="/settings"', page)
             self.assertIn('href="/blackbox"', page)
             self.assertIn('href="/connectors"', page)
+            self.assertIn('href="/skills"', page)
 
         self.assertNotIn('id="blackbox-title"', dash.PAGE)
         self.assertIn('id="blackbox-title"', dash.BLACKBOX_PAGE)

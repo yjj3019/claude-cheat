@@ -106,12 +106,22 @@ class HandoverErrorTests(unittest.TestCase):
         followed = []
         class Redirect(BaseHTTPRequestHandler):
             def reply(self):
+                # Drain the declared body before replying. Windows resets a socket that is
+                # closed while request bytes are still queued, so an unread POST body can
+                # turn the 302 this test asserts into a ConnectionAbortedError.
+                try:
+                    length = int(self.headers.get("content-length") or 0)
+                except (TypeError, ValueError):
+                    length = 0
+                if length > 0:
+                    self.rfile.read(length)
                 if self.path == "/target":
                     followed.append(self.command)
                     self.send_response(200)
                 else:
                     self.send_response(302)
                     self.send_header("location", "/target")
+                self.send_header("content-length", "0")
                 self.end_headers()
             do_GET = do_HEAD = do_POST = reply
             def log_message(self, *args):

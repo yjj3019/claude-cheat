@@ -909,5 +909,81 @@ class SessionMcpTest(unittest.TestCase):
         self.assertFalse(self.session_file().exists())
 
 
+class SessionSkillsTest(unittest.TestCase):
+    """A session receives the skill index only after the user opts the manifest in."""
+
+    def setUp(self):
+        self.temp = self.enterContext(tempfile.TemporaryDirectory())
+        self.project = Path(self.temp)
+        self.path = self.project / "openclaude.skills.json"
+        self.roots = [self.project / ".openclaude" / "skills"]
+
+    def install(self, name="demo", description="Does a demo thing", body="Demo body.\n"):
+        target = self.roots[0] / name
+        target.mkdir(parents=True, exist_ok=True)
+        (target / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: {description}\n---\n{body}", encoding="utf-8")
+
+    def store(self, *, apply_to_sessions=True, pinned=None):
+        self.path.write_text(json.dumps({"version": 1, "apply_to_sessions": apply_to_sessions,
+                                         "pinned": pinned or []}), encoding="utf-8")
+
+    def command(self):
+        return ["claude", "--safe-mode", "--append-system-prompt", "Workspace context."]
+
+    def apply(self):
+        return route.apply_session_skills(self.command(), path=self.path, roots=self.roots)
+
+    def prompt(self, command):
+        return command[command.index("--append-system-prompt") + 1]
+
+    def test_without_a_manifest_the_prompt_is_unchanged(self):
+        self.install()
+        self.assertEqual(self.apply(), self.command())
+
+    def test_without_the_opt_in_nothing_is_delivered(self):
+        self.install()
+        self.store(apply_to_sessions=False)
+        self.assertEqual(self.apply(), self.command())
+
+    def test_the_opt_in_appends_the_index_after_the_workspace_context(self):
+        self.install()
+        self.store()
+        prompt = self.prompt(self.apply())
+        self.assertTrue(prompt.startswith("Workspace context."))
+        self.assertIn("- demo: Does a demo thing", prompt)
+
+    def test_a_pinned_skill_adds_its_body_to_the_prompt(self):
+        self.install(body="Pinned instructions.\n")
+        self.store(pinned=["demo"])
+        self.assertIn("Pinned instructions.", self.prompt(self.apply()))
+
+    def test_a_session_without_the_prompt_flag_is_untouched(self):
+        self.install()
+        self.store()
+        command = ["claude", "--safe-mode", "--model", "sonnet"]
+        self.assertEqual(route.apply_session_skills(command, path=self.path, roots=self.roots),
+                         command)
+
+    def test_no_installed_skill_leaves_the_prompt_unchanged(self):
+        self.store()
+        self.assertEqual(self.apply(), self.command())
+
+    def test_a_broken_manifest_never_stops_a_session(self):
+        self.install()
+        self.path.write_text("{not json", encoding="utf-8")
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            command = self.apply()
+        self.assertEqual(command, self.command())
+        self.assertIn("manifest_invalid", stderr.getvalue())
+
+    def test_a_broken_skill_file_does_not_stop_a_session(self):
+        self.install()
+        (self.roots[0] / "demo" / "SKILL.md").write_text("---\nnot a mapping\n---\n", encoding="utf-8")
+        self.store()
+        self.assertEqual(self.apply(), self.command())
+
+
 if __name__ == "__main__":
     unittest.main()
