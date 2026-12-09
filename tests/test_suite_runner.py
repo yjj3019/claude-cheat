@@ -5,6 +5,7 @@ A passing shard, a failing test, and a shard that lost tests are different outco
 first is green, the second is a bug, and the third is a harness problem that used to look
 green. These tests build throwaway suites and assert the exit code for each case.
 """
+import importlib
 import os
 import subprocess
 import sys
@@ -98,6 +99,39 @@ class SuiteRunnerTest(unittest.TestCase):
         self.assertEqual(seen[0] & seen[1], set(), "shards must not overlap")
         self.assertEqual(seen[0] | seen[1], {f"test_m{index}" for index in range(4)},
                          "shards must cover every module")
+
+
+class FeatureSoakCoverageTest(unittest.TestCase):
+    """The feature soak must cover every test file, not just the ones it remembers.
+
+    The map is hand-written: a file it forgets never runs, and ten green iterations then
+    describe less than the suite. The check that guards this is itself a test, because a
+    silent gap is exactly the failure it exists to prevent.
+    """
+
+    def setUp(self):
+        self.soak = importlib.import_module("tests.run_feature_soak")
+
+    def test_the_map_covers_every_test_file(self):
+        problems = self.soak.coverage_problems()
+        self.assertEqual([], problems, "\n".join(problems))
+
+    def test_a_file_dropped_from_the_map_is_reported(self):
+        feature = "proxy-routing-streaming"
+        original = list(self.soak.FEATURES[feature]["node"])
+        self.addCleanup(self.soak.FEATURES[feature].__setitem__, "node", original)
+        self.soak.FEATURES[feature]["node"] = [name for name in original
+                                               if name != "tests/simulation.test.mjs"]
+        problems = self.soak.coverage_problems()
+        self.assertIn("unassigned: tests/simulation.test.mjs", problems)
+
+    def test_a_file_named_by_two_features_is_reported(self):
+        self.soak.FEATURES["meta-release"]["node"].append("tests/simulation.test.mjs")
+        self.addCleanup(self.soak.FEATURES["meta-release"]["node"].remove,
+                        "tests/simulation.test.mjs")
+        problems = self.soak.coverage_problems()
+        self.assertTrue(any(problem.startswith("owned twice (") for problem in problems),
+                        problems)
 
 
 if __name__ == "__main__":

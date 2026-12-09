@@ -9,6 +9,7 @@ Usage:
     python -B tests/run_feature_soak.py --iterations 10
     python -B tests/run_feature_soak.py --feature dashboard-server --iterations 3
     python -B tests/run_feature_soak.py --list
+    python -B tests/run_feature_soak.py --check
 
 Exit codes: 0 every iteration passed, 1 a test failed, 2 usage, 3 an iteration timed out
 (the run is incomplete, which is a different problem from a failing test).
@@ -44,6 +45,8 @@ FEATURES = {
             "tests/stream_ownership.test.mjs", "tests/request_lifecycle.test.mjs",
             "tests/retry_policy.test.mjs", "tests/request_rewrite.test.mjs",
             "tests/circuit_fencing.test.mjs", "tests/routingObservability.test.mjs",
+            # The simulator's own smoke test: a mixed load must route as expected.
+            "tests/simulation.test.mjs",
         ],
     },
     "local-routing": {
@@ -121,10 +124,16 @@ FEATURES = {
             "tests.test_cli_backend", "tests.test_cli_integration", "tests.test_handover",
             "tests.test_handover_contract", "tests.test_dual_provider", "tests.test_provider_choice",
             "tests.test_route_cli", "tests.test_local_lifecycle", "tests.test_local_admission_env",
+            # The opt-in live smoke entrypoint must refuse to run without its flag.
+            "tests.test_live_cli_smoke",
         ],
     },
     "meta-release": {
         "note": "suite runner, release consistency, requirements and audit regressions",
+        "node": [
+            # The node shard runner must tell a lost shard apart from a green one.
+            "tests/suite_runner.test.mjs",
+        ],
         "python": [
             "tests.test_suite_runner", "tests.test_release_consistency",
             "tests.test_user_requirements", "tests.test_audit_regressions",
@@ -137,6 +146,45 @@ FAILURE_LINE = re.compile(r"^(?:FAIL|ERROR): \S+ \((.+?)\)", re.MULTILINE)
 NODE_FAILURE = re.compile(r"^not ok \d+ - (.+?)$", re.MULTILINE)
 RAN_TESTS = re.compile(r"^Ran (\d+) tests? in", re.MULTILINE)
 NODE_PASS = re.compile(r"^# pass (\d+)$", re.MULTILINE)
+
+
+def _as_path(entry):
+    """Spell a map entry as the file it names, whichever way the runner invokes it."""
+    if entry.endswith(".mjs"):
+        return entry
+    return entry.replace(".", "/", 1) + ".py"
+
+
+def test_files():
+    """Every file the two suites would run, discovered the same way the runners do."""
+    directory = ROOT / "tests"
+    node = sorted(path.relative_to(ROOT).as_posix()
+                  for path in directory.glob("*.test.mjs") if path.is_file())
+    python = sorted(f"tests/{path.stem}.py"
+                    for path in directory.glob("test_*.py") if path.is_file())
+    return node + python
+
+
+def coverage_problems():
+    """Say which test files the map forgets, so a soak cannot claim coverage it lacks.
+
+    The feature map is hand-written, and a forgotten file never runs: the sweep reports
+    every iteration green while a whole file's behaviour goes untested. This check turns
+    that silence into a refusal before the first iteration starts.
+    """
+    owners = {}
+    for feature, group in FEATURES.items():
+        for entry in list(group.get("node") or []) + list(group.get("python") or []):
+            owners.setdefault(_as_path(entry), []).append(feature)
+    problems = []
+    for path in test_files():
+        assigned = owners.get(path) or []
+        if not assigned:
+            problems.append(f"unassigned: {path}")
+        elif len(assigned) > 1:
+            problems.append(f"owned twice ({', '.join(assigned)}): {path}")
+    problems += [f"not a file: {path}" for path in owners if not (ROOT / path).is_file()]
+    return problems
 
 
 def child_env():
@@ -210,12 +258,21 @@ def main(argv=None):
     parser.add_argument("--timeout", type=float, default=1800.0, help="deadline per command")
     parser.add_argument("--report", help="write a JSON report to this path")
     parser.add_argument("--list", action="store_true", help="print the feature names and exit")
+    parser.add_argument("--check", action="store_true",
+                        help="fail when a test file belongs to no feature, then exit")
     args = parser.parse_args(argv)
 
     if args.list:
         for name, group in FEATURES.items():
             print(f"{name:<24} {group['note']}")
         return EXIT_OK
+    problems = coverage_problems()
+    if args.check:
+        for problem in problems:
+            print(problem, file=sys.stderr)
+        checked = len(test_files())
+        print(f"{checked} test files, {len(problems)} coverage problem(s)")
+        return EXIT_USAGE if problems else EXIT_OK
     if args.iterations < 1:
         print("--iterations must be at least 1", file=sys.stderr)
         return EXIT_USAGE
@@ -224,6 +281,13 @@ def main(argv=None):
     if unknown:
         print(f"unknown feature(s): {', '.join(unknown)}", file=sys.stderr)
         print(f"known: {', '.join(FEATURES)}", file=sys.stderr)
+        return EXIT_USAGE
+    if problems:
+        # A forgotten file never runs, so every iteration would look green without it.
+        # Refuse instead of reporting coverage the run does not have.
+        for problem in problems:
+            print(problem, file=sys.stderr)
+        print("add the file above to a feature in FEATURES", file=sys.stderr)
         return EXIT_USAGE
 
     report = {"iterations": args.iterations, "features": {}}
