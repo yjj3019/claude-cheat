@@ -21,7 +21,17 @@ const SKILL_DETAIL_TEXT = {
   root: '최상위 형식', version: 'version 값', json: 'JSON 형식',
 };
 
-let PINNED = new Set(), SKILL_BODY_NAME = '';
+let PINNED = new Set(), SKILL_BODY_NAME = '', SKILLS = [], SKILL_USAGE = {};
+
+// Evidence, not a score: the proxy records a skill name when a session read its SKILL.md or
+// called the Skill tool. A skill with no row is "no evidence yet", never "unused".
+function skillUsageChip(name) {
+  const row = SKILL_USAGE[String(name).toLowerCase()];
+  if (!row) return '<p class="hint">사용 증거 없음</p>';
+  const when = row.last_at ? new Date(row.last_at).toLocaleString() : '—';
+  const via = row.via === 'skill' ? '호출' : '읽음';
+  return `<p class="hint">사용 증거: ${Number(row.count) || 0}회 · ${via} · 마지막 ${esc(when)}</p>`;
+}
 
 // Same codes the session block reports: the page names the pattern instead of the text, so
 // the reason a skill is withheld is visible without printing the payload into the DOM.
@@ -89,11 +99,13 @@ function skillCard(skill) {
     ${tools ? `<p class="hint">도구: ${esc(tools)}</p>` : ''}
     ${paths ? `<p class="hint">경로: ${esc(paths)}</p>` : ''}
     <p class="hint">${esc(skill.path || '')}</p>
+    ${skillUsageChip(skill.name)}
   </article>`;
 }
 
 function renderSkills(data) {
   const entries = Array.isArray(data && data.skills) ? data.skills : [];
+  SKILLS = entries;
   PINNED = new Set(Array.isArray(data && data.pinned) ? data.pinned : []);
   const usable = entries.filter(skill => skill.usable).length;
   const broken = entries.filter(skill => skill.error).length;
@@ -123,7 +135,40 @@ async function loadSkills(verbose) {
     return data;
   }
   renderSkills(data);
+  await loadSkillUsage();
   if (verbose) toast('ok', '스킬 목록을 새로 읽었습니다');
+  return data;
+}
+
+// A session's evidence arrives with its next request, so this is a separate read: the list
+// must stay fast even when the instance folders have grown.
+async function loadSkillUsage() {
+  const pill = document.getElementById('skill-usage-pill');
+  const text = document.getElementById('skill-usage-text');
+  const data = await skillRequest({action: 'usage'});
+  if (data.error) {
+    if (pill) { pill.className = 'pill pill-bad'; pill.textContent = '오류'; }
+    if (text) text.textContent = skillError(data);
+    return data;
+  }
+  const rows = (data && data.skills) || {};
+  SKILL_USAGE = {};
+  Object.keys(rows).forEach(name => { SKILL_USAGE[name.toLowerCase()] = rows[name]; });
+  const events = Number(data.events) || 0;
+  const names = Object.keys(rows);
+  const last = names.map(name => rows[name].last_at).filter(Boolean).sort().pop();
+  if (pill) {
+    pill.className = 'pill ' + (events ? 'pill-ok' : 'pill-mute');
+    pill.textContent = events ? events + '건' : '없음';
+  }
+  if (text) {
+    text.textContent = events
+      ? `${names.length}개 스킬이 세션에서 확인되었습니다 · 마지막 ${new Date(last).toLocaleString()}`
+        + (data.truncated ? ' · 최근 것만 집계' : '')
+      : '아직 증거가 없습니다. 세션이 SKILL.md를 읽거나 Skill 도구를 호출하면 다음 요청에서 기록됩니다.';
+  }
+  const list = document.getElementById('skills-list');
+  if (list && SKILLS.length) list.innerHTML = SKILLS.map(skillCard).join('');
   return data;
 }
 

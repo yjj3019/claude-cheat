@@ -1157,7 +1157,10 @@ def _routed_session(provider: str = "openrouter", local_only: bool = False, loca
         instance_dir = instance_directory(ROOT, instance_id)
         proxy_env.update(ROUTE_INSTANCE_ID=instance_id,
                          ROUTE_INSTANCE_METRICS_PATH=str(instance_dir / "metrics.json"),
-                         ROUTE_USAGE_EVENTS_PATH=str(instance_dir / "events.jsonl"))
+                         ROUTE_USAGE_EVENTS_PATH=str(instance_dir / "events.jsonl"),
+                         # Skill usage evidence lives beside the usage rows so one instance
+                         # directory is the whole story of a session.
+                         ROUTE_SKILL_EVENTS_PATH=str(instance_dir / "skills.jsonl"))
     except (OSError, ValueError):
         # Monitoring must not prevent the original model session from starting.
         print(json.dumps({"event": "instance_monitoring_unavailable"}), file=sys.stderr, flush=True)

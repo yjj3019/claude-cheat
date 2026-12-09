@@ -51,6 +51,7 @@ import routeConfig
 import mcpRegistry
 import scheduler
 import skillRegistry
+import skillUsage
 import runLedger
 import triggerRegistry
 import webhookRegistry
@@ -4542,7 +4543,7 @@ def mcp_action(payload, *, path=None):
         return {"ok": False, "error": "mcp_failed"}
 
 
-def skill_action(payload, *, path=None, roots=None):
+def skill_action(payload, *, path=None, roots=None, usage_root=None):
     """One authenticated skill action; a broken skill comes back as a code, not an exception.
 
     The body viewer takes a *name*, never a path: the file that is read is the one
@@ -4551,7 +4552,7 @@ def skill_action(payload, *, path=None, roots=None):
     if not isinstance(payload, dict):
         return {"error": "invalid_payload"}
     action = payload.get("action")
-    if action not in ("list", "body", "pin", "unpin", "session"):
+    if action not in ("list", "body", "pin", "unpin", "session", "usage"):
         return {"error": "unknown_action"}
     target = skillRegistry.manifest_path(path)
     try:
@@ -4559,6 +4560,11 @@ def skill_action(payload, *, path=None, roots=None):
         installed = skillRegistry.discover(roots)
         if action == "list":
             return skillRegistry.view(target, skills=installed)
+        if action == "usage":
+            # Evidence is a separate read because it scans the proxy's instance folders: a
+            # page render must not pay for it, and a test can inject its own root.
+            names = [skill["name"] for skill in installed if not skill.get("error")]
+            return skillUsage.summary(root=usage_root, known=names)
         if action == "body":
             skill = skillRegistry.find_skill(installed, payload.get("name"))
             if skill is None:
@@ -5731,7 +5737,7 @@ AUTO_UPDATE_LOG = ROOT / ".auto-update.log"
 AUTO_UPDATE_INTERVAL_SECONDS = 60.0
 AUTO_UPDATE_POLL_SECONDS = 5.0
 DASHBOARD_SOURCE_FILES = (Path(__file__).resolve(), ROOT / "browserPresence.js", ROOT / "monitoringPanel.js", ROOT / "startupDiagnostics.py", ROOT / "routeConfig.py", ROOT / "localProcessTree.py",
-                          ROOT / "routeHttp.py", ROOT / "modelQualityProbe.py", ROOT / "routeVersion.py", ROOT / "mcpRegistry.py", ROOT / "skillRegistry.py", ROOT / "triggerRegistry.py", ROOT / "scheduler.py", ROOT / "runLedger.py", ROOT / "manifestStore.py", ROOT / "autopilot.py", ROOT / "webhookRegistry.py", ROOT / "watchdog.py", ROOT / "VERSION",
+                          ROOT / "routeHttp.py", ROOT / "modelQualityProbe.py", ROOT / "routeVersion.py", ROOT / "mcpRegistry.py", ROOT / "skillRegistry.py", ROOT / "skillUsage.py", ROOT / "triggerRegistry.py", ROOT / "scheduler.py", ROOT / "runLedger.py", ROOT / "manifestStore.py", ROOT / "autopilot.py", ROOT / "webhookRegistry.py", ROOT / "watchdog.py", ROOT / "VERSION",
                           # Listed explicitly as well as through the glob below, so the
                           # autopilot page cannot drop out of the fingerprint unnoticed.
                           ROOT / "dashboard" / "autopilot.html", ROOT / "dashboard" / "autopilot.js",
