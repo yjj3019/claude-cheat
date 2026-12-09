@@ -509,6 +509,7 @@ Claude Code 2.1.304 이상에서 플러그인·스킬·MCP·hooks·하위 에이
 - 오래 꺼져 있었어도 놓친 슬롯은 **가장 최근 1개**만 처리합니다. 몰아서 실행하지 않습니다.
 - 결과를 확정할 수 없으면 `UNKNOWN`으로 남기고 **자동 재시도하지 않습니다**. 화면에서 사람이 확인해야 끝납니다.
 - 트리거는 세션을 직접 시작하지 않습니다. 작업을 대기열에 넣고, 다음 세션이 시작될 때 한 번 전달합니다.
+- 대시보드가 떠 있는 동안 **자동 틱**이 기본 60초마다 돕니다(`--watchdog-seconds`, 15~3600, `0`이면 끔). 시작 직후 한 번 틱하므로 다시 띄운 뒤 지난 슬롯이 바로 처리됩니다. 화면의 "자동 틱" 배너가 마지막 틱·발화·실행 횟수를 보여줍니다.
 - 자세한 의미론과 상태 전이는 [트리거 문서](docs/TRIGGERS.ko.md)에 있습니다.
 
 ### 대시보드 오토파일럿
@@ -770,6 +771,7 @@ python tests/bench_dashboard.py            # 10MB 로그 · 2,000개 세션 파�
 | [scheduler.py](scheduler.py) | 틱 루프·대기열·세션 전달 텍스트 |
 | [autopilot.py](autopilot.py) | 대기열 무인 실행 정책·일일 예산·승인 게이트·실행기 |
 | [webhookRegistry.py](webhookRegistry.py) | 웹훅 정의·HMAC 서명 검증·레이트리밋·대기열 투입 |
+| [watchdog.py](watchdog.py) | 주기 틱 스레드: 슬롯 발화 → 대기열 → 오토파일럿 인계 |
 | [manifestStore.py](manifestStore.py) | 두 레지스트리가 공유하는 JSON 매니페스트 읽기·원자적 쓰기·잠금 |
 | [openclaude.mcp.example.json](openclaude.mcp.example.json) | 커넥터 정의 예제(모두 꺼짐, 세션 전달 꺼짐) |
 | [openclaude.skills.example.json](openclaude.skills.example.json) | 스킬 설정 예제(고정 없음, 세션 전달 꺼짐) |

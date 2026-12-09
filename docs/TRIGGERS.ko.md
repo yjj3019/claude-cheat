@@ -68,6 +68,29 @@
   화면에서 사람이 확인(`reconcile`)해야 끝납니다.
 - **실패해도 기록은 남음**: 대기열 쓰기가 실패하면 실행은 `FAILED`로 닫히고 이유가 남습니다.
 
+### 자동 틱(워치독)
+
+`watchdog.py`는 대시보드가 떠 있는 동안 `--watchdog-seconds`(기본 60초, 15~3600,
+`0`이면 끔)마다 위의 틱을 돕니다. 예약이 실제로 발화하려면 이 루프가 돌아야 합니다.
+
+- 시작하자마자 한 번 틱하고, 이후 간격을 지킵니다. 그래서 서버를 다시 띄운 직후 지난
+  슬롯이 바로 처리됩니다.
+- 한 번의 틱은 `scheduler.tick` → 대기열 → 오토파일럿 `plan`/`run_task` 순서입니다. 실행
+  여부는 전적으로 오토파일럿의 두 문·예산·승인이 결정하고, 워치독은 거절을 뒤집지
+  않습니다.
+- 한 단계가 예외로 죽어도 스레드는 다음 간격에 계속 돕니다. `last_error`에는 코드와 예외
+  클래스 이름만 남고 프롬프트·출력·비밀 값은 들어가지 않습니다.
+- `stop()`은 대기 중인 간격을 기다리지 않고 즉시 깨어납니다(`Event.wait`). 종료 시
+  `serve`의 `finally`가 반드시 부릅니다. `join`이 제한 시간 안에 끝나지 않으면
+  `stop_timeout`을 올리지만, 등록은 그대로 해제합니다. 정지 이벤트가 이미 서 있어서
+  그 스레드는 다시 틱할 수 없고, 등록을 남기면 이후 모든 `start`가 `already_failed`로
+  거절되어 "아무것도 발화하지 않는 대시보드"가 조용히 됩니다.
+- 기본값은 실행 경로에 따라 다릅니다. 실행기가 띄우는 `routeDashboard.py`(= `main`)는
+  인자가 없어도 60초로 돌고, `serve()`를 직접 부르는 임베딩 호출자(테스트·감독자)는
+  기본이 꺼짐(`watchdog_seconds=0`)입니다. 끄려면 `--watchdog-seconds 0`을 줍니다.
+- 대시보드의 `/triggers` 화면은 "자동 틱: 60초마다 · 마지막 틱 …"을 보여줍니다. 스케줄이
+  도는데도 발화가 없다면 이 배너가 먼저 확인할 지점입니다.
+
 ## 4. 세션 전달
 
 `-LocalMode` 세션이 시작될 때 대기 중인 작업이 있으면 `--append-system-prompt`에 블록이 붙고,
@@ -111,6 +134,7 @@ that already waited: say plainly if you cannot act on it.
 ```sh
 python -B -m unittest tests.test_trigger_schedule tests.test_run_ledger \
     tests.test_scheduler tests.test_trigger_dashboard
+python -B -m unittest tests.test_watchdog tests.test_watchdog_dashboard
 python -B -m unittest tests.test_local_config.SessionTriggersTest
 python tests/run_feature_soak.py --check
 ```
@@ -121,7 +145,5 @@ python tests/run_feature_soak.py --check
 
 ## 8. 아직 하지 않은 것
 
-- 트리거가 세션을 직접 시작(무인 실행). 지금은 대기열까지이며, 실행을 붙이려면 이 원장의
-  `UNKNOWN`/확인 절차가 먼저 화면에서 쓰여야 합니다.
-- webhook·이벤트 트리거. 현재는 시간 기반 3종만 있습니다.
+- 대시보드 없이 도는 독립 워치독 프로세스. 지금 자동 틱은 대시보드가 떠 있는 동안만 돕니다.
 - 대기열 항목의 개별 취소·재시도 UI.

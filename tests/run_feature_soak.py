@@ -171,6 +171,12 @@ FEATURES = {
             "tests.test_webhook_registry", "tests.test_webhook_dashboard",
         ],
     },
+    "agent-watchdog": {
+        "note": "the interval loop that turns due slots into fires and runs queued tasks",
+        "python": [
+            "tests.test_watchdog", "tests.test_watchdog_dashboard",
+        ],
+    },
 }
 
 FAILURE_LINE = re.compile(r"^(?:FAIL|ERROR): \S+ \((.+?)\)", re.MULTILINE)

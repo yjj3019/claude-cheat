@@ -54,6 +54,7 @@ import skillRegistry
 import runLedger
 import triggerRegistry
 import webhookRegistry
+import watchdog
 from routeHttp import NoRedirect as _NoRedirect, request_json as _http_json
 import routeVersion
 # Reuse the launcher's Windows process identity: a recorded pid is only a dashboard while
@@ -4590,7 +4591,10 @@ _TRIGGER_TICK_RATE = {"window": -1, "counts": {}}
 
 
 def trigger_view(path=None, *, ledger_path=None, inbox=None, now=None):
-    return scheduler.status(now, path=path, ledger_path=ledger_path, inbox=inbox)
+    # The watchdog state rides along: a schedule that never ticks looks identical to one
+    # whose slots are simply not due yet, and only this counter tells them apart.
+    return {**scheduler.status(now, path=path, ledger_path=ledger_path, inbox=inbox),
+            "watchdog": watchdog.status(now=now)}
 
 
 def trigger_action(payload, *, path=None, ledger_path=None, inbox=None, now=None):
@@ -5725,7 +5729,7 @@ AUTO_UPDATE_LOG = ROOT / ".auto-update.log"
 AUTO_UPDATE_INTERVAL_SECONDS = 60.0
 AUTO_UPDATE_POLL_SECONDS = 5.0
 DASHBOARD_SOURCE_FILES = (Path(__file__).resolve(), ROOT / "browserPresence.js", ROOT / "monitoringPanel.js", ROOT / "startupDiagnostics.py", ROOT / "routeConfig.py", ROOT / "localProcessTree.py",
-                          ROOT / "routeHttp.py", ROOT / "modelQualityProbe.py", ROOT / "routeVersion.py", ROOT / "mcpRegistry.py", ROOT / "skillRegistry.py", ROOT / "triggerRegistry.py", ROOT / "scheduler.py", ROOT / "runLedger.py", ROOT / "manifestStore.py", ROOT / "autopilot.py", ROOT / "webhookRegistry.py", ROOT / "VERSION",
+                          ROOT / "routeHttp.py", ROOT / "modelQualityProbe.py", ROOT / "routeVersion.py", ROOT / "mcpRegistry.py", ROOT / "skillRegistry.py", ROOT / "triggerRegistry.py", ROOT / "scheduler.py", ROOT / "runLedger.py", ROOT / "manifestStore.py", ROOT / "autopilot.py", ROOT / "webhookRegistry.py", ROOT / "watchdog.py", ROOT / "VERSION",
                           # Listed explicitly as well as through the glob below, so the
                           # autopilot page cannot drop out of the fingerprint unnoticed.
                           ROOT / "dashboard" / "autopilot.html", ROOT / "dashboard" / "autopilot.js",
@@ -5838,7 +5842,7 @@ def _auto_reload_loop(initial, bound_port=None):
             continue
 
 
-def serve(host="127.0.0.1", port=DEFAULT_PORT, refresh=3, allow_fallback=False, open_page=None, no_takeover=False):
+def serve(host="127.0.0.1", port=DEFAULT_PORT, refresh=3, allow_fallback=False, open_page=None, no_takeover=False, watchdog_seconds=0):
     # A previous dashboard keeps its port between restarts; take it over instead of moving.
     reloading = bool(os.environ.get("ROUTE_DASHBOARD_REEXEC"))
     if not no_takeover:
@@ -5862,6 +5866,16 @@ def serve(host="127.0.0.1", port=DEFAULT_PORT, refresh=3, allow_fallback=False, 
     threading.Thread(target=_auto_reload_loop, args=(source_fingerprint(), server.server_address[1]), daemon=True).start()
     threading.Thread(target=_auto_takeover_loop, daemon=True).start()
     threading.Thread(target=_usage_refresh_loop, daemon=True).start()
+    # Schedules only fire while something ticks them. The dashboard is the process that
+    # stays up, so it owns the clock when ``main`` asks for it. The default here is off and
+    # an explicit argument starts it: a caller that embeds ``serve`` (a test, a supervisor)
+    # must not acquire a background loop that outlives the call it made. A bad interval must
+    # not take the dashboard down either.
+    try:
+        if watchdog_seconds:
+            watchdog.start(interval_seconds=watchdog_seconds)
+    except watchdog.WatchdogError:
+        pass
     url = f"http://{_display_host(host)}:{server.server_address[1]}/"
     from urllib.parse import quote
     # Older supervisors redirect our stdout to their update log during an upgrade.
@@ -5880,6 +5894,10 @@ def serve(host="127.0.0.1", port=DEFAULT_PORT, refresh=3, allow_fallback=False, 
     except KeyboardInterrupt:
         pass
     finally:
+        try:
+            watchdog.stop()
+        except watchdog.WatchdogError:
+            pass
         server.server_close()
         _remove_pid_record(record)
 
@@ -6376,6 +6394,10 @@ def main(argv=None):
     parser.add_argument("--allow-port-fallback", action="store_true",
                         help="Pick a free port instead of failing when the requested port is busy")
     parser.add_argument("--no-takeover", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--watchdog-seconds", type=int, default=None, metavar="SECONDS",
+                        help="Tick due triggers every SECONDS while the dashboard runs "
+                             f"({watchdog.MIN_INTERVAL_SECONDS}..{watchdog.MAX_INTERVAL_SECONDS}, "
+                             "0 disables; default 60)")
     parser.add_argument("--stop", action="store_true",
                         help="Stop only the dashboard recorded in .dashboard.pid")
     parser.add_argument("--open", dest="open_page", nargs="?", const="settings", default=None,
@@ -6422,7 +6444,9 @@ def main(argv=None):
     if args.host not in ("127.0.0.1", "::1", "localhost"):
         raise SystemExit("Bind a loopback address only")
     serve(args.host, args.port, args.refresh, allow_fallback=args.allow_port_fallback,
-          open_page=args.open_page, no_takeover=args.no_takeover)
+          open_page=args.open_page, no_takeover=args.no_takeover,
+          watchdog_seconds=(watchdog.DEFAULT_INTERVAL_SECONDS if args.watchdog_seconds is None
+                            else args.watchdog_seconds))
     return 0
 
 
