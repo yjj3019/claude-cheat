@@ -243,8 +243,8 @@ class SlotTest(unittest.TestCase):
     def test_a_slot_identity_survives_a_restart(self):
         moment = datetime(2026, 12, 9, 2, 30, 17, 123456).astimezone()
         self.assertEqual(registry.slot_id(moment), registry.slot_id(moment))
-        self.assertTrue(registry.slot_id(moment).endswith("+09:00")
-                        or registry.slot_id(moment)[-6] in "+-")
+        # The identity is wall-clock text with an offset, so it never depends on the zone.
+        self.assertRegex(registry.slot_id(moment), r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00[+-]\d{2}:\d{2}$")
 
     def test_a_garbage_last_slot_is_refused(self):
         trigger = registry.normalize_trigger(daily())

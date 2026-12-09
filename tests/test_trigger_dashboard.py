@@ -137,7 +137,7 @@ class TriggerActionTest(unittest.TestCase):
         result = self.action({"action": "tick"}, now=self.at(8, 5))
         run = result["runs"][0]
         self.assertNotIn("Check the build.", json.dumps(run))
-        self.assertEqual(run["slot"], "2026-12-09T08:00:00+09:00")
+        self.assertEqual(run["slot"], triggerRegistry.slot_id(self.at(8, 0)))
 
 
 class TriggerPageTest(unittest.TestCase):

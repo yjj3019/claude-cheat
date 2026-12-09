@@ -59,7 +59,7 @@ class SchedulerTest(unittest.TestCase):
         # missed slot rather than replaying yesterday's too.
         result = self.tick(self.at(8, 0) + timedelta(minutes=1))
         self.assertEqual(len(result["fired"]), 1)
-        self.assertEqual(result["fired"][0]["slot"], "2026-12-09T08:00:00+09:00")
+        self.assertEqual(result["fired"][0]["slot"], triggerRegistry.slot_id(self.at(8, 0)))
         self.assertEqual(result["fired"][0]["state"], "OK")
         entries = scheduler.read_inbox(self.inbox)
         self.assertEqual(len(entries), 1)
@@ -100,7 +100,7 @@ class SchedulerTest(unittest.TestCase):
         self.assertEqual(1, len(scheduler.read_inbox(self.inbox)))
 
     def test_a_trigger_without_history_waits_for_its_next_slot(self):
-        manifest(daily(at="08:00", created_at="2026-12-09T09:00:00+09:00"), path=self.path)
+        manifest(daily(at="08:00", created_at=self.at(9, 0).isoformat()), path=self.path)
         result = self.tick(self.at(9, 0))
         self.assertEqual([], result["fired"], "a trigger armed after the slot must not fire it")
 
@@ -143,7 +143,7 @@ class SchedulerTest(unittest.TestCase):
         finally:
             ledger.close()
         slots = [entry["slot"] for entry in scheduler.read_inbox(self.inbox)]
-        self.assertNotIn("2026-12-09T02:30:00+09:00", slots,
+        self.assertNotIn(triggerRegistry.slot_id(self.at(2, 30)), slots,
                          "a run whose outcome is unknown must not also queue a task")
 
     def test_a_task_reaches_the_next_session_once(self):
