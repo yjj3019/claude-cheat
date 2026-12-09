@@ -311,6 +311,12 @@ def main(argv=None):
                     # runtime, lost shard) must not be reported as a clean run.
                     tail = " | ".join(output.strip().splitlines()[-3:])[:400]
                     found.add(f"{label}: exit {step_code}: {tail or 'no output'}")
+                if step_code != 0 or named:
+                    # The test name alone does not say why it failed, and a repeated failure
+                    # is only diagnosable from its traceback. Keep the last lines in the log.
+                    print(f"    --- {label} exit {step_code}:", flush=True)
+                    for line in output.strip().splitlines()[-40:]:
+                        print(f"    | {line[:300]}", flush=True)
             elapsed = time.monotonic() - started
             row = {"iteration": iteration, "exit": max(step_codes, default=0),
                    "seconds": round(elapsed, 1), "tests": ran, "failures": sorted(found)}
