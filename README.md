@@ -522,6 +522,17 @@ Claude Code 2.1.304 이상에서 플러그인·스킬·MCP·hooks·하위 에이
 - 기본 실행기는 `claude -p`를 인자 목록으로 띄우고 프롬프트를 표준 입력으로 보냅니다. 셸을 거치지 않습니다.
 - 정책 키·예산·승인 규칙은 [오토파일럿 문서](docs/AUTOPILOT.ko.md)에 있습니다.
 
+### 대시보드 웹훅
+
+대시보드의 **웹훅** 화면은 외부 이벤트로 대기열을 깨웁니다. 수신 주소는 `/hooks/<id>`이고, 훅 정의는 `openclaude.webhooks.json`(git 무시)에 둡니다.
+
+- 요청은 **HMAC-SHA256 서명**으로 증명해야 합니다. 서명은 원문 바이트에 대한 값이라 보내는 쪽과 받는 쪽의 공백·키 순서가 달라도 검증됩니다.
+- 서명에 `t=`(시각)가 있으면 ±300초 창을 적용해 재생 공격을 막습니다. 본문 상한은 64 KiB입니다.
+- `Origin` 헤더가 있는 요청은 서명이 맞아도 거절합니다. 웹훅 송신자는 스크립트이지 브라우저가 아니기 때문입니다.
+- 레이트리밋은 두 겹입니다: 클라이언트당 분당 60회, 훅별 분당 N회(1~120). 한도에 걸린 요청은 창에 기록되지 않아 폭주가 잠금을 늘리지 못합니다.
+- 수락되면 기존 대기열에 작업 하나가 들어갑니다. 이후는 트리거·오토파일럿과 같은 경로입니다.
+- 비밀 값은 저장 후 어떤 경로로도 다시 보이지 않습니다. 관리 API는 세션 토큰이 필요하고, 수신 경로는 토큰을 쓰지 않습니다. 자세한 규칙은 [웹훅 문서](docs/WEBHOOKS.ko.md)에 있습니다.
+
 Plan 로그인을 조회하지 않으며 CLI에는 로컬 프록시용 임시 Bearer 토큰만 전달합니다. Local 서버 키는 프록시만 보유합니다. 미지원 기능이나 Local 실패를 Plan으로 전환하지 않고 명시적으로 거절합니다. 프록시의 외부 시도는 한 번이며 CLI 자체 재시도는 별도입니다. CLI의 `system` 역할 컨텍스트 메시지(비어 있지 않은 문자열 또는 text 블록)는 모든 모드에서 역할·내용을 그대로 전달합니다. 도구·thinking 블록이 섞인 system 메시지와 알 수 없는 메시지 필드는 계속 거절합니다.
 
 Local 실패 안내는 아래 코드로 구분합니다. 실패 뒤 기본 대기시간은 30초이며, 안내에 남은 초를 올림해 표시합니다. 대기가 끝나면 새 요청으로 복구를 확인하세요. 실패한 작업이 자동으로 완료되지는 않습니다.
@@ -758,10 +769,12 @@ python tests/bench_dashboard.py            # 10MB 로그 · 2,000개 세션 파�
 | [runLedger.py](runLedger.py) | 발화 기록 SQLite 원장(선점·펜스·미확정·확인) |
 | [scheduler.py](scheduler.py) | 틱 루프·대기열·세션 전달 텍스트 |
 | [autopilot.py](autopilot.py) | 대기열 무인 실행 정책·일일 예산·승인 게이트·실행기 |
+| [webhookRegistry.py](webhookRegistry.py) | 웹훅 정의·HMAC 서명 검증·레이트리밋·대기열 투입 |
 | [manifestStore.py](manifestStore.py) | 두 레지스트리가 공유하는 JSON 매니페스트 읽기·원자적 쓰기·잠금 |
 | [openclaude.mcp.example.json](openclaude.mcp.example.json) | 커넥터 정의 예제(모두 꺼짐, 세션 전달 꺼짐) |
 | [openclaude.skills.example.json](openclaude.skills.example.json) | 스킬 설정 예제(고정 없음, 세션 전달 꺼짐) |
 | [openclaude.autopilot.example.json](openclaude.autopilot.example.json) | 오토파일럿 정책 예제(꺼짐, 승인 필요) |
+| [openclaude.webhooks.example.json](openclaude.webhooks.example.json) | 웹훅 정의 예제(수신 꺼짐, 훅 없음) |
 | [localProcessTree.py](localProcessTree.py) | Windows Local 전용 진입점의 Job 소유권·프로세스 트리 종료 감시 |
 | [claudeRouteProxy.mjs](claudeRouteProxy.mjs) | 모델별 라우팅·응답 검증·재시도·fallback·복구 |
 | [openclaude.config.example.yaml](openclaude.config.example.yaml) | 키가 없는 통합 설정 예제 (OpenRouter·Local) |
@@ -780,6 +793,7 @@ python tests/bench_dashboard.py            # 10MB 로그 · 2,000개 세션 파�
 | [docs/SKILLS.ko.md](docs/SKILLS.ko.md) | 스킬 형식·검색 경로·세션 전달 상한 |
 | [docs/TRIGGERS.ko.md](docs/TRIGGERS.ko.md) | 예약 정의·틱 의미론·원장 상태 |
 | [docs/AUTOPILOT.ko.md](docs/AUTOPILOT.ko.md) | 무인 실행의 두 문·예산·승인·결과 어휘 |
+| [docs/WEBHOOKS.ko.md](docs/WEBHOOKS.ko.md) | 웹훅 정의·서명·재생 창·응답 코드 |
 | [docs/AGENT-CAPABILITY-SURVEY.ko.md](docs/AGENT-CAPABILITY-SURVEY.ko.md) | 외부 저장소 7곳 분석과 차용/비차용 판단 |
 | [docs/CLAUDE-CODE-COMPATIBILITY.ko.md](docs/CLAUDE-CODE-COMPATIBILITY.ko.md) | Claude Code 버전 기준선과 릴리스 체크리스트 |
 

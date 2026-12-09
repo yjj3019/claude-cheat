@@ -1,0 +1,52 @@
+<section class="card" aria-labelledby="webhooks-title">
+  <header class="card-h"><div><h2 id="webhooks-title">웹훅 수신기</h2>
+  <p class="sub">외부 이벤트로 대기열을 깨웁니다. 수신 주소는 <code>/hooks/&lt;id&gt;</code>이고, 서명(HMAC-SHA256)이 맞아야 작업이 대기열에 들어갑니다.</p></div></header>
+  <div class="card-b">
+    <div class="connector" id="webhook-gate" role="status" aria-live="polite">
+      <header class="connector-h"><h3>수신 상태</h3>
+        <span class="pill pill-mute" id="webhook-state-pill">확인 중…</span></header>
+      <p class="hint" id="webhook-state-text">불러오는 중…</p>
+    </div>
+    <div class="metrics-strip" id="webhook-counters">
+      <div class="m"><span class="k">등록된 훅</span><span class="v" id="webhook-hook-count">—</span></div>
+      <div class="m"><span class="k">최근 수락</span><span class="v" id="webhook-last-accepted">—</span></div>
+      <div class="m"><span class="k">최근 거절</span><span class="v" id="webhook-last-refused">—</span></div>
+    </div>
+    <div class="field"><label><input type="checkbox" id="webhook-enabled"> 수신 사용</label>
+      <p class="hint">끄면 서명을 확인하기 전에 모든 요청을 거절합니다.</p></div>
+    <div class="connector-actions">
+      <button class="btn btn-sm" type="button" onclick="saveWebhookEnabled()">상태 저장</button>
+      <span class="hint" id="webhook-status" role="status" aria-live="polite"></span>
+    </div>
+  </div>
+</section>
+
+<section class="card" aria-labelledby="webhook-add-title">
+  <header class="card-h"><div><h2 id="webhook-add-title">훅 추가</h2>
+  <p class="sub">비밀 값은 저장 후 다시 보여주지 않습니다. 보낼 때 <code>sha256=</code> 접두사를 붙인 HMAC-SHA256 hex를 <code>x-openclaude-signature</code> 헤더에 넣으세요.</p></div></header>
+  <div class="card-b">
+    <div class="field"><label for="webhook-id">훅 ID (소문자 슬러그)</label>
+      <input class="input" id="webhook-id" maxlength="64" placeholder="ci-failure" autocomplete="off" spellcheck="false"></div>
+    <div class="field"><label for="webhook-secret">비밀 값 (16자 이상)</label>
+      <input class="input" id="webhook-secret" type="password" maxlength="200" autocomplete="new-password"></div>
+    <div class="field"><label for="webhook-trigger">대상 트리거 (선택)</label>
+      <input class="input" id="webhook-trigger" maxlength="64" placeholder="nightly" autocomplete="off" spellcheck="false"></div>
+    <div class="field"><label for="webhook-task">대기열에 넣을 작업</label>
+      <input class="input" id="webhook-task" maxlength="2000" placeholder="CI 실패 원인을 요약하고 수정안을 제안해줘" autocomplete="off"></div>
+    <div class="field"><label for="webhook-rpm">분당 최대 요청 (1~120)</label>
+      <input class="input" id="webhook-rpm" inputmode="numeric" placeholder="10"></div>
+    <div class="connector-actions">
+      <button class="btn btn-primary" type="button" onclick="addWebhookHook()">훅 추가</button>
+      <span class="hint" id="webhook-add-status" role="status" aria-live="polite"></span>
+    </div>
+  </div>
+</section>
+
+<section class="card" aria-labelledby="webhook-list-title">
+  <header class="card-h"><div><h2 id="webhook-list-title">등록된 훅</h2>
+  <p class="sub">비밀 값은 <code>[redacted]</code>로만 표시됩니다. 수신기는 이 컴퓨터(loopback)에서만 듣습니다.</p></div></header>
+  <div class="card-b">
+    <p class="hint" id="webhook-list-status" role="status">불러오는 중…</p>
+    <div class="connector-list" id="webhook-list"></div>
+  </div>
+</section>

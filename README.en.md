@@ -226,6 +226,17 @@ The **Autopilot** page runs queued tasks without a person present. Triggers queu
 - The default runner starts `claude -p` as an argument list with the prompt on stdin, so no shell is involved.
 - See [autopilot](docs/AUTOPILOT.ko.md) for the policy keys, budgets and approval rules.
 
+### Dashboard webhooks
+
+The **Webhooks** page wakes the queue from an external event. A hook listens at `/hooks/<id>` and its definition lives in `openclaude.webhooks.json` (git-ignored).
+
+- A request has to prove itself with an **HMAC-SHA256 signature**. The signature covers the raw body, so whitespace and key order cannot break verification.
+- When the signature carries `t=` (a timestamp) it must fall inside a 300-second window, which blocks replay. The body cap is 64 KiB.
+- A request carrying an `Origin` header is refused even with a correct signature: a webhook sender is a script, not a browser.
+- Rate limiting has two layers: 60 requests per minute per client, and a per-hook window of 1 to 120. A request refused for being over the limit is not recorded, so a flood cannot extend its own lockout.
+- An accepted request appends one task to the existing queue, so delivery and execution follow the trigger and autopilot paths.
+- The secret is never shown again after saving. The admin API needs the session token; the receiving path does not. See [webhooks](docs/WEBHOOKS.ko.md) for the full contract.
+
 The CLI gets a temporary loopback-proxy Bearer token, never the Local server key or Plan OAuth. Plan login is not queried. All proxy Plan paths are blocked, including native-feature bypass and failure fallback. A failed Local request stops after one upstream attempt. The CLI may still have its own retries. `system`-role context messages (nonblank strings or text blocks) keep their role and text in every mode; system turns carrying tool or thinking blocks and extra message fields remain blocked. Local-only requests allow 120 seconds for long-context compaction; ordinary mode retains its 30-second limit. Unsupported native server-tool history and token-count requests fail explicitly. Validate long-session compaction against your server and CLI version using the [compaction procedure](docs/LIVE-VALIDATION.ko.md#local-모드의-긴-대화압축-점검).
 
 Local-only error messages distinguish these cases. Failures retain the default 30-second cooldown and show remaining seconds rounded up. Send a new request after the wait to check recovery; the failed task does not complete automatically.

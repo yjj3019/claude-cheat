@@ -153,7 +153,7 @@ class TriggerPageTest(unittest.TestCase):
 
     def test_every_page_links_to_the_trigger_page(self):
         for kind in ("dashboard", "settings", "usage", "blackbox", "connectors", "skills",
-                     "autopilot"):
+                     "autopilot", "webhooks"):
             with self.subTest(page=kind):
                 self.assertIn('href="/triggers"', dash._page(kind))
 

@@ -16,8 +16,9 @@ import routeDashboard as dash  # noqa: E402
 
 ASSETS = ("page.css", "shared.js", "dashboard.js", "settings.js", "usage.js",
           "blackbox.js", "connectors.js", "skills.js", "triggers.js", "autopilot.js",
+          "webhooks.js",
           "dashboard.html", "settings.html", "usage.html", "blackbox.html", "connectors.html",
-          "skills.html", "triggers.html", "autopilot.html")
+          "skills.html", "triggers.html", "autopilot.html", "webhooks.html")
 
 
 class DashboardAssetsTest(unittest.TestCase):
@@ -48,6 +49,7 @@ class DashboardAssetsTest(unittest.TestCase):
             "JS_SKILLS": "skills.js",
             "JS_TRIGGERS": "triggers.js",
             "JS_AUTOPILOT": "autopilot.js",
+            "JS_WEBHOOKS": "webhooks.js",
             "DASHBOARD_BODY": "dashboard.html",
             "SETTINGS_BODY": "settings.html",
             "USAGE_BODY": "usage.html",
@@ -56,6 +58,7 @@ class DashboardAssetsTest(unittest.TestCase):
             "SKILLS_BODY": "skills.html",
             "TRIGGERS_BODY": "triggers.html",
             "AUTOPILOT_BODY": "autopilot.html",
+            "WEBHOOKS_BODY": "webhooks.html",
         }
         for attribute, name in expected.items():
             with self.subTest(attribute=attribute):
@@ -85,7 +88,8 @@ class DashboardAssetsTest(unittest.TestCase):
                              ("connectors", dash.JS_SHARED + dash.JS_CONNECTORS),
                              ("skills", dash.JS_SHARED + dash.JS_SKILLS),
                              ("triggers", dash.JS_SHARED + dash.JS_TRIGGERS),
-                             ("autopilot", dash.JS_SHARED + dash.JS_AUTOPILOT)):
+                             ("autopilot", dash.JS_SHARED + dash.JS_AUTOPILOT),
+                             ("webhooks", dash.JS_SHARED + dash.JS_WEBHOOKS)):
             with self.subTest(page=kind):
                 html = dash._page(kind)
                 self.assertIn(dash.PAGE_CSS, html)

@@ -26,6 +26,7 @@ Claude Code 앞에 서서 요청을 OpenRouter·Local LLM·CLI 백엔드로 라�
 | `runLedger.py` | 발화 기록 SQLite 원장(선점·펜스·미확정·확인) |
 | `scheduler.py` | 틱 루프·대기열·세션 전달 텍스트 |
 | `autopilot.py` | 대기열 무인 실행 정책·일일 예산·승인 게이트·실행기 |
+| `webhookRegistry.py` | 웹훅 정의·HMAC 서명 검증·레이트리밋·대기열 투입 |
 | `manifestStore.py` | 레지스트리 공용 JSON 매니페스트 읽기·원자적 쓰기·잠금 |
 | `dashboard/` | 대시보드 UI 자산: `*.css`, `*.js`, `*.html` (모듈이 읽어서 조립) |
 | `doctor.py` | 세션 없이 설치 상태를 점검하고 리다크션된 보고서를 출력 |
