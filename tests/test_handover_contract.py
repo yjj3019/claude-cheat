@@ -483,6 +483,14 @@ class TakeoverGuardTests(unittest.TestCase):
 
 
 class DetachedCliTests(unittest.TestCase):
+    @staticmethod
+    def read_index(path):
+        """The handoff record, or ``{}`` while a takeover is replacing the file."""
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (FileNotFoundError, ValueError):
+            return {}
+
     def make_fixture(self, provider):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         for name in ("claudeRouteProxy.mjs", "localAdmission.mjs"):
@@ -530,10 +538,12 @@ if "--takeover" in sys.argv[1:]:
         release = a.wait_for_port_release
         def observe_release(port):
             result = release(port)
-            deadline = time.monotonic() + 10
+            # A loaded runner starts processes slowly; the keeper only has to notice the
+            # release before the rebind, not within an idle-machine 10 seconds.
+            deadline = time.monotonic() + 30
             while not (a.ROOT / "keeper-ended").exists():
                 if time.monotonic() >= deadline:
-                    raise RuntimeError("old keeper did not observe release")
+                    raise RuntimeError("old keeper did not observe release within 30s")
                 time.sleep(.05)
             return result
         a.wait_for_port_release = observe_release
@@ -573,21 +583,24 @@ else:
                                      headers={"content-type": "application/json", "x-local-route-token": record["nonce"]})
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         replacement = None
+        takeover_path = directory / "takeover.log"
+        takeover_log = takeover_path.open("wb")
+        self.addCleanup(takeover_log.close)
         try:
             with opener.open(req, timeout=5) as response:
                 self.assertEqual(json.load(response)["content"][0]["text"], "OK")
             replacement = subprocess.Popen([sys.executable, str(wrapper), "--takeover", "--expect-instance",
                                             record["instance_id"]], cwd=directory, env=env,
-                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                           stdout=takeover_log, stderr=subprocess.STDOUT)
             deadline = time.monotonic() + 15
             while time.monotonic() < deadline:
-                try:
-                    latest = json.loads(index.read_text(encoding="utf-8"))
-                except (FileNotFoundError, ValueError):
-                    latest = {}
+                latest = self.read_index(index)
                 if latest.get("launcher_pid") == replacement.pid:
                     break
-                self.assertIsNone(replacement.poll(), "replacement exited before handoff")
+                finished = replacement.poll()
+                if finished is not None:
+                    self.fail(f"takeover exited {finished} before publishing its handoff:\n"
+                              + takeover_path.read_text(errors="replace")[-1500:])
                 time.sleep(0.1)
             else:
                 self.fail("replacement failed to publish its handoff")
@@ -628,29 +641,40 @@ else:
                     self.assertFalse(advisor.port_open(port))
                     self.assertFalse(index.exists())
                     self.assertFalse(list(instances.glob("*/handoff.json")))
+                launcher_log = (directory / "launcher.log").open("wb")
+                self.addCleanup(launcher_log.close)
                 launcher = subprocess.Popen(command, cwd=directory, env=env,
-                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                            stdout=launcher_log, stderr=subprocess.STDOUT)
                 replacement = None
+                takeover_path = directory / "takeover.log"
+                takeover_log = takeover_path.open("wb")
+                self.addCleanup(takeover_log.close)
                 try:
-                    self.assertEqual(launcher.wait(timeout=30), 0)
-                    deadline = time.monotonic() + 10
-                    while time.monotonic() < deadline:
-                        record = json.loads(index.read_text(encoding="utf-8"))
-                        if record["launcher_pid"] != launcher.pid:
-                            break
-                        time.sleep(.05)
-                    self.assertNotEqual(record["launcher_pid"], launcher.pid)
-                    self.assertTrue(record["detached"])
-                    replacement = subprocess.Popen(command + ["--takeover", "--expect-instance", record["instance_id"]],
-                                                   cwd=directory, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    self.assertEqual(launcher.wait(timeout=30), 0,
+                                     (directory / "launcher.log").read_text(errors="replace")[-1500:])
                     deadline = time.monotonic() + 15
                     while time.monotonic() < deadline:
-                        latest = json.loads(index.read_text(encoding="utf-8"))
-                        if latest["launcher_pid"] == replacement.pid:
+                        record = self.read_index(index)
+                        if record.get("launcher_pid") not in (None, launcher.pid):
                             break
-                        self.assertIsNone(replacement.poll())
                         time.sleep(.05)
-                    self.assertEqual(latest["launcher_pid"], replacement.pid)
+                    self.assertNotEqual(record.get("launcher_pid"), launcher.pid)
+                    self.assertTrue(record["detached"])
+                    replacement = subprocess.Popen(command + ["--takeover", "--expect-instance", record["instance_id"]],
+                                                   cwd=directory, env=env,
+                                                   stdout=takeover_log, stderr=subprocess.STDOUT)
+                    deadline = time.monotonic() + 15
+                    while time.monotonic() < deadline:
+                        latest = self.read_index(index)
+                        if latest.get("launcher_pid") == replacement.pid:
+                            break
+                        finished = replacement.poll()
+                        if finished is not None:
+                            # A silent child turns every failure into "1 is not None"; say why.
+                            self.fail(f"takeover exited {finished} before publishing its handoff:\n"
+                                      + takeover_path.read_text(errors="replace")[-1500:])
+                        time.sleep(.05)
+                    self.assertEqual(latest.get("launcher_pid"), replacement.pid)
                     self.assertTrue(latest["detached"])
                     time.sleep(1.2)
                     self.assertTrue(advisor.verify_owned_proxy(port=record["port"], nonce=record["nonce"]))
