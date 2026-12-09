@@ -485,10 +485,14 @@ class TakeoverGuardTests(unittest.TestCase):
 class DetachedCliTests(unittest.TestCase):
     @staticmethod
     def read_index(path):
-        """The handoff record, or ``{}`` while a takeover is replacing the file."""
+        """The handoff record, or ``{}`` while a takeover is replacing the file.
+
+        Windows answers "access denied" for a file another process is renaming over, so a
+        polling reader must treat that as "not yet", not as an error.
+        """
         try:
             return json.loads(path.read_text(encoding="utf-8"))
-        except (FileNotFoundError, ValueError):
+        except (OSError, ValueError):
             return {}
 
     def wait_for_detached_start(self, index, timeout=30):
@@ -807,6 +811,45 @@ class OwnedPortVerificationTests(unittest.TestCase):
         with mock.patch.object(advisor, "verify_owned_proxy", return_value=True) as probe:
             self.assertTrue(advisor._verify_port_owned(49999, "nonce", self._popen_shaped(None)))
         probe.assert_called_once_with(49999, "nonce")
+
+class HandoffReadTests(unittest.TestCase):
+    """Reading the record must survive the window where another process replaces it."""
+
+    def test_a_record_being_replaced_is_read_again(self):
+        attempts = []
+
+        def read_text(encoding=None):
+            attempts.append(1)
+            if len(attempts) < 3:
+                raise PermissionError(13, "The process cannot access the file")
+            return json.dumps({"port": 48432, "nonce": "fixture"})
+
+        with mock.patch.object(advisor, "HANDOFF_FILE", mock.Mock(read_text=read_text)):
+            self.assertEqual(48432, advisor.read_handoff()["port"])
+        self.assertEqual(3, len(attempts), "a transient lock must be retried")
+
+    def test_a_missing_record_is_not_read_again(self):
+        attempts = []
+
+        def read_text(encoding=None):
+            attempts.append(1)
+            raise FileNotFoundError(2, "missing")
+
+        with mock.patch.object(advisor, "HANDOFF_FILE", mock.Mock(read_text=read_text)):
+            self.assertIsNone(advisor.read_handoff())
+        self.assertEqual(1, len(attempts))
+
+    def test_a_corrupt_record_is_not_read_again(self):
+        attempts = []
+
+        def read_text(encoding=None):
+            attempts.append(1)
+            return "{oops"
+
+        with mock.patch.object(advisor, "HANDOFF_FILE", mock.Mock(read_text=read_text)):
+            self.assertIsNone(advisor.read_handoff())
+        self.assertEqual(1, len(attempts))
+
 
 if __name__ == "__main__":
     unittest.main()

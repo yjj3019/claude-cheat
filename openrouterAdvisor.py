@@ -530,10 +530,22 @@ def write_handoff(*, port, nonce, proxy_pid, provider, cli_pid, mode, dual=None,
 
 
 def read_handoff():
-    try:
-        data = json.loads(HANDOFF_FILE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+    """The live session record, retrying the window where another process replaces it.
+
+    Windows reports a file that is being renamed over as "access denied", not "missing",
+    so a single read during a heartbeat or takeover update would look like no session.
+    """
+    data = None
+    for attempt in range(3):
+        try:
+            data = json.loads(HANDOFF_FILE.read_text(encoding="utf-8"))
+            break
+        except (FileNotFoundError, ValueError):
+            return None
+        except OSError:
+            if attempt == 2:
+                return None
+            time.sleep(0.02)
     if not isinstance(data, dict) or not isinstance(data.get("port"), int):
         return None
     return data
