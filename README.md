@@ -501,6 +501,16 @@ Claude Code 2.1.304 이상에서 플러그인·스킬·MCP·hooks·하위 에이
 - 형식이 깨진 `SKILL.md`는 목록에 오류로 남고 나머지 스킬은 계속 보입니다. 본문 보기는 발견된 파일만 읽으므로 이름으로 임의 경로를 요청할 수 없습니다.
 - 스킬은 지시문(산문)입니다. [사용법과 형식](docs/SKILLS.ko.md)을 함께 읽어 주세요.
 
+### 대시보드 트리거
+
+대시보드의 **트리거** 화면은 사람이 없을 때 실행할 작업을 예약하고, 다음 `-LocalMode` 세션이 받을 대기열을 보여줍니다. 예약은 `openclaude.triggers.json`, 발화 기록은 SQLite 원장, 대기열은 `.openclaude-trigger-inbox.jsonl`(모두 git 무시)에 남습니다.
+
+- 한 슬롯은 **한 번만** 발화합니다(원장의 조건부 INSERT가 뮤텍스). 틱이 두 번 돌아도 중복되지 않습니다.
+- 오래 꺼져 있었어도 놓친 슬롯은 **가장 최근 1개**만 처리합니다. 몰아서 실행하지 않습니다.
+- 결과를 확정할 수 없으면 `UNKNOWN`으로 남기고 **자동 재시도하지 않습니다**. 화면에서 사람이 확인해야 끝납니다.
+- 트리거는 세션을 직접 시작하지 않습니다. 작업을 대기열에 넣고, 다음 세션이 시작될 때 한 번 전달합니다.
+- 자세한 의미론과 상태 전이는 [트리거 문서](docs/TRIGGERS.ko.md)에 있습니다.
+
 Plan 로그인을 조회하지 않으며 CLI에는 로컬 프록시용 임시 Bearer 토큰만 전달합니다. Local 서버 키는 프록시만 보유합니다. 미지원 기능이나 Local 실패를 Plan으로 전환하지 않고 명시적으로 거절합니다. 프록시의 외부 시도는 한 번이며 CLI 자체 재시도는 별도입니다. CLI의 `system` 역할 컨텍스트 메시지(비어 있지 않은 문자열 또는 text 블록)는 모든 모드에서 역할·내용을 그대로 전달합니다. 도구·thinking 블록이 섞인 system 메시지와 알 수 없는 메시지 필드는 계속 거절합니다.
 
 Local 실패 안내는 아래 코드로 구분합니다. 실패 뒤 기본 대기시간은 30초이며, 안내에 남은 초를 올림해 표시합니다. 대기가 끝나면 새 요청으로 복구를 확인하세요. 실패한 작업이 자동으로 완료되지는 않습니다.
@@ -733,6 +743,9 @@ python tests/bench_dashboard.py            # 10MB 로그 · 2,000개 세션 파�
 | [routeDashboard.py](routeDashboard.py) | 상태 화면·설정·모델 목록·AI 진단 API |
 | [mcpRegistry.py](mcpRegistry.py) | MCP 커넥터 정의·검증·stdio 클라이언트·세션 설정 생성 |
 | [skillRegistry.py](skillRegistry.py) | 로컬 SKILL.md 발견·검증·고정 목록·세션 안내 생성 |
+| [triggerRegistry.py](triggerRegistry.py) | 예약 정의·검증·슬롯 계산 |
+| [runLedger.py](runLedger.py) | 발화 기록 SQLite 원장(선점·펜스·미확정·확인) |
+| [scheduler.py](scheduler.py) | 틱 루프·대기열·세션 전달 텍스트 |
 | [manifestStore.py](manifestStore.py) | 두 레지스트리가 공유하는 JSON 매니페스트 읽기·원자적 쓰기·잠금 |
 | [openclaude.mcp.example.json](openclaude.mcp.example.json) | 커넥터 정의 예제(모두 꺼짐, 세션 전달 꺼짐) |
 | [openclaude.skills.example.json](openclaude.skills.example.json) | 스킬 설정 예제(고정 없음, 세션 전달 꺼짐) |
@@ -752,6 +765,7 @@ python tests/bench_dashboard.py            # 10MB 로그 · 2,000개 세션 파�
 | [docs/DASHBOARD-MENU-AUDIT.ko.md](docs/DASHBOARD-MENU-AUDIT.ko.md) | 감사 당시 네 메뉴의 구조·완성도·문구 정확성 |
 | [docs/MCP-CONNECTORS.ko.md](docs/MCP-CONNECTORS.ko.md) | MCP 커넥터 사용법·보안 경계·외부 저장소 평가 |
 | [docs/SKILLS.ko.md](docs/SKILLS.ko.md) | 스킬 형식·검색 경로·세션 전달 상한 |
+| [docs/TRIGGERS.ko.md](docs/TRIGGERS.ko.md) | 예약 정의·틱 의미론·원장 상태 |
 | [docs/AGENT-CAPABILITY-SURVEY.ko.md](docs/AGENT-CAPABILITY-SURVEY.ko.md) | 외부 저장소 7곳 분석과 차용/비차용 판단 |
 | [docs/CLAUDE-CODE-COMPATIBILITY.ko.md](docs/CLAUDE-CODE-COMPATIBILITY.ko.md) | Claude Code 버전 기준선과 릴리스 체크리스트 |
 

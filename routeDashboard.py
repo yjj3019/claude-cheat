@@ -48,7 +48,10 @@ from pathlib import Path
 
 import routeConfig
 import mcpRegistry
+import scheduler
 import skillRegistry
+import runLedger
+import triggerRegistry
 from routeHttp import NoRedirect as _NoRedirect, request_json as _http_json
 import routeVersion
 # Reuse the launcher's Windows process identity: a recorded pid is only a dashboard while
@@ -210,6 +213,7 @@ HELP_SECTION = {
         ["GET·POST /api/blackbox", "블랙박스 상태 조회와 시작·문제 표시·종료"],
         ["GET·POST /api/mcp", "MCP 커넥터 목록·검사·도구 호출·세션 전달"],
         ["GET·POST /api/skills", "로컬 SKILL.md 목록·본문 열람·고정·세션 전달"],
+        ["GET·POST /api/triggers", "예약 목록·틱 실행·대기열·발화 기록"],
         ["POST /api/default-provider", "기본 실행 서비스 저장 (auto/openrouter/local/cli/sonnet)"],
         ["POST /api/config", "서비스 설정 저장·삭제(clear)"],
         ["POST /api/test", "연결 검사 (metadata·inference·tool_roundtrip)"],
@@ -4259,23 +4263,28 @@ JS_USAGE = _asset("usage.js")
 JS_BLACKBOX = _asset("blackbox.js")
 JS_CONNECTORS = _asset("connectors.js")
 JS_SKILLS = _asset("skills.js")
+JS_TRIGGERS = _asset("triggers.js")
 DASHBOARD_BODY = _asset("dashboard.html")
 SETTINGS_BODY = _asset("settings.html")
 USAGE_BODY = _asset("usage.html")
 BLACKBOX_BODY = _asset("blackbox.html")
 CONNECTORS_BODY = _asset("connectors.html")
 SKILLS_BODY = _asset("skills.html")
+TRIGGERS_BODY = _asset("triggers.html")
 
 _PAGE_TITLES = {"dashboard": "Claude-Cheat 라우팅 콘솔", "settings": "Claude-Cheat 서비스 설정",
                 "blackbox": "Claude-Cheat 블랙박스", "usage": "Claude-Cheat 사용량",
-                "connectors": "Claude-Cheat MCP 커넥터", "skills": "Claude-Cheat 스킬"}
+                "connectors": "Claude-Cheat MCP 커넥터", "skills": "Claude-Cheat 스킬",
+                "triggers": "Claude-Cheat 트리거"}
 _PAGE_NAV = (("dashboard", "/", "대시보드"), ("settings", "/settings", "설정"),
              ("usage", "/usage", "사용량"), ("blackbox", "/blackbox", "블랙박스"),
-             ("connectors", "/connectors", "커넥터"), ("skills", "/skills", "스킬"))
+             ("connectors", "/connectors", "커넥터"), ("skills", "/skills", "스킬"), ("triggers", "/triggers", "트리거"))
 _PAGE_BODIES = {"dashboard": DASHBOARD_BODY, "settings": SETTINGS_BODY, "usage": USAGE_BODY,
-                "blackbox": BLACKBOX_BODY, "connectors": CONNECTORS_BODY, "skills": SKILLS_BODY}
+                "blackbox": BLACKBOX_BODY, "connectors": CONNECTORS_BODY, "skills": SKILLS_BODY,
+                "triggers": TRIGGERS_BODY}
 _PAGE_SCRIPTS = {"dashboard": JS_DASHBOARD, "settings": JS_SETTINGS, "usage": JS_USAGE,
-                 "blackbox": JS_BLACKBOX, "connectors": JS_CONNECTORS, "skills": JS_SKILLS}
+                 "blackbox": JS_BLACKBOX, "connectors": JS_CONNECTORS, "skills": JS_SKILLS,
+                 "triggers": JS_TRIGGERS}
 
 
 
@@ -4324,6 +4333,8 @@ def _page(kind="dashboard"):
         actions = '<button class="btn btn-sm" onclick="loadConnectors(true)">다시 불러오기</button>'
     elif kind == "skills":
         actions = '<button class="btn btn-sm" onclick="loadSkills(true)">다시 불러오기</button>'
+    elif kind == "triggers":
+        actions = '<button class="btn btn-sm" onclick="loadTriggers(true)">다시 불러오기</button>'
     else:
         actions = ''
     body = _PAGE_BODIES[kind]
@@ -4373,6 +4384,7 @@ BLACKBOX_PAGE = _page("blackbox")
 USAGE_PAGE = _page("usage")
 CONNECTORS_PAGE = _page("connectors")
 SKILLS_PAGE = _page("skills")
+TRIGGERS_PAGE = _page("triggers")
 
 
 
@@ -4431,7 +4443,7 @@ def browser_command(payload):
         state = _BROWSER_TABS.setdefault(tab, {"command": None})
         _BROWSER_SEQUENCE += 1
         state.update(at=now, seen=_BROWSER_SEQUENCE, visible=payload.get("visible") is True, focused=payload.get("focused") is True,
-                     page=payload.get("page") if payload.get("page") in {"/", "/settings", "/usage", "/blackbox", "/connectors", "/skills"} else None)
+                     page=payload.get("page") if payload.get("page") in {"/", "/settings", "/usage", "/blackbox", "/connectors", "/skills", "/triggers"} else None)
         if state["command"] and state["command"]["id"] == payload.get("ack"):
             _BROWSER_ACKS[state["command"]["id"]] = now
             while len(_BROWSER_ACKS) > 128:
@@ -4553,6 +4565,60 @@ def skill_action(payload, *, path=None, roots=None):
         return {"ok": False, "error": "skills_failed"}
 
 
+TRIGGER_TICK_LIMIT = 6
+_TRIGGER_TICK_RATE = {}
+
+
+def trigger_view(path=None, *, ledger_path=None, inbox=None, now=None):
+    return scheduler.status(now, path=path, ledger_path=ledger_path, inbox=inbox)
+
+
+def trigger_action(payload, *, path=None, ledger_path=None, inbox=None, now=None):
+    """One authenticated trigger action; the scheduler's problems come back as codes.
+
+    A tick is the only action that writes a run row and a queue entry, so it is the only one
+    behind its own budget: a page that reloads must not be able to fill the queue. ``now``
+    exists so a test can pin the clock instead of patching the schedule arithmetic.
+    """
+    if not isinstance(payload, dict):
+        return {"error": "invalid_payload"}
+    action = payload.get("action")
+    if action not in ("list", "tick", "add", "update", "remove", "toggle"):
+        return {"error": "unknown_action"}
+    target = triggerRegistry.manifest_path(path)
+    try:
+        if action == "list":
+            return trigger_view(target, ledger_path=ledger_path, inbox=inbox, now=now)
+        if action == "tick":
+            result = scheduler.tick(now, path=target, ledger_path=ledger_path, inbox=inbox)
+            return {**trigger_view(target, ledger_path=ledger_path, inbox=inbox),
+                    "tick": result}
+        with triggerRegistry.exclusive(target):
+            document = triggerRegistry.load_document(target)
+            if action == "add":
+                document["triggers"] = triggerRegistry.add_trigger(document["triggers"],
+                                                                   payload.get("entry"))
+            elif action == "update":
+                document["triggers"] = triggerRegistry.update_trigger(
+                    document["triggers"], payload.get("name"), payload.get("entry"))
+            elif action == "remove":
+                document["triggers"] = triggerRegistry.remove_trigger(document["triggers"],
+                                                                      payload.get("name"))
+            else:
+                document["triggers"] = triggerRegistry.set_enabled(
+                    document["triggers"], payload.get("name"), payload.get("enabled"))
+            triggerRegistry.save_document(document, target)
+        return trigger_view(target, ledger_path=ledger_path, inbox=inbox, now=now)
+    except triggerRegistry.TriggerError as error:
+        return {"ok": False, "error": error.code, "detail": error.detail}
+    except scheduler.SchedulerError as error:
+        return {"ok": False, "error": error.code, "detail": error.detail}
+    except runLedger.LedgerError as error:
+        return {"ok": False, "error": error.code, "detail": error.detail}
+    except OSError:
+        return {"ok": False, "error": "scheduler_failed"}
+
+
 class Handler(BaseHTTPRequestHandler):
     # A local client that opens a socket and trickles headers must not hold a thread forever.
     timeout = 15
@@ -4634,6 +4700,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, "text/html; charset=utf-8", CONNECTORS_PAGE)
         elif path == "/skills":
             self._send(200, "text/html; charset=utf-8", SKILLS_PAGE)
+        elif path == "/triggers":
+            self._send(200, "text/html; charset=utf-8", TRIGGERS_PAGE)
         elif path == "/api/config-history":
             if not self._authorized():
                 return self._send(403, "application/json; charset=utf-8", json.dumps({"error": "token_required"}))
@@ -4734,6 +4802,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(403, "application/json; charset=utf-8", json.dumps({"error": "token_required"}))
             return self._send(200, "application/json; charset=utf-8",
                               json.dumps(mcp_action({"action": "list"}), ensure_ascii=False))
+        elif path == "/api/triggers":
+            # Schedules and run history are machine state, so the list is gated too.
+            if not self._authorized():
+                return self._send(403, "application/json; charset=utf-8", json.dumps({"error": "token_required"}))
+            return self._send(200, "application/json; charset=utf-8",
+                              json.dumps(trigger_action({"action": "list"}), ensure_ascii=False))
         elif path == "/api/skills":
             # Skill descriptions and local paths are machine state, so the list is gated too.
             if not self._authorized():
@@ -4810,7 +4884,7 @@ class Handler(BaseHTTPRequestHandler):
         if not _host_allowed(self.headers.get("host")):
             return self._send(403, "application/json; charset=utf-8", json.dumps({"error": "host_rejected"}))
         path = self.path.split("?")[0]
-        if path not in ("/api/browser", "/api/config", "/api/config-history-restore", "/api/test", "/api/default-provider", "/api/config-reset", "/api/blackbox", "/api/select-session", "/api/attention", "/api/models-search", "/api/mcp", "/api/skills"):
+        if path not in ("/api/browser", "/api/config", "/api/config-history-restore", "/api/test", "/api/default-provider", "/api/config-reset", "/api/blackbox", "/api/select-session", "/api/attention", "/api/models-search", "/api/mcp", "/api/skills", "/api/triggers"):
             return self._send(404, "application/json; charset=utf-8", json.dumps({"error": "not_found"}))
         if not self._authorized():
             return self._send(403, "application/json; charset=utf-8", json.dumps({"error": "token_required"}))
@@ -4853,6 +4927,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(429, "application/json; charset=utf-8",
                                   json.dumps({"error": "rate_limited", "limit_per_minute": MCP_PROBE_LIMIT}))
             result = mcp_action(payload)
+            return self._send(400 if "error" in result else 200, "application/json; charset=utf-8",
+                              json.dumps(result, ensure_ascii=False))
+        if path == "/api/triggers":
+            # Only the tick writes a run row and a queue entry, so it has its own budget.
+            if payload.get("action") == "tick" and not _rate_ok(
+                    self.client_address[0], limit=TRIGGER_TICK_LIMIT, state=_TRIGGER_TICK_RATE):
+                return self._send(429, "application/json; charset=utf-8",
+                                  json.dumps({"error": "rate_limited", "limit_per_minute": TRIGGER_TICK_LIMIT}))
+            result = trigger_action(payload)
             return self._send(400 if "error" in result else 200, "application/json; charset=utf-8",
                               json.dumps(result, ensure_ascii=False))
         if path == "/api/skills":
@@ -5325,7 +5408,7 @@ AUTO_UPDATE_LOG = ROOT / ".auto-update.log"
 AUTO_UPDATE_INTERVAL_SECONDS = 60.0
 AUTO_UPDATE_POLL_SECONDS = 5.0
 DASHBOARD_SOURCE_FILES = (Path(__file__).resolve(), ROOT / "browserPresence.js", ROOT / "monitoringPanel.js", ROOT / "startupDiagnostics.py", ROOT / "routeConfig.py", ROOT / "localProcessTree.py",
-                          ROOT / "routeHttp.py", ROOT / "modelQualityProbe.py", ROOT / "routeVersion.py", ROOT / "mcpRegistry.py", ROOT / "skillRegistry.py", ROOT / "manifestStore.py", ROOT / "VERSION",
+                          ROOT / "routeHttp.py", ROOT / "modelQualityProbe.py", ROOT / "routeVersion.py", ROOT / "mcpRegistry.py", ROOT / "skillRegistry.py", ROOT / "triggerRegistry.py", ROOT / "scheduler.py", ROOT / "runLedger.py", ROOT / "manifestStore.py", ROOT / "VERSION",
                           # The UI is loaded from these files, so editing one has to move the
                           # fingerprint the same way editing this module does.
                           *sorted((ROOT / "dashboard").glob("*.*")))

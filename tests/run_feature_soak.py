@@ -152,6 +152,13 @@ FEATURES = {
             "tests.test_skill_registry", "tests.test_skill_dashboard",
         ],
     },
+    "agent-triggers": {
+        "note": "trigger schedules, the fire ledger, the task inbox and the dashboard surface",
+        "python": [
+            "tests.test_trigger_schedule", "tests.test_run_ledger",
+            "tests.test_scheduler", "tests.test_trigger_dashboard",
+        ],
+    },
 }
 
 FAILURE_LINE = re.compile(r"^(?:FAIL|ERROR): \S+ \((.+?)\)", re.MULTILINE)
