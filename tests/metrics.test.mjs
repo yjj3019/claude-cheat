@@ -292,10 +292,23 @@ test('closing a proxy flushes pending metrics and removes its exit listener', as
   try {
     assert.equal(process.listenerCount('exit'),baseline+1);
     assert.equal(await send(base),200);
+    // The counter lands on the response's finish event, which can trail the client's read by
+    // a tick. Closing before it lands made this test depend on which of the two won, and the
+    // snapshot then either missed the request or was written after the directory was removed.
+    const deadline=Date.now()+2000;
+    let snapshot=null;
+    while (Date.now()<deadline) {
+      try { snapshot=JSON.parse(await readFile(path,'utf8')); } catch { snapshot=null; }
+      if (snapshot?.requests===1) break;
+      await new Promise(resolve=>setTimeout(resolve,10));
+    }
+    assert.equal(snapshot?.requests,1,'the proxy must write its snapshot without waiting for close');
+    assert.equal(snapshot.ok,1);
     server.closeAllConnections();await new Promise(resolve=>server.close(resolve));
     assert.equal(process.listenerCount('exit'),baseline);
-    const snapshot=JSON.parse(await readFile(path,'utf8'));
-    assert.equal(snapshot.requests,1);assert.equal(snapshot.ok,1);
+    // Closing still leaves a complete snapshot on disk for the dashboard.
+    const finalSnapshot=JSON.parse(await readFile(path,'utf8'));
+    assert.equal(finalSnapshot.requests,1);assert.equal(finalSnapshot.ok,1);
   } finally {
     server.closeAllConnections();if (server.listening) await new Promise(resolve=>server.close(resolve));
     await rm(dir,{recursive:true,force:true});

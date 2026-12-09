@@ -1982,6 +1982,10 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
     rateLimit: lastRateLimit ? { ...lastRateLimit } : null,
   });
   let flushTimer = null, lastFlushAt = 0, metricsDirty = false, flushInFlight = false, flushSeq = 0;
+  // A closed proxy writes nothing more: a request that finishes after close would otherwise
+  // schedule a flush whose write recreates the snapshot file (or its temp) after the caller
+  // already removed the directory.
+  let closed = false;
   // Persisted metrics are a convenience snapshot, so periodic flushes use async I/O: a
   // writeFileSync + renameSync every second would block request handling for no benefit.
   const writeSnapshot = (path, payload, sync, seq) => {
@@ -2006,6 +2010,7 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
   };
   const flushMetrics = (sync = false) => {
     flushTimer = null;
+    if (closed && !sync) return;
     lastFlushAt = Date.now();
     if (!metricsDirty || (!metricsPath && !instanceMetricsPath)) return;
     if (!sync && flushInFlight) return;
@@ -2028,7 +2033,7 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
   };
   const scheduleMetricsFlush = () => {
     metricsDirty = true;
-    if ((!metricsPath && !instanceMetricsPath) || flushTimer) return;
+    if (closed || (!metricsPath && !instanceMetricsPath) || flushTimer) return;
     flushTimer = setTimeout(flushMetrics, Math.max(0, 1000 - (Date.now() - lastFlushAt)));
     flushTimer.unref?.();
   };
@@ -3377,6 +3382,7 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
     prewarmOrigin('https://api.anthropic.com', fetchImpl);
   }
   if (metricsPath || instanceMetricsPath) server.once('close', () => {
+    closed = true;
     if (flushTimer) clearTimeout(flushTimer);
     // The close callback must leave a complete snapshot on disk for the dashboard, so this
     // one flush stays synchronous; a pending async flush is invalidated by the sequence check.
