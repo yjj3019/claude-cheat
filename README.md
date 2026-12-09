@@ -799,6 +799,7 @@ python tests/bench_dashboard.py            # 10MB 로그 · 2,000개 세션 파�
 | [docs/TRIGGERS.ko.md](docs/TRIGGERS.ko.md) | 예약 정의·틱 의미론·원장 상태 |
 | [docs/AUTOPILOT.ko.md](docs/AUTOPILOT.ko.md) | 무인 실행의 두 문·예산·승인·결과 어휘 |
 | [docs/WEBHOOKS.ko.md](docs/WEBHOOKS.ko.md) | 웹훅 정의·서명·재생 창·응답 코드 |
+| [docs/WATCHDOG-TASK.ko.md](docs/WATCHDOG-TASK.ko.md) | 로그온 워치독 작업의 등록·조회·해제와 작업 정의 |
 | [docs/AGENT-CAPABILITY-SURVEY.ko.md](docs/AGENT-CAPABILITY-SURVEY.ko.md) | 외부 저장소 7곳 분석과 차용/비차용 판단 |
 | [docs/CLAUDE-CODE-COMPATIBILITY.ko.md](docs/CLAUDE-CODE-COMPATIBILITY.ko.md) | Claude Code 버전 기준선과 릴리스 체크리스트 |
 
