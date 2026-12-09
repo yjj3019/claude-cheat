@@ -32,6 +32,7 @@
       "trigger": "nightly",
       "task": "CI 실패 원인을 요약하고 수정안을 제안해줘",
       "max_requests_per_minute": 10,
+      "enabled": true,
       "created_at": "2026-12-09T08:00:00+09:00"
     }
   ]
@@ -46,11 +47,16 @@
 | `task` | 대기열에 넣을 작업 문장 |
 | `template` | (선택) 본문에서 값을 뽑아 작업 문장을 만드는 템플릿. 비우면 `task`를 그대로 씁니다 |
 | `max_requests_per_minute` | 1~120, 기본 10. 훅별 슬라이딩 60초 창 |
+| `enabled` | (선택) 훅별 사용 여부, 기본 `true`. `false`면 그 훅의 요청은 본문 상한·레이트 창·HMAC 전에 거절됩니다 |
 
 - 문서는 최대 32개 훅, 256 KiB까지입니다.
 - 모르는 키는 거부합니다. 오타로 `enabled`를 잘못 적으면 조용히 꺼진 채로 남기 때문입니다.
-- `enabled`는 문서 전체 스위치입니다. **꺼져 있으면 서명 검증 전에** 거절하므로, 꺼진
-  수신기는 HMAC 연산조차 하지 않습니다.
+- 최상위 `enabled`는 문서 전체 스위치입니다. **꺼져 있으면 서명 검증 전에** 거절하므로,
+  꺼진 수신기는 HMAC 연산조차 하지 않습니다.
+- 훅의 `enabled`는 그 훅만 끄는 스위치입니다. 꺼진 훅의 요청은 **본문 상한·레이트 창·HMAC
+  검증 전에** `webhook_hook_disabled`로 거절됩니다. 창을 소모하지 않으므로 다시 켠 직후의
+  정상 요청이 이전 거절 때문에 한도에 막히지 않습니다. 키가 없는 예전 정의는 켜진 것으로
+  읽습니다.
 
 ### 2.1 본문 템플릿
 
@@ -123,7 +129,7 @@ Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:<포트>/hooks/ci-failure'
 | 401 | `webhook_unauthorized` | 서명 없음/불일치 |
 | 400 | `webhook_stale` | 서명 시각이 ±300초를 벗어남 |
 | 400 | `webhook_invalid` | 형식 오류(본문 타입, 서명 형식) |
-| 404 | `webhook_disabled` / `webhook_unknown_hook` / `manifest_missing` | 수신기가 꺼짐·없는 훅·정의 파일 없음 |
+| 404 | `webhook_disabled` / `webhook_hook_disabled` / `webhook_unknown_hook` / `manifest_missing` | 수신기가 꺼짐·훅이 중지됨·없는 훅·정의 파일 없음 |
 | 413 | `webhook_too_large` | 본문 64 KiB 초과 |
 | 429 | `webhook_rate_limited` | 훅별 분당 창 초과, 또는 클라이언트 분당 60회 초과 |
 | 503 | `manifest_invalid` / `storage_unavailable` | 정의 파일 오류·상태 파일 쓰기 실패 |
@@ -175,7 +181,6 @@ python tests/run_feature_soak.py --check
 
 ## 8. 아직 하지 않은 것
 
-- 훅별 개별 활성/중지. 지금은 문서 전체 스위치 하나입니다.
 - 전달 실패 재시도(수신 측이 503을 받았을 때 보내는 쪽이 다시 시도하는 것은 가능하지만,
   수신기는 중복 요청을 구분하지 않습니다).
 - TLS. loopback 전용이라 평문 HTTP만 받습니다.

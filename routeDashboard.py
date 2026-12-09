@@ -4788,9 +4788,9 @@ _WEBHOOK_REQUEST_RATE = {"window": -1, "counts": {}}
 _WEBHOOK_STATUS = {"accepted": 202, "webhook_unauthorized": 401, "webhook_stale": 400,
                    "webhook_invalid": 400, "webhook_too_large": 413,
                    "webhook_rate_limited": 429, "webhook_disabled": 404,
-                   "webhook_unknown_hook": 404, "manifest_missing": 404,
-                   "manifest_invalid": 503, "manifest_too_large": 503,
-                   "storage_unavailable": 503}
+                   "webhook_hook_disabled": 404, "webhook_unknown_hook": 404,
+                   "manifest_missing": 404, "manifest_invalid": 503,
+                   "manifest_too_large": 503, "storage_unavailable": 503}
 
 
 def webhook_view(*, path=None, now=None):
