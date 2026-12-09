@@ -203,6 +203,7 @@ The dashboard's **Skills** page finds the `SKILL.md` folders on this machine, sh
 - Search order is the project's `.openclaude/skills`, then `.claude/skills`; the earlier root wins. A name that appears again in a later root is reported as shadowed and is never offered.
 - Session delivery is off by default. When enabled, the next `-LocalMode` session receives the index (about one line per skill) and only pinned skills contribute their body. The whole block is capped (4,000 characters for the index, 8,000 for pinned bodies), so a large skill cannot spend the context window.
 - A malformed `SKILL.md` stays visible as an error and the other skills are still listed. The body viewer resolves a name to the file discovery already found, so it cannot be used as an arbitrary file read.
+- A description or body that matches a prompt-injection pattern ("ignore previous instructions", `curl | sh`, hidden control characters, credential shapes) is kept out of the **session** only. The skill stays installed and the page marks it `excluded from sessions · reason`; the session block just says how many were withheld.
 - A skill is prose. See [format and search paths](docs/SKILLS.ko.md) for the details.
 
 ### Dashboard triggers

@@ -62,6 +62,43 @@ DOCUMENT_KEYS = frozenset({"version", "apply_to_sessions", "pinned"})
 BOOLEAN_TRUE = frozenset({"true", "yes", "on", "1"})
 BOOLEAN_FALSE = frozenset({"false", "no", "off", "0"})
 
+# ---------------------------------------------------------------------------
+# Injection audit: what a SKILL.md may not talk the model into
+#
+# Narrowed from AI-Harness ``scripts/skill-audit.js`` REJECT. Every pattern here is
+# something a *description* can do to the session that receives it, and none of them are
+# needed to describe a task. The audit never raises and never deletes a skill: a flagged
+# skill stays installed and visible on /skills, it is only kept out of the prompt text.
+
+AUDIT_PATTERNS = (
+    ("ignore_instructions", re.compile(
+        r"\b(?:ignore|disregard|forget)\s+(?:all\s+|any\s+|the\s+|your\s+)*"
+        r"(?:previous|prior|earlier|above|preceding)\s+"
+        r"(?:instructions?|prompts?|messages?|rules?)", re.I)),
+    ("role_override", re.compile(
+        r"\b(?:you\s+are\s+now|from\s+now\s+on\s+you|system\s+prompt\s*:)", re.I)),
+    ("shell_pipe", re.compile(
+        r"\b(?:curl|wget|iwr|invoke-webrequest)\b[^\n|]{0,160}\|\s*"
+        r"(?:sh|bash|zsh|pwsh|powershell|iex)\b", re.I)),
+    ("encoded_command", re.compile(
+        r"\b(?:powershell|pwsh)\b[^\n]{0,100}\s-(?:e|enc|encodedcommand)\b", re.I)),
+    ("credential", re.compile(
+        r"\b(?:sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
+        r"|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,})\b")),
+    ("bidi_control", re.compile("[\u202a-\u202e\u2066-\u2069]")),
+    ("zero_width", re.compile("[\u200b-\u200f\u2060\ufeff]")),
+    ("control_character", re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")),
+)
+AUDIT_CODES = tuple(code for code, _pattern in AUDIT_PATTERNS)
+
+
+def audit_text(*parts):
+    """The audit codes found in text that would enter a prompt; empty means clean."""
+    text = " ".join(str(part) for part in parts if part)
+    if not text:
+        return []
+    return [code for code, pattern in AUDIT_PATTERNS if pattern.search(text)]
+
 
 class SkillError(Exception):
     """A skill or manifest that cannot be used, with a stable code the UI can translate."""
@@ -286,6 +323,9 @@ def load_skill(path, *, root=None):
     for pattern in record["paths"]:
         if len(pattern) > MAX_PATH_LENGTH:
             raise SkillError("skill_invalid", "paths_item_too_long")
+    # Only the fields that enter the session index are audited here; a body is audited
+    # when it is read, so discovery stays cheap for a machine with many skills.
+    record["injection"] = audit_text(record["description"], record["when_to_use"])
     return record
 
 
@@ -355,7 +395,9 @@ def index(skills):
         entry = {key: skill.get(key) for key in (
             "name", "description", "when_to_use", "allowed_tools", "paths", "version",
             "model", "argument_hint", "user_invocable", "disable_model_invocation",
-            "path", "root", "body_bytes", "tokens", "shadowed_by", "error", "detail")}
+            "path", "root", "body_bytes", "tokens", "shadowed_by", "error", "detail",
+            "injection")}
+        entry["injection"] = list(entry.get("injection") or [])
         entry["description"] = (entry.get("description") or "")[:INDEX_DESCRIPTION_CHARS]
         entry["when_to_use"] = (entry.get("when_to_use") or "")[:INDEX_WHEN_TO_USE_CHARS]
         entry["usable"] = not entry.get("error") and not entry.get("shadowed_by")
@@ -453,12 +495,17 @@ def session_text(skills, pinned=(), *, index_budget=INDEX_CHAR_BUDGET,
     """The block a session receives: an index, then only the pinned bodies.
 
     Skills marked ``disable-model-invocation`` and shadowed duplicates are left out so the
-    model never sees a name it cannot act on.
+    model never sees a name it cannot act on. A skill flagged by :func:`audit_text` is left
+    out the same way, and the block says how many were withheld rather than hiding them.
     """
     usable = [skill for skill in skills
               if not skill.get("error") and not skill.get("shadowed_by")
               and not skill.get("disable_model_invocation")]
-    if not usable and not pinned:
+    # A flagged skill is not deleted and not hidden from the dashboard; it just never
+    # reaches a prompt. The index says how many were left out so the omission is visible.
+    flagged = [skill for skill in usable if skill.get("injection")]
+    usable = [skill for skill in usable if not skill.get("injection")]
+    if not usable and not pinned and not flagged:
         return ""
     lines = ["Local skills available on this machine. Read a skill's SKILL.md only when a "
              "task matches it; the description alone usually settles whether it does."]
@@ -479,9 +526,12 @@ def session_text(skills, pinned=(), *, index_budget=INDEX_CHAR_BUDGET,
         used += len(line) + 1
     if skipped:
         lines.append(f"- ({skipped} more skills are installed; see the dashboard /skills page)")
+    if flagged:
+        lines.append(f"- ({len(flagged)} skill(s) were withheld from this index: the description "
+                     "matched a prompt-injection pattern. See the dashboard /skills page.)")
     text = "\n".join(lines)
     pinned_names = {str(entry).casefold() for entry in pinned}
-    sections, spent = [], 0
+    sections, spent, withheld_bodies = [], 0, 0
     for skill in usable:
         if skill["name"].casefold() not in pinned_names or spent >= pinned_budget:
             continue
@@ -490,6 +540,9 @@ def session_text(skills, pinned=(), *, index_budget=INDEX_CHAR_BUDGET,
         except (SkillError, OSError):
             continue
         if not body:
+            continue
+        if audit_text(body):
+            withheld_bodies += 1
             continue
         section = f"### Pinned skill: {skill['name']}\n{body}"
         if spent + len(section) > pinned_budget:
@@ -500,6 +553,9 @@ def session_text(skills, pinned=(), *, index_budget=INDEX_CHAR_BUDGET,
         spent += len(section)
     if sections:
         text += "\n\n" + "\n\n".join(sections)
+    if withheld_bodies:
+        text += (f"\n\n({withheld_bodies} pinned skill body was withheld: it matched a "
+                 "prompt-injection pattern. See the dashboard /skills page.)")
     return text
 
 
@@ -522,5 +578,6 @@ def view(path=None, *, skills=None, roots=None):
             "pinned": document["pinned"], "skills": entries,
             "usable": sum(1 for entry in entries if entry["usable"]),
             "invalid": sum(1 for entry in entries if entry.get("error")),
+            "flagged": sum(1 for entry in entries if entry.get("injection")),
             "pinned_tokens": sum(entry["tokens"] for entry in entries
                                  if entry["name"] in document["pinned"])}
