@@ -29,15 +29,23 @@ and the next interval still runs. ``stop`` sets a ``threading.Event`` the loop i
 on, so shutdown is immediate even with a one-hour interval. Starting the thread has no
 ``atexit`` hook and no signal handler, and the thread is a daemon, so a web server that
 starts it can still exit normally.
+
+``python watchdog.py`` runs the same loop in the foreground for a machine that keeps the
+dashboard closed, and ``--once`` runs a single iteration for a supervisor or a cron entry.
+Both print one JSON object per line and exit non-zero on a start fault or a dead loop.
 """
+import argparse
 import datetime as dt
 import functools
+import json
 import math
 import re
 import threading
+import time
 from pathlib import Path
 
 import autopilot
+import runLedger
 import scheduler
 
 MIN_INTERVAL_SECONDS = 15
@@ -470,6 +478,77 @@ def status(*, now=None):
     del now  # accepted so a caller can share one clock; only recorded instants are reported
     with _STATE.lock:
         return _snapshot_locked()
+
+
+# ---------------------------------------------------------------------------
+# Standalone process: the same loop without the dashboard
+
+
+def _cli_ledger(path):
+    """``--path`` names one folder, so that symbol's ledger sits beside its manifest."""
+    if path is None:
+        return None
+    return Path(path).parent / runLedger.DEFAULT_PATH_NAME
+
+
+def _print_line(payload):
+    """One JSON object per line: a supervisor reads it, a human reads the same line."""
+    print(json.dumps(payload, ensure_ascii=False), flush=True)
+
+
+def main(argv=None):
+    """``python watchdog.py``: tick until interrupted, or ``--once`` and exit.
+
+    The dashboard starts this module as a thread; this entry point is for a machine that
+    keeps the dashboard closed. Nothing here decides whether a task may run: the autopilot's
+    policy file and ``OPENCLAUDE_AUTOPILOT`` still gate every execution, so a standalone
+    ticker queues work without becoming a way to bypass those two gates.
+    """
+    parser = argparse.ArgumentParser(
+        prog="watchdog.py",
+        description="Tick due triggers and hand the tasks the autopilot allows to its runner.")
+    parser.add_argument("--interval", type=float, default=DEFAULT_INTERVAL_SECONDS,
+                        metavar="SECONDS",
+                        help=f"tick every SECONDS ({MIN_INTERVAL_SECONDS}..{MAX_INTERVAL_SECONDS}, "
+                             f"default {DEFAULT_INTERVAL_SECONDS})")
+    parser.add_argument("--once", action="store_true",
+                        help="run one iteration, print its numbers and exit")
+    parser.add_argument("--path", default=None, metavar="MANIFEST",
+                        help="trigger manifest to read; its inbox, ledger and autopilot policy "
+                             "sit in the same folder (default: this folder)")
+    args = parser.parse_args(argv)
+    ledger_path = _cli_ledger(args.path)
+    if args.once:
+        result = tick_once(path=args.path, ledger_path=ledger_path)
+        _print_line(result)
+        return 0 if result["ok"] else 1
+    try:
+        started = start(interval_seconds=args.interval, path=args.path,
+                        ledger_path=ledger_path)
+    except WatchdogError as error:
+        _print_line({"ok": False, "error": error.code,
+                     **({"detail": error.detail} if error.detail else {})})
+        return 1
+    _print_line({"ok": True, **started})
+    # The thread owns the clock; this process only stays alive so the thread has a home.
+    died = False
+    try:
+        while running():
+            time.sleep(0.5)
+        died = True
+    except KeyboardInterrupt:
+        pass
+    finally:
+        try:
+            stopped = stop()
+        except WatchdogError:
+            stopped = status()
+    _print_line({"ok": not died, **stopped})
+    return 1 if died else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
 
 
 # ---------------------------------------------------------------------------

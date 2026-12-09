@@ -215,6 +215,7 @@ The **Triggers** page schedules work for when nobody is watching and shows the q
 - A fire whose outcome cannot be confirmed stays `UNKNOWN` and is never retried automatically; a person closes it from the page.
 - Triggers do not start a session. They queue a task, and the next session is handed it once.
 - While the dashboard runs, an **automatic tick** fires every 60 seconds by default (`--watchdog-seconds`, 15 to 3600, `0` disables it). It ticks once immediately at start, so a restart picks up a slot that passed while the machine was down. The page's "automatic tick" banner shows the last tick and how many slots fired or runs executed.
+- The dashboard does not have to be open: `python watchdog.py` runs the same loop as a console process and `--once` ticks a single time. It prints one JSON object per line, and the autopilot's two gates, budget and approvals still decide whether anything runs.
 - See [triggers](docs/TRIGGERS.ko.md) for the state model.
 
 ### Dashboard autopilot
