@@ -22,12 +22,14 @@ Claude Code 앞에 서서 요청을 OpenRouter·Local LLM·CLI 백엔드로 라�
 | `routeDashboard.py` | 대시보드·설정/사용량 API |
 | `mcpRegistry.py` | MCP 커넥터 정의·검증·stdio 클라이언트·세션 설정 생성 |
 | `skillRegistry.py` | 로컬 SKILL.md 발견·검증·고정 목록·세션 안내 생성 |
+| `skillUsage.py` | 세션 사용 증거 읽기·검증·이름별 집계(경로·본문 없음) |
 | `triggerRegistry.py` | 예약 정의·검증·슬롯 계산 |
 | `runLedger.py` | 발화 기록 SQLite 원장(선점·펜스·미확정·확인) |
 | `scheduler.py` | 틱 루프·대기열·세션 전달 텍스트 |
 | `autopilot.py` | 대기열 무인 실행 정책·일일 예산·승인 게이트·실행기 |
 | `webhookRegistry.py` | 웹훅 정의·HMAC 서명 검증·레이트리밋·대기열 투입 |
 | `watchdog.py` | 주기 틱 스레드: 슬롯 발화 → 대기열 → 오토파일럿 인계 |
+| `installWatchdogTask.ps1` | 로그온 워치독 작업 스케줄러 등록·조회·해제(사용자별) |
 | `manifestStore.py` | 레지스트리 공용 JSON 매니페스트 읽기·원자적 쓰기·잠금 |
 | `dashboard/` | 대시보드 UI 자산: `*.css`, `*.js`, `*.html` (모듈이 읽어서 조립) |
 | `doctor.py` | 세션 없이 설치 상태를 점검하고 리다크션된 보고서를 출력 |
