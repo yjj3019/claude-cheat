@@ -830,5 +830,84 @@ class LocalMetadataTests(LocalTestCase):
         self.assertEqual(len(self.requests), 1)
 
 
+class SessionMcpTest(unittest.TestCase):
+    """A session receives connectors only after the user opts the manifest in."""
+
+    def setUp(self):
+        self.temp = self.enterContext(tempfile.TemporaryDirectory())
+        self.path = Path(self.temp) / "openclaude.mcp.json"
+        self.fixture = Path(__file__).resolve().parent / "fixtures" / "mcp_echo_server.py"
+
+    def store(self, *, apply_to_sessions=True, servers=None):
+        document = {"version": 1, "apply_to_sessions": apply_to_sessions,
+                    "servers": [self.server()] if servers is None else servers}
+        self.path.write_text(json.dumps(document), encoding="utf-8")
+
+    def server(self, **overrides):
+        entry = {"name": "fixture", "command": sys.executable, "args": [str(self.fixture)],
+                 "env": {"MCP_FIXTURE_MODE": "normal"}}
+        entry.update(overrides)
+        return entry
+
+    def command(self):
+        return ["claude", "--safe-mode", "--tools", "Bash,Read", "--disallowedTools", "mcp__*",
+                "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']
+
+    def session_file(self):
+        return Path(self.temp) / ".mcp-session.json"
+
+    def apply(self):
+        return route.apply_session_mcp(self.command(), path=self.path)
+
+    def test_a_session_without_a_manifest_keeps_the_empty_configuration(self):
+        self.assertEqual(self.apply(), self.command())
+        self.assertFalse(self.session_file().exists())
+
+    def test_the_opt_in_replaces_the_config_and_lifts_the_mcp_ban(self):
+        self.store()
+        command = self.apply()
+        config_path = Path(command[command.index("--mcp-config") + 1])
+        self.assertEqual(config_path.name, ".mcp-session.json")
+        self.assertNotIn("--disallowedTools", command)
+        stored = json.loads(config_path.read_text(encoding="utf-8"))
+        entry = stored["mcpServers"]["fixture"]
+        self.assertEqual(entry["command"], sys.executable)
+        self.assertEqual(entry["args"], [str(self.fixture)])
+        self.assertEqual(entry["env"]["MCP_FIXTURE_MODE"], "normal")
+
+    def test_without_the_opt_in_nothing_changes(self):
+        self.store(apply_to_sessions=False)
+        self.assertEqual(self.apply(), self.command())
+        self.assertFalse(self.session_file().exists())
+
+    def test_a_disabled_connector_leaves_the_session_contained(self):
+        self.store(servers=[self.server(enabled=False)])
+        self.assertEqual(self.apply(), self.command())
+        self.assertFalse(self.session_file().exists())
+
+    def test_a_missing_executable_keeps_the_contained_command(self):
+        self.store(servers=[self.server(command="no-such-command-xyz")])
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            command = self.apply()
+        self.assertEqual(command, self.command())
+        self.assertIn("command_not_found", stderr.getvalue())
+        self.assertFalse(self.session_file().exists())
+
+    def test_an_unreadable_manifest_never_stops_a_session(self):
+        self.path.write_text("{not json", encoding="utf-8")
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            command = self.apply()
+        self.assertEqual(command, self.command())
+        self.assertIn("manifest_invalid", stderr.getvalue())
+
+    def test_compatibility_mode_has_no_mcp_flags_to_replace(self):
+        self.store()
+        command = ["claude", "--model", "sonnet", "--settings", "{}"]
+        self.assertEqual(route.apply_session_mcp(command, path=self.path), command)
+        self.assertFalse(self.session_file().exists())
+
+
 if __name__ == "__main__":
     unittest.main()

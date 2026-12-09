@@ -717,3 +717,17 @@ thead th{color:var(--fg-3)}tbody tr{border-color:var(--line)}
 .attention-history{margin-top:8px;border-top:1px solid var(--line);padding-top:7px;font-size:11px;color:var(--fg-3)}
 .attention-history summary{cursor:pointer;color:var(--fg-3)}.attention-history .attention-item{margin-top:6px;opacity:.82}
 @media(max-width:760px){.attention-item{grid-template-columns:10px minmax(0,1fr)}.attention-actions{grid-column:2;justify-content:flex-start}.attention-actions .btn{min-height:44px}}
+
+/* MCP connectors: one block per server, plus the probe/call surface under it. */
+.connector-list{display:grid;gap:12px;margin-top:12px}
+.connector{border:1px solid var(--line);border-radius:10px;background:var(--panel-2);padding:12px 14px}
+.connector-h{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.connector-h h3{margin:0;font-size:13px;font-weight:650;font-family:var(--mono)}
+.connector-meta{margin-top:6px;display:grid;gap:4px}
+.connector-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.connector-tools{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.connector-tools .pill{height:24px;font-size:11px;font-family:var(--mono)}
+.connector-tools .hint{width:100%;margin:0}
+.input.area{height:auto;min-height:76px;padding:8px 12px;font-family:var(--mono);font-size:12px;resize:vertical;line-height:1.5}
+.connector-result{margin-top:10px;max-height:280px;overflow:auto;white-space:pre-wrap;word-break:break-word}
+.connector-result.error{border-color:var(--bad-line)}.hint.error{color:var(--bad)}

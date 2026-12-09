@@ -15,7 +15,8 @@ sys.path.insert(0, str(ROOT))
 import routeDashboard as dash  # noqa: E402
 
 ASSETS = ("page.css", "shared.js", "dashboard.js", "settings.js", "usage.js",
-          "blackbox.js", "dashboard.html", "settings.html", "usage.html", "blackbox.html")
+          "blackbox.js", "connectors.js", "dashboard.html", "settings.html", "usage.html",
+          "blackbox.html", "connectors.html")
 
 
 class DashboardAssetsTest(unittest.TestCase):
@@ -42,10 +43,12 @@ class DashboardAssetsTest(unittest.TestCase):
             "JS_SETTINGS": "settings.js",
             "JS_USAGE": "usage.js",
             "JS_BLACKBOX": "blackbox.js",
+            "JS_CONNECTORS": "connectors.js",
             "DASHBOARD_BODY": "dashboard.html",
             "SETTINGS_BODY": "settings.html",
             "USAGE_BODY": "usage.html",
             "BLACKBOX_BODY": "blackbox.html",
+            "CONNECTORS_BODY": "connectors.html",
         }
         for attribute, name in expected.items():
             with self.subTest(attribute=attribute):
@@ -71,7 +74,8 @@ class DashboardAssetsTest(unittest.TestCase):
         for kind, script in (("dashboard", dash.JS_SHARED + dash.JS_DASHBOARD),
                              ("settings", dash.JS_SHARED + dash.JS_SETTINGS),
                              ("usage", dash.JS_SHARED + dash.JS_USAGE),
-                             ("blackbox", dash.JS_SHARED + dash.JS_BLACKBOX)):
+                             ("blackbox", dash.JS_SHARED + dash.JS_BLACKBOX),
+                             ("connectors", dash.JS_SHARED + dash.JS_CONNECTORS)):
             with self.subTest(page=kind):
                 html = dash._page(kind)
                 self.assertIn(dash.PAGE_CSS, html)

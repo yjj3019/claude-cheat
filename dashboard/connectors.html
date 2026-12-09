@@ -1,0 +1,60 @@
+<section class="card" aria-labelledby="connectors-title">
+  <header class="card-h"><div><h2 id="connectors-title">MCP 커넥터</h2>
+  <p class="sub">세션에 넘길 로컬 MCP 서버를 관리하고 도구를 확인합니다.</p></div></header>
+  <div class="card-b">
+    <p class="hint">정의는 <code>openclaude.mcp.json</code>에 저장됩니다. 서버는 <code>npx</code>처럼 PATH의 실행 파일로 시작할 수 있고, 자식에게는 런타임 변수만 전달됩니다. 비밀 값은 <code>${환경변수}</code>로 명시한 항목만 전달됩니다.</p>
+    <div class="field"><label><input type="checkbox" id="connectors-apply" onchange="setSessionConnectors(this.checked)"> 새 세션에 커넥터 전달</label>
+      <p class="hint">켜면 다음 로컬 세션이 사용 중인 커넥터를 시작할 수 있습니다. 꺼져 있으면 세션은 지금처럼 MCP 없이 시작합니다.</p></div>
+    <p class="hint" id="connectors-status" role="status" aria-live="polite">불러오는 중…</p>
+    <div class="connector-list" id="connectors-list"></div>
+  </div>
+</section>
+
+<section class="card" aria-labelledby="connector-form-title">
+  <header class="card-h"><div><h2 id="connector-form-title">커넥터 추가·편집</h2>
+  <p class="sub">편집할 때 비워 둔 인수·환경 변수는 기존 값을 유지합니다.</p></div></header>
+  <div class="card-b">
+    <div class="field"><label for="connector-name">이름 (영문 소문자·숫자·-·_)</label>
+      <input class="input" id="connector-name" placeholder="filesystem" autocomplete="off" spellcheck="false"></div>
+    <div class="field"><label for="connector-command">명령</label>
+      <input class="input" id="connector-command" placeholder="npx 또는 실행 파일의 절대 경로" autocomplete="off" spellcheck="false"></div>
+    <div class="field"><label for="connector-args">인수 (한 줄에 하나)</label>
+      <textarea class="input area" id="connector-args" placeholder="-y&#10;@modelcontextprotocol/server-filesystem&#10;C:\Users\Public" spellcheck="false"></textarea>
+      <p class="hint" id="connector-args-hint">편집 중 비워 두면 기존 인수를 유지합니다.</p></div>
+    <div class="field"><label for="connector-env">환경 변수 (한 줄에 KEY=VALUE)</label>
+      <textarea class="input area" id="connector-env" placeholder="GITHUB_TOKEN=${GITHUB_TOKEN}" spellcheck="false"></textarea>
+      <p class="hint">값을 <code>${이름}</code>으로 쓰면 이 대시보드의 환경 변수 값을 전달합니다. 이름만 표시되며 값은 저장 화면에 다시 채우지 않습니다.</p></div>
+    <div class="field"><label for="connector-description">설명 (선택)</label>
+      <input class="input" id="connector-description" maxlength="200" placeholder="무엇을 하는 커넥터인지" autocomplete="off"></div>
+    <div class="field"><label for="connector-timeout">제한 시간(초)</label>
+      <input class="input" id="connector-timeout" inputmode="numeric" value="20" placeholder="20"></div>
+    <div class="field"><label><input type="checkbox" id="connector-enabled" checked> 세션에서 사용</label>
+      <p class="hint" id="connector-enabled-hint">사용 중지한 커넥터는 도구를 호출할 수 없고, 도구 목록 확인만 허용됩니다.</p></div>
+    <div class="connector-actions">
+      <button class="btn btn-primary" type="button" id="connector-save" onclick="saveConnector()">저장</button>
+      <button class="btn btn-ghost" type="button" onclick="resetConnectorForm()">새 커넥터</button>
+      <span class="hint" id="connector-form-status" role="status"></span>
+    </div>
+  </div>
+</section>
+
+<section class="card" aria-labelledby="connector-tools-title">
+  <header class="card-h"><div><h2 id="connector-tools-title">도구 확인·호출</h2>
+  <p class="sub">서버를 실제로 시작해 도구 목록을 받고, 하나를 호출해 봅니다.</p></div></header>
+  <div class="card-b">
+    <div class="field"><label for="connector-tools-server">커넥터</label>
+      <select class="input" id="connector-tools-server" onchange="probeConnector(this.value)"></select></div>
+    <div class="connector-tools" id="connector-tools"></div>
+    <p class="hint" id="connector-tools-status" role="status" aria-live="polite">목록을 확인할 커넥터를 선택하세요.</p>
+    <div class="field"><label for="connector-tool">도구</label>
+      <select class="input" id="connector-tool"></select></div>
+    <div class="field"><label for="connector-arguments">인수 (JSON 객체)</label>
+      <textarea class="input area" id="connector-arguments" placeholder='{"text":"안녕"}' spellcheck="false">{}</textarea></div>
+    <div class="connector-actions">
+      <button class="btn" type="button" id="connector-call" onclick="callConnectorTool()">도구 호출</button>
+      <button class="btn btn-ghost" type="button" onclick="probeConnector(document.getElementById('connector-tools-server').value, true)">다시 확인</button>
+      <span class="hint" id="connector-call-status" role="status"></span>
+    </div>
+    <pre class="code connector-result" id="connector-call-result" hidden></pre>
+  </div>
+</section>

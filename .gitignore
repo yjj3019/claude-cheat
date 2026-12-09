@@ -32,6 +32,13 @@ SESSION_LOG.md
 openclaude.config.yaml
 openclaude.config.yaml.*
 .openclaude.config.yaml.*
+# The connector manifest names local executables and may carry environment values.
+openclaude.mcp.json
+.openclaude.mcp.json.lock
+openclaude.mcp.json.*.tmp
+# The per-session MCP configuration is generated for Claude Code and can carry values.
+.mcp-session.json
+.mcp-session.json.*.tmp
 .dashboard.session
 .dashboard-attention.json
 .dashboard-attention.json.*.tmp
