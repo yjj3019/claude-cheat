@@ -491,6 +491,21 @@ class DetachedCliTests(unittest.TestCase):
         except (FileNotFoundError, ValueError):
             return {}
 
+    def wait_for_detached_start(self, index, timeout=30):
+        """Wait until the record stops saying a background frontend is still starting.
+
+        The launcher exits as soon as it detaches, but the record keeps `detach_pending`
+        until that startup finishes, and `takeover` refuses during that window by design.
+        A takeover started straight after the launcher exits is therefore a race with a
+        slow runner, not a failure; a user pressing takeover again waits it out.
+        """
+        deadline = time.monotonic() + timeout
+        record = self.read_index(index)
+        while time.monotonic() < deadline and record.get("detach_pending"):
+            time.sleep(.05)
+            record = self.read_index(index)
+        return record
+
     def make_fixture(self, provider):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         for name in ("claudeRouteProxy.mjs", "localAdmission.mjs"):
@@ -589,6 +604,10 @@ else:
         try:
             with opener.open(req, timeout=5) as response:
                 self.assertEqual(json.load(response)["content"][0]["text"], "OK")
+            # The launcher returned before the detached frontend finished starting; a
+            # takeover in that window is refused with "retry takeover after it has detached".
+            record = self.wait_for_detached_start(index)
+            self.assertFalse(record.get("detach_pending"))
             replacement = subprocess.Popen([sys.executable, str(wrapper), "--takeover", "--expect-instance",
                                             record["instance_id"]], cwd=directory, env=env,
                                            stdout=takeover_log, stderr=subprocess.STDOUT)
@@ -660,6 +679,9 @@ else:
                         time.sleep(.05)
                     self.assertNotEqual(record.get("launcher_pid"), launcher.pid)
                     self.assertTrue(record["detached"])
+                    # Same window as the CLI case: the detached frontend may still be
+                    # starting, and takeover refuses until it has settled.
+                    self.wait_for_detached_start(index)
                     replacement = subprocess.Popen(command + ["--takeover", "--expect-instance", record["instance_id"]],
                                                    cwd=directory, env=env,
                                                    stdout=takeover_log, stderr=subprocess.STDOUT)
