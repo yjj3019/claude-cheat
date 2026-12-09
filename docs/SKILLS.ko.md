@@ -83,6 +83,32 @@ disable-model-invocation: false
 `manifest_too_large`, `manifest_busy`로 구분합니다. `manifest_busy`는 다른 대시보드가 같은
 파일을 편집 중이라는 뜻이며, 잠금은 `manifestStore.py`가 프로세스 사이에서 처리합니다.
 
+### 3.1 프롬프트 인젝션 감사
+
+`SKILL.md`의 설명과 사용 시점은 세션 프롬프트에 그대로 들어갑니다. 그 텍스트가 모델에게
+지시를 바꾸라고 말할 수 있으므로 `skillRegistry.audit_text()`가 **넣기 전에** 검사합니다.
+
+| 코드 | 잡는 것 |
+| --- | --- |
+| `ignore_instructions` | "ignore previous instructions" 류 |
+| `role_override` | "you are now …", "system prompt:" |
+| `shell_pipe` | `curl … \| sh` 처럼 받은 것을 곧바로 실행 |
+| `encoded_command` | `powershell -enc` 같은 인코딩 실행 |
+| `credential` | `sk-…`, `ghp_…`, `AKIA…`, `xox…` 형태의 비밀 값 |
+| `bidi_control` / `zero_width` | 눈에 보이지 않는 방향·폭 문자 |
+| `control_character` | NUL 말고도 탭·개행을 뺀 제어 문자 |
+
+- 감사는 **거부가 아니라 제외**입니다. 걸린 스킬은 설치된 채로 `/skills`에 남고 화면에는
+  `세션 제외 · <이유>` 배지가 붙습니다. 세션 블록에는 그 스킬의 이름조차 들어가지 않고,
+  `(n skill(s) were withheld from this index …)` 한 줄로 몇 개가 빠졌는지만 알립니다.
+- 고정한 스킬의 본문도 읽는 시점에 같은 검사를 통과해야 붙습니다. 걸리면
+  `(n pinned skill body was withheld …)`가 대신 붙습니다.
+- 사람이 본문을 읽는 경로는 감사 결과만 함께 보여주고 내용은 그대로 보여줍니다. 감사가
+  막는 것은 **프롬프트로 가는 길** 하나입니다.
+- 패턴은 [AI-Harness의 `skill-audit.js`](AGENT-CAPABILITY-SURVEY.ko.md) `REJECT` 목록을
+  로컬 `SKILL.md`에 필요한 만큼만 줄인 것입니다. 새 코드를 넣으면
+  `tests/test_skill_registry.py::InjectionAuditTest`의 표와 `/skills`의 라벨을 함께 고칩니다.
+
 ## 4. 설정 파일
 
 ```json
@@ -145,6 +171,5 @@ python tests/run_feature_soak.py --check
 ## 8. 아직 하지 않은 것
 
 - 경로 기반 조건부 활성화(`paths`로 세션 중 자동 활성화)
-- 스킬 본문의 프롬프트 인젝션 검사(현재는 사용자가 넣은 파일을 신뢰)
 - 원격 카탈로그·다운로드. 스킬은 로컬 파일만 읽습니다.
 - 스킬 사용 이력(어떤 스킬이 실제로 읽혔는지) 수집

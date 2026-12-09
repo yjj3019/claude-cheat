@@ -23,6 +23,17 @@ const SKILL_DETAIL_TEXT = {
 
 let PINNED = new Set(), SKILL_BODY_NAME = '';
 
+// Same codes the session block reports: the page names the pattern instead of the text, so
+// the reason a skill is withheld is visible without printing the payload into the DOM.
+const SKILL_AUDIT_TEXT = {
+  ignore_instructions: '지시 무시 문구', role_override: '역할 교체 문구', shell_pipe: '파이프 실행',
+  encoded_command: '인코딩된 명령', credential: '자격증명 패턴', bidi_control: '양방향 제어 문자',
+  zero_width: '보이지 않는 문자', control_character: '제어 문자',
+};
+function skillAuditNames(codes) {
+  return (codes || []).map(code => SKILL_AUDIT_TEXT[code] || code).join(', ');
+}
+
 function skillError(result) {
   const code = (result && result.error) || 'skills_failed';
   const detail = result && result.detail ? ' · ' + (SKILL_DETAIL_TEXT[result.detail] || result.detail) : '';
@@ -54,6 +65,8 @@ function skillBadges(skill) {
   else if (skill.shadowed_by) badges.push(`<span class="pill pill-mute">가려짐 · ${esc(skill.shadowed_by)}</span>`);
   else badges.push('<span class="pill pill-ok">사용 가능</span>');
   if (skill.disable_model_invocation) badges.push('<span class="pill pill-warn">모델 비노출</span>');
+  if (skill.injection && skill.injection.length) badges.push(
+    `<span class="pill pill-bad">세션 제외 · ${esc(skillAuditNames(skill.injection))}</span>`);
   if (skill.user_invocable === false) badges.push('<span class="pill pill-mute">직접 호출 전용</span>');
   if (skill.tokens) badges.push(`<span class="pill pill-mute">~${esc(skill.tokens)} 토큰</span>`);
   return badges.join(' ');
@@ -84,9 +97,12 @@ function renderSkills(data) {
   PINNED = new Set(Array.isArray(data && data.pinned) ? data.pinned : []);
   const usable = entries.filter(skill => skill.usable).length;
   const broken = entries.filter(skill => skill.error).length;
+  const flagged = entries.filter(skill => skill.injection && skill.injection.length).length;
   skillStatus('skills-status', entries.length
-    ? `${entries.length}개 · 사용 가능 ${usable}개${broken ? ` · 형식 오류 ${broken}개` : ''}${PINNED.size ? ` · 고정 ${PINNED.size}개` : ''}`
-    : '스킬을 찾지 못했습니다. 프로젝트의 .openclaude/skills/<이름>/SKILL.md에 추가하세요.', broken > 0);
+    ? `${entries.length}개 · 사용 가능 ${usable}개${broken ? ` · 형식 오류 ${broken}개` : ''}`
+      + `${flagged ? ` · 세션 제외 ${flagged}개` : ''}${PINNED.size ? ` · 고정 ${PINNED.size}개` : ''}`
+    : '스킬을 찾지 못했습니다. 프로젝트의 .openclaude/skills/<이름>/SKILL.md에 추가하세요.',
+    broken > 0 || flagged > 0);
   const list = document.getElementById('skills-list');
   if (list) list.innerHTML = entries.map(skillCard).join('');
   const apply = document.getElementById('skills-apply');
@@ -154,7 +170,11 @@ async function loadSkillBody(name) {
     if (view) view.hidden = true;
     return;
   }
-  skillStatus('skill-body-status', `${data.name} · ${data.path} · ~${data.tokens} 토큰`);
+  const flagged = Array.isArray(data.injection) ? data.injection : [];
+  skillStatus('skill-body-status',
+    `${data.name} · ${data.path} · ~${data.tokens} 토큰`
+      + (flagged.length ? ` · 세션에 넣지 않음 (${skillAuditNames(flagged)})` : ''),
+    flagged.length > 0);
   if (view) {
     view.textContent = data.body || '(본문이 비어 있습니다)';
     view.hidden = false;

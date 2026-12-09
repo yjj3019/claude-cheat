@@ -4565,8 +4565,10 @@ def skill_action(payload, *, path=None, roots=None):
                 return {"ok": False, "error": "skill_not_found"}
             if skill.get("error"):
                 return {"ok": False, "error": skill["error"], "detail": skill.get("detail")}
-            return {"ok": True, "name": skill["name"], "body": skillRegistry.read_body(skill),
-                    "path": skill["path"], "tokens": skill["tokens"]}
+            body = skillRegistry.read_body(skill)
+            return {"ok": True, "name": skill["name"], "body": body,
+                    "path": skill["path"], "tokens": skill["tokens"],
+                    "injection": skillRegistry.audit_text(body)}
         with skillRegistry.exclusive(target):
             document = skillRegistry.load_document(target)
             if action == "session":
