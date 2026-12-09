@@ -61,6 +61,14 @@ openclaude.autopilot.json.*.tmp
 .openclaude-autopilot-approvals.json
 ..openclaude-autopilot-approvals.json.lock
 .openclaude-autopilot-approvals.json.*.tmp
+# Webhooks: the hook definitions carry signing secrets, and the state file records
+# per-hook counters and the sliding rate window.
+openclaude.webhooks.json
+.openclaude.webhooks.json.lock
+openclaude.webhooks.json.*.tmp
+.openclaude-webhook-state.json
+..openclaude-webhook-state.json.lock
+.openclaude-webhook-state.json.*.tmp
 .dashboard.session
 .dashboard-attention.json
 .dashboard-attention.json.*.tmp

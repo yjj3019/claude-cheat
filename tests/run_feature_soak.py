@@ -165,6 +165,12 @@ FEATURES = {
             "tests.test_autopilot", "tests.test_autopilot_dashboard",
         ],
     },
+    "agent-webhooks": {
+        "note": "HMAC receiving, the per-hook rate window and the dashboard surface",
+        "python": [
+            "tests.test_webhook_registry", "tests.test_webhook_dashboard",
+        ],
+    },
 }
 
 FAILURE_LINE = re.compile(r"^(?:FAIL|ERROR): \S+ \((.+?)\)", re.MULTILINE)

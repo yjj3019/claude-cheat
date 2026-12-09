@@ -231,7 +231,7 @@ class AutopilotPageTest(unittest.TestCase):
     def assets(self):
         return {kind: dash._page(kind)
                 for kind in ("dashboard", "settings", "usage", "blackbox", "connectors",
-                             "skills", "triggers", "autopilot")}
+                             "skills", "triggers", "autopilot", "webhooks")}
 
     def test_the_page_carries_its_title_script_and_navigation(self):
         page = dash.AUTOPILOT_PAGE

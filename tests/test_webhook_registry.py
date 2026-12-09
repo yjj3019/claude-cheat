@@ -1,0 +1,435 @@
+"""Inbound webhooks: authenticate a body, bound the rate, queue exactly one task.
+
+The receiving side of a proactive agent is easy to get subtly wrong, so these tests pin
+the failures that matter: a disabled receiver must not run HMAC, a wrong secret must not
+leak the secret or the body, a sliding minute must survive a new process, and every read
+path must redact the shared secret. All clocks are injected, so nothing depends on the
+machine's timezone or on when the suite runs.
+"""
+import hashlib
+import hmac
+import json
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+import scheduler  # noqa: E402
+import webhookRegistry as registry  # noqa: E402
+
+NOW = datetime(2026, 12, 9, 8, 0).astimezone()
+SECRET = "0123456789abcdef0123456789abcdef"
+OTHER_SECRET = "fedcba9876543210fedcba9876543210"
+BODY = '{"event": "ci_failure", "run": 42}'
+TASK = "Investigate the failed CI run and report the shortest fix."
+
+
+def sign(secret, body=BODY, *, timestamp=None, prefix=True):
+    """The header a caller sends; timestamp is embedded only when the test wants it."""
+    payload = body.encode("utf-8") if isinstance(body, str) else body
+    digest = hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
+    text = f"sha256={digest}" if prefix else digest
+    if timestamp is not None:
+        text = f"t={timestamp},{text}"
+    return text
+
+
+def hook(hook_id="ci-failure", **fields):
+    entry = {"id": hook_id, "secret": SECRET, "trigger": "nightly", "task": TASK,
+             "max_requests_per_minute": 10, "created_at": NOW.isoformat()}
+    entry.update(fields)
+    return entry
+
+
+class WebhookTestCase(unittest.TestCase):
+    def setUp(self):
+        self.temp = self.enterContext(tempfile.TemporaryDirectory())
+        self.root = Path(self.temp)
+        self.path = self.root / registry.MANIFEST_NAME
+        self.inbox = self.root / ".openclaude-trigger-inbox.jsonl"
+
+    def add(self, entry=None, *, enabled=True):
+        added = registry.add_hook(entry if entry is not None else hook(), path=self.path,
+                                  now=NOW)
+        if enabled:
+            registry.set_enabled(True, path=self.path)
+        return added
+
+    def accept(self, body=BODY, headers=None, *, now=NOW, hook_id="ci-failure"):
+        if headers is None:
+            headers = {registry.SIGNATURE_HEADER: sign(SECRET, body)}
+        return registry.accept(hook_id, body, headers, path=self.path,
+                               inbox=self.inbox, now=now)
+
+    def write_manifest(self, document):
+        self.path.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
+
+
+class ManifestTest(WebhookTestCase):
+    def test_a_missing_manifest_is_reported_without_writing_anything(self):
+        result = self.accept()
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["code"], "manifest_missing")
+        self.assertFalse(self.inbox.exists())
+        payload = registry.status(path=self.path, now=NOW)
+        self.assertTrue(payload["ok"])
+        self.assertFalse(payload["present"])
+        self.assertFalse(payload["enabled"])
+        self.assertEqual(payload["hook_count"], 0)
+
+    def test_an_invalid_manifest_is_a_refusal_not_a_crash(self):
+        self.write_manifest({"version": 7, "enabled": True, "hooks": []})
+        self.assertEqual(self.accept()["code"], "manifest_invalid")
+        payload = registry.status(path=self.path, now=NOW)
+        self.assertFalse(payload["ok"])
+        self.assertEqual(payload["code"], "manifest_invalid")
+
+    def test_a_manifest_above_the_byte_cap_is_refused(self):
+        self.path.write_bytes(b" " * (registry.MAX_MANIFEST_BYTES + 1))
+        self.assertEqual(self.accept()["code"], "manifest_too_large")
+        with self.assertRaises(registry.WebhookError) as caught:
+            registry.list_view(path=self.path)
+        self.assertEqual(caught.exception.code, "manifest_too_large")
+
+    def test_an_unknown_document_key_is_refused(self):
+        self.add()
+        document = json.loads(self.path.read_text(encoding="utf-8"))
+        document["enabeld"] = True
+        self.write_manifest(document)
+        with self.assertRaises(registry.WebhookError) as caught:
+            registry.list_view(path=self.path)
+        self.assertEqual(caught.exception.code, "manifest_invalid")
+        self.assertIn("enabeld_unknown", caught.exception.detail)
+
+    def test_an_unknown_hook_key_is_refused_so_a_control_cannot_disappear(self):
+        with self.assertRaises(registry.WebhookError) as caught:
+            registry.add_hook(hook(max_request_per_minute=5), path=self.path, now=NOW)
+        self.assertEqual(caught.exception.code, "manifest_invalid")
+        self.assertIn("max_request_per_minute_unknown", caught.exception.detail)
+
+    def test_a_hook_secret_shorter_than_sixteen_characters_is_refused(self):
+        with self.assertRaises(registry.WebhookError) as caught:
+            registry.add_hook(hook(secret="x" * (registry.MIN_SECRET - 1)), path=self.path,
+                              now=NOW)
+        self.assertEqual(caught.exception.code, "manifest_invalid")
+        self.assertIn("secret", caught.exception.detail)
+
+    def test_a_sixteen_character_secret_is_long_enough(self):
+        secret = "y" * registry.MIN_SECRET
+        added = registry.add_hook(hook(secret=secret), path=self.path, now=NOW)
+        self.assertEqual(added["id"], "ci-failure")
+        self.assertEqual(added["secret"], registry.REDACTED)
+        stored = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertEqual(stored["hooks"][0]["secret"], secret)
+
+    def test_a_manifest_with_a_broken_hook_reports_the_field_not_the_secret(self):
+        secret = "tiny-secret"
+        document = {"version": 1, "enabled": True, "hooks": [hook(secret=secret)]}
+        self.write_manifest(document)
+        self.assertEqual(self.accept()["code"], "manifest_invalid")
+        with self.assertRaises(registry.WebhookError) as caught:
+            registry.list_view(path=self.path)
+        self.assertIn("secret", caught.exception.detail)
+        self.assertNotIn(secret, str(caught.exception))
+
+    def test_a_duplicate_hook_id_is_refused(self):
+        self.add()
+        with self.assertRaises(registry.WebhookError) as caught:
+            registry.add_hook(hook(), path=self.path, now=NOW)
+        self.assertEqual(caught.exception.code, "hook_exists")
+
+    def test_rate_limit_bounds_and_defaults_are_validated(self):
+        for value in (0, registry.MAX_REQUESTS_PER_MINUTE + 1, True, "10"):
+            with self.subTest(value=value):
+                with self.assertRaises(registry.WebhookError):
+                    registry.add_hook(hook(max_requests_per_minute=value), path=self.path,
+                                      now=NOW)
+        added = registry.add_hook({"id": "plain", "secret": SECRET, "task": "Do the thing."},
+                                  path=self.path, now=NOW)
+        self.assertEqual(added["max_requests_per_minute"], 10)
+        self.assertEqual(added["trigger"], "")
+
+    def test_add_stamps_created_at_when_the_caller_omits_it(self):
+        entry = hook()
+        del entry["created_at"]
+        added = registry.add_hook(entry, path=self.path, now=NOW)
+        self.assertEqual(added["created_at"], NOW.isoformat())
+        self.assertEqual(registry.list_view(path=self.path)[0]["created_at"],
+                         NOW.isoformat())
+
+
+class VerificationTest(WebhookTestCase):
+    def test_a_disabled_receiver_refuses_before_the_signature_is_checked(self):
+        self.add(enabled=False)
+        result = registry.accept("ci-failure", BODY, {}, path=self.path, inbox=self.inbox,
+                                 now=NOW)
+        self.assertEqual(result["code"], "webhook_disabled")
+        self.assertFalse(self.inbox.exists())
+        self.assertFalse(registry.state_path(self.path).exists())
+
+    def test_an_unknown_hook_is_refused(self):
+        self.add()
+        self.assertEqual(self.accept(hook_id="absent")["code"], "webhook_unknown_hook")
+
+    def test_a_wrong_secret_is_unauthorized_and_echoes_nothing(self):
+        self.add()
+        body = "TOP-SECRET-REQUEST-BODY"
+        headers = {registry.SIGNATURE_HEADER: sign(OTHER_SECRET, body)}
+        result = registry.accept("ci-failure", body, headers, path=self.path,
+                                 inbox=self.inbox, now=NOW)
+        self.assertEqual((result["ok"], result["code"]), (False, "webhook_unauthorized"))
+        rendered = json.dumps(result)
+        self.assertNotIn(SECRET, rendered)
+        self.assertNotIn(OTHER_SECRET, rendered)
+        self.assertNotIn(body, rendered)
+
+    def test_a_signature_with_the_sha256_prefix_is_accepted(self):
+        self.add()
+        result = self.accept()
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["code"], "accepted")
+        self.assertEqual(result["task_id"], result["entry"]["id"])
+
+    def test_a_bare_hex_signature_is_accepted_for_str_and_bytes_bodies(self):
+        self.add()
+        for body in ("plain text", "unicode \u2713 body"):
+            with self.subTest(body=body):
+                headers = {registry.SIGNATURE_HEADER: sign(SECRET, body, prefix=False)}
+                result = registry.accept("ci-failure", body, headers, path=self.path,
+                                         inbox=self.inbox, now=NOW)
+                self.assertTrue(result["ok"])
+                result = registry.accept("ci-failure", body.encode("utf-8"), headers,
+                                         path=self.path, inbox=self.inbox, now=NOW)
+                self.assertTrue(result["ok"])
+
+    def test_the_signature_header_name_is_case_insensitive(self):
+        self.add()
+        result = registry.accept("ci-failure", BODY,
+                                 {"X-OpenClaude-Signature": sign(SECRET)}, path=self.path,
+                                 inbox=self.inbox, now=NOW)
+        self.assertTrue(result["ok"])
+
+    def test_an_oversized_body_is_refused_before_the_signature_matters(self):
+        self.add()
+        body = b"x" * (registry.MAX_BODY_BYTES + 1)
+        result = registry.accept("ci-failure", body, {}, path=self.path, inbox=self.inbox,
+                                 now=NOW)
+        self.assertEqual(result["code"], "webhook_too_large")
+        self.assertFalse(self.inbox.exists())
+
+    def test_a_non_text_body_is_refused(self):
+        self.add()
+        result = registry.accept("ci-failure", object(), {}, path=self.path,
+                                 inbox=self.inbox, now=NOW)
+        self.assertEqual(result["code"], "webhook_invalid")
+
+    def test_a_stale_timestamp_is_refused(self):
+        self.add()
+        stale = int((NOW - timedelta(seconds=registry.DEFAULT_TOLERANCE_SECONDS + 1)).timestamp())
+        result = self.accept(headers={registry.SIGNATURE_HEADER: sign(SECRET, timestamp=stale)})
+        self.assertEqual(result["code"], "webhook_stale")
+        fresh = int(NOW.timestamp())
+        result = self.accept(headers={registry.SIGNATURE_HEADER: sign(SECRET, timestamp=fresh)})
+        self.assertTrue(result["ok"])
+
+    def test_a_separate_timestamp_header_is_checked_too(self):
+        self.add()
+        stale = str(int((NOW - timedelta(seconds=registry.DEFAULT_TOLERANCE_SECONDS + 1))
+                        .timestamp()))
+        headers = {registry.SIGNATURE_HEADER: sign(SECRET),
+                   registry.TIMESTAMP_HEADER: stale}
+        self.assertEqual(self.accept(headers=headers)["code"], "webhook_stale")
+
+    def test_verify_hook_checks_a_timestamp_only_when_one_is_supplied(self):
+        at_limit = int(NOW.timestamp()) - int(registry.DEFAULT_TOLERANCE_SECONDS)
+        self.assertTrue(registry.verify_hook(SECRET, BODY,
+                                             sign(SECRET, timestamp=at_limit), now=NOW))
+        self.assertFalse(registry.verify_hook(SECRET, BODY,
+                                              sign(SECRET, timestamp=at_limit - 1), now=NOW))
+        self.assertTrue(registry.verify_hook(SECRET, BODY, sign(SECRET), now=NOW))
+        self.assertTrue(registry.verify_hook(SECRET, BODY, sign(SECRET, prefix=False), now=NOW))
+        self.assertFalse(registry.verify_hook(SECRET, BODY, sign(OTHER_SECRET), now=NOW))
+        self.assertFalse(registry.verify_hook(SECRET, BODY, None, now=NOW))
+        self.assertFalse(registry.verify_hook(SECRET, BODY, "", now=NOW))
+        self.assertFalse(registry.verify_hook(SECRET, BODY, "sha256=not-hex", now=NOW))
+        self.assertFalse(registry.verify_hook(SECRET, BODY, "sha265=" + "a" * 64, now=NOW))
+
+
+class RateLimitTest(WebhookTestCase):
+    def test_the_limit_allows_up_to_the_boundary_and_reopens_next_minute(self):
+        self.add(hook(max_requests_per_minute=3))
+        for _ in range(3):
+            self.assertTrue(self.accept()["ok"])
+        refused = self.accept()
+        self.assertEqual((refused["ok"], refused["code"]), (False, "webhook_rate_limited"))
+        row = registry.status(path=self.path, now=NOW)["hooks"][0]
+        self.assertEqual(row["accepted"], 3)
+        self.assertEqual(row["refused"], 1)
+        self.assertEqual(row["last_refused_code"], "webhook_rate_limited")
+
+        later = NOW + timedelta(seconds=registry.RATE_WINDOW_SECONDS + 1)
+        self.assertTrue(self.accept(now=later)["ok"])
+        self.assertEqual(4, len(scheduler.read_inbox(self.inbox)))
+
+    def test_the_window_is_persisted_so_a_fresh_process_still_sees_it(self):
+        self.add(hook(max_requests_per_minute=2))
+        for _ in range(2):
+            self.assertTrue(self.accept()["ok"])
+        stored = json.loads(registry.state_path(self.path).read_text(encoding="utf-8"))
+        self.assertEqual(2, len(stored["hooks"]["ci-failure"]["recent"]))
+        # The module holds no in-memory window; this refusal can only come from the file.
+        self.assertEqual(self.accept()["code"], "webhook_rate_limited")
+
+    def test_the_stored_window_is_pruned_and_capped(self):
+        self.add(hook(max_requests_per_minute=registry.MAX_REQUESTS_PER_MINUTE))
+        target = registry.state_path(self.path)
+        old = int(NOW.timestamp()) - 3600
+        target.write_text(json.dumps({"version": 1, "hooks": {"ci-failure": {
+            "accepted": 3, "refused": 2, "last_used_at": old,
+            "recent": [old + index for index in range(500)]}}}), encoding="utf-8")
+        self.assertTrue(self.accept()["ok"])
+        stored = json.loads(target.read_text(encoding="utf-8"))["hooks"]["ci-failure"]
+        self.assertEqual(stored["recent"], [NOW.timestamp()])
+        self.assertEqual(stored["accepted"], 4)
+        self.assertEqual(stored["refused"], 2)
+        self.assertEqual(stored["last_used_at"], NOW.timestamp())
+        self.assertLessEqual(len(stored["recent"]), registry.MAX_STORED_STAMPS)
+
+    def test_removing_a_hook_drops_its_rate_state(self):
+        self.add()
+        self.assertTrue(self.accept()["ok"])
+        target = registry.state_path(self.path)
+        self.assertIn("ci-failure", json.loads(target.read_text(encoding="utf-8"))["hooks"])
+        registry.remove_hook("ci-failure", path=self.path)
+        self.assertNotIn("ci-failure",
+                         json.loads(target.read_text(encoding="utf-8"))["hooks"])
+
+
+class QueueTest(WebhookTestCase):
+    def test_one_accepted_request_appends_exactly_one_task_with_the_hook_text(self):
+        self.add()
+        result = self.accept()
+        entries = scheduler.read_inbox(self.inbox)
+        self.assertEqual(1, len(entries))
+        self.assertEqual(entries[0]["id"], result["task_id"])
+        self.assertEqual(entries[0]["prompt"], TASK)
+        self.assertEqual(entries[0]["trigger"], "nightly")
+        self.assertEqual(entries[0]["source"], "webhook")
+        self.assertEqual(entries[0]["hook"], "ci-failure")
+        self.assertIsNone(entries[0]["delivered_at"])
+        self.assertEqual(1, len(scheduler.pending(path=self.inbox)))
+
+    def test_the_default_inbox_is_the_scheduler_inbox_beside_the_manifest(self):
+        self.add()
+        result = registry.accept("ci-failure", BODY,
+                                 {registry.SIGNATURE_HEADER: sign(SECRET)},
+                                 path=self.path, now=NOW)
+        self.assertTrue(result["ok"])
+        self.assertEqual(1, len(scheduler.read_inbox(scheduler.inbox_path(self.path))))
+        self.assertEqual(scheduler.inbox_path(self.path), self.inbox)
+
+    def test_a_refused_request_never_queues_a_task(self):
+        self.add()
+        self.assertEqual(self.accept(headers={})["code"], "webhook_unauthorized")
+        self.assertFalse(self.inbox.exists())
+
+
+class EditTest(WebhookTestCase):
+    def test_add_list_and_remove_round_trip(self):
+        added = self.add()
+        self.assertEqual(added["id"], "ci-failure")
+        self.assertEqual(added["secret"], registry.REDACTED)
+        view = registry.list_view(path=self.path)
+        self.assertTrue(registry.status(path=self.path, now=NOW)["enabled"])
+        self.assertEqual([entry["id"] for entry in view], ["ci-failure"])
+        self.assertEqual(view[0]["secret"], registry.REDACTED)
+        self.assertEqual(registry.get_hook("ci-failure", path=self.path)["id"], "ci-failure")
+        self.assertTrue(registry.remove_hook("ci-failure", path=self.path))
+        self.assertIsNone(registry.get_hook("ci-failure", path=self.path))
+        self.assertEqual([], registry.list_view(path=self.path))
+
+    def test_update_merges_partially_and_keeps_the_secret_and_counters(self):
+        self.add()
+        self.assertTrue(self.accept()["ok"])
+        before = registry.status(path=self.path, now=NOW)["hooks"][0]
+        self.assertEqual(before["accepted"], 1)
+
+        updated = registry.update_hook("ci-failure", {"task": "New task text."},
+                                       path=self.path, now=NOW)
+        self.assertEqual(updated["task"], "New task text.")
+        self.assertEqual(updated["secret"], registry.REDACTED)
+        self.assertEqual(updated["created_at"], before["created_at"])
+        self.assertEqual(updated["max_requests_per_minute"], 10)
+        after = registry.status(path=self.path, now=NOW)["hooks"][0]
+        self.assertEqual(after["accepted"], before["accepted"])
+
+        self.assertTrue(self.accept()["ok"], "the original secret must still verify")
+        self.assertEqual(scheduler.read_inbox(self.inbox)[-1]["prompt"], "New task text.")
+        self.assertEqual(registry.status(path=self.path, now=NOW)["hooks"][0]["accepted"], 2)
+
+    def test_update_refuses_an_unknown_key(self):
+        self.add()
+        with self.assertRaises(registry.WebhookError) as caught:
+            registry.update_hook("ci-failure", {"max_request_per_minute": 5},
+                                 path=self.path)
+        self.assertEqual(caught.exception.code, "manifest_invalid")
+        self.assertIn("max_request_per_minute_unknown", caught.exception.detail)
+        self.assertEqual(registry.get_hook("ci-failure", path=self.path)["task"], TASK)
+
+    def test_update_of_a_missing_hook_is_refused(self):
+        self.add()
+        with self.assertRaises(registry.WebhookError) as caught:
+            registry.update_hook("absent", {"task": "x"}, path=self.path)
+        self.assertEqual(caught.exception.code, "hook_not_found")
+
+    def test_set_enabled_toggles_the_receiver(self):
+        self.add()
+        self.assertTrue(registry.status(path=self.path, now=NOW)["enabled"])
+        self.assertFalse(registry.set_enabled(False, path=self.path))
+        self.assertEqual(self.accept()["code"], "webhook_disabled")
+        self.assertTrue(registry.set_enabled(True, path=self.path))
+        self.assertTrue(self.accept()["ok"])
+        with self.assertRaises(registry.WebhookError):
+            registry.set_enabled("yes", path=self.path)
+
+    def test_no_read_path_returns_the_secret(self):
+        self.add()
+        rendered = json.dumps(registry.list_view(path=self.path))
+        self.assertNotIn(SECRET, rendered)
+        self.assertNotIn(SECRET, json.dumps(registry.get_hook("ci-failure", path=self.path)))
+        self.assertNotIn(SECRET, json.dumps(registry.status(path=self.path, now=NOW)))
+        self.assertEqual(registry.get_hook("ci-failure", path=self.path)["secret"],
+                         registry.REDACTED)
+
+
+class StatusTest(WebhookTestCase):
+    def test_status_reports_last_used_and_accepted_refused_counters(self):
+        self.add()
+        self.assertTrue(self.accept()["ok"])
+        self.accept(headers={registry.SIGNATURE_HEADER: sign(OTHER_SECRET)})
+        payload = registry.status(path=self.path, now=NOW)
+        self.assertTrue(payload["ok"])
+        self.assertTrue(payload["present"])
+        self.assertTrue(payload["enabled"])
+        self.assertEqual(payload["hook_count"], 1)
+        row = payload["hooks"][0]
+        self.assertEqual(row["last_used_at"], NOW.isoformat())
+        self.assertEqual(row["accepted"], 1)
+        self.assertEqual(row["refused"], 1)
+        self.assertEqual(row["last_refused_code"], "webhook_unauthorized")
+        self.assertEqual(row["secret"], registry.REDACTED)
+
+    def test_status_is_empty_but_successful_before_a_manifest_exists(self):
+        payload = registry.status(path=self.path, now=NOW)
+        self.assertTrue(payload["ok"])
+        self.assertFalse(payload["present"])
+        self.assertEqual([], payload["hooks"])
+
+
+if __name__ == "__main__":
+    unittest.main()

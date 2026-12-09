@@ -53,6 +53,7 @@ import scheduler
 import skillRegistry
 import runLedger
 import triggerRegistry
+import webhookRegistry
 from routeHttp import NoRedirect as _NoRedirect, request_json as _http_json
 import routeVersion
 # Reuse the launcher's Windows process identity: a recorded pid is only a dashboard while
@@ -216,6 +217,8 @@ HELP_SECTION = {
         ["GET·POST /api/skills", "로컬 SKILL.md 목록·본문 열람·고정·세션 전달"],
         ["GET·POST /api/triggers", "예약 목록·틱 실행·대기열·발화 기록"],
         ["GET·POST /api/autopilot", "오토파일럿 상태·계획·실행·승인·정책"],
+        ["GET·POST /api/webhooks", "웹훅 수신기 상태·훅 정의(비밀 값 제외)"],
+        ["POST /hooks/<id>", "서명된 외부 이벤트 하나를 대기열에 넣기"],
         ["POST /api/default-provider", "기본 실행 서비스 저장 (auto/openrouter/local/cli/sonnet)"],
         ["POST /api/config", "서비스 설정 저장·삭제(clear)"],
         ["POST /api/test", "연결 검사 (metadata·inference·tool_roundtrip)"],
@@ -4267,6 +4270,7 @@ JS_CONNECTORS = _asset("connectors.js")
 JS_SKILLS = _asset("skills.js")
 JS_TRIGGERS = _asset("triggers.js")
 JS_AUTOPILOT = _asset("autopilot.js")
+JS_WEBHOOKS = _asset("webhooks.js")
 DASHBOARD_BODY = _asset("dashboard.html")
 SETTINGS_BODY = _asset("settings.html")
 USAGE_BODY = _asset("usage.html")
@@ -4275,21 +4279,23 @@ CONNECTORS_BODY = _asset("connectors.html")
 SKILLS_BODY = _asset("skills.html")
 TRIGGERS_BODY = _asset("triggers.html")
 AUTOPILOT_BODY = _asset("autopilot.html")
+WEBHOOKS_BODY = _asset("webhooks.html")
 
 _PAGE_TITLES = {"dashboard": "Claude-Cheat 라우팅 콘솔", "settings": "Claude-Cheat 서비스 설정",
                 "blackbox": "Claude-Cheat 블랙박스", "usage": "Claude-Cheat 사용량",
                 "connectors": "Claude-Cheat MCP 커넥터", "skills": "Claude-Cheat 스킬",
-                "triggers": "Claude-Cheat 트리거", "autopilot": "Claude-Cheat 오토파일럿"}
+                "triggers": "Claude-Cheat 트리거", "autopilot": "Claude-Cheat 오토파일럿",
+                "webhooks": "Claude-Cheat 웹훅"}
 _PAGE_NAV = (("dashboard", "/", "대시보드"), ("settings", "/settings", "설정"),
              ("usage", "/usage", "사용량"), ("blackbox", "/blackbox", "블랙박스"),
              ("connectors", "/connectors", "커넥터"), ("skills", "/skills", "스킬"), ("triggers", "/triggers", "트리거"),
-             ("autopilot", "/autopilot", "오토파일럿"))
+             ("autopilot", "/autopilot", "오토파일럿"), ("webhooks", "/webhooks", "웹훅"))
 _PAGE_BODIES = {"dashboard": DASHBOARD_BODY, "settings": SETTINGS_BODY, "usage": USAGE_BODY,
                 "blackbox": BLACKBOX_BODY, "connectors": CONNECTORS_BODY, "skills": SKILLS_BODY,
-                "triggers": TRIGGERS_BODY, "autopilot": AUTOPILOT_BODY}
+                "triggers": TRIGGERS_BODY, "autopilot": AUTOPILOT_BODY, "webhooks": WEBHOOKS_BODY}
 _PAGE_SCRIPTS = {"dashboard": JS_DASHBOARD, "settings": JS_SETTINGS, "usage": JS_USAGE,
                  "blackbox": JS_BLACKBOX, "connectors": JS_CONNECTORS, "skills": JS_SKILLS,
-                 "triggers": JS_TRIGGERS, "autopilot": JS_AUTOPILOT}
+                 "triggers": JS_TRIGGERS, "autopilot": JS_AUTOPILOT, "webhooks": JS_WEBHOOKS}
 
 
 
@@ -4342,6 +4348,8 @@ def _page(kind="dashboard"):
         actions = '<button class="btn btn-sm" onclick="loadTriggers(true)">다시 불러오기</button>'
     elif kind == "autopilot":
         actions = '<button class="btn btn-sm" onclick="loadAutopilot(true)">다시 불러오기</button>'
+    elif kind == "webhooks":
+        actions = '<button class="btn btn-sm" onclick="loadWebhooks(true)">다시 불러오기</button>'
     else:
         actions = ''
     body = _PAGE_BODIES[kind]
@@ -4393,6 +4401,7 @@ CONNECTORS_PAGE = _page("connectors")
 SKILLS_PAGE = _page("skills")
 TRIGGERS_PAGE = _page("triggers")
 AUTOPILOT_PAGE = _page("autopilot")
+WEBHOOKS_PAGE = _page("webhooks")
 
 
 
@@ -4451,7 +4460,7 @@ def browser_command(payload):
         state = _BROWSER_TABS.setdefault(tab, {"command": None})
         _BROWSER_SEQUENCE += 1
         state.update(at=now, seen=_BROWSER_SEQUENCE, visible=payload.get("visible") is True, focused=payload.get("focused") is True,
-                     page=payload.get("page") if payload.get("page") in {"/", "/settings", "/usage", "/blackbox", "/connectors", "/skills", "/triggers", "/autopilot"} else None)
+                     page=payload.get("page") if payload.get("page") in {"/", "/settings", "/usage", "/blackbox", "/connectors", "/skills", "/triggers", "/autopilot", "/webhooks"} else None)
         if state["command"] and state["command"]["id"] == payload.get("ack"):
             _BROWSER_ACKS[state["command"]["id"]] = now
             while len(_BROWSER_ACKS) > 128:
@@ -4764,6 +4773,59 @@ def autopilot_action(payload, *, path=None, ledger_path=None, inbox=None, approv
         return {"ok": False, "error": "autopilot_failed"}
 
 
+# A webhook sender is a script, not a browser, and the receiver only listens on loopback:
+# the per-client budget here stops a runaway sender before it reaches the per-hook window.
+WEBHOOK_REQUEST_LIMIT = 60
+_WEBHOOK_REQUEST_RATE = {"window": -1, "counts": {}}
+# Refusal to HTTP status. A sender has to be able to tell "wrong secret" from "slow down",
+# and none of these bodies echoes the hook id, the secret or the payload.
+_WEBHOOK_STATUS = {"accepted": 202, "webhook_unauthorized": 401, "webhook_stale": 400,
+                   "webhook_invalid": 400, "webhook_too_large": 413,
+                   "webhook_rate_limited": 429, "webhook_disabled": 404,
+                   "webhook_unknown_hook": 404, "manifest_missing": 404,
+                   "manifest_invalid": 503, "manifest_too_large": 503,
+                   "storage_unavailable": 503}
+
+
+def webhook_view(*, path=None, now=None):
+    """The redacted status snapshot: counters and last use, never a secret."""
+    return webhookRegistry.status(path=path, now=now)
+
+
+def webhook_action(payload, *, path=None, now=None):
+    """One authenticated webhook administration action; faults come back as codes."""
+    if not isinstance(payload, dict):
+        return {"ok": False, "error": "invalid_payload"}
+    action = payload.get("action")
+    if action not in ("list", "add", "update", "remove", "enable"):
+        return {"ok": False, "error": "unknown_action"}
+    try:
+        if action == "list":
+            return webhook_view(path=path, now=now)
+        if action == "add":
+            webhookRegistry.add_hook(payload.get("entry"), path=path, now=now)
+        elif action == "update":
+            webhookRegistry.update_hook(payload.get("id"), payload.get("entry"), path=path)
+        elif action == "remove":
+            webhookRegistry.remove_hook(payload.get("id"), path=path)
+        else:
+            webhookRegistry.set_enabled(payload.get("enabled"), path=path)
+        return webhook_view(path=path, now=now)
+    except webhookRegistry.WebhookError as error:
+        return {"ok": False, "error": error.code, "detail": error.detail}
+    except OSError:
+        return {"ok": False, "error": "storage_unavailable"}
+
+
+def receive_webhook(hook_id, body, headers, *, path=None, inbox=None, now=None):
+    """The unauthenticated-by-token endpoint's whole decision, in one testable call.
+
+    Only the sender's HMAC proves who is calling, so the endpoint never reads the dashboard
+    token and the reply says nothing about which hook ids exist beyond the code.
+    """
+    return webhookRegistry.accept(hook_id, body, headers, path=path, inbox=inbox, now=now)
+
+
 class Handler(BaseHTTPRequestHandler):
     # A local client that opens a socket and trickles headers must not hold a thread forever.
     timeout = 15
@@ -4849,6 +4911,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, "text/html; charset=utf-8", TRIGGERS_PAGE)
         elif path == "/autopilot":
             self._send(200, "text/html; charset=utf-8", AUTOPILOT_PAGE)
+        elif path == "/webhooks":
+            self._send(200, "text/html; charset=utf-8", WEBHOOKS_PAGE)
         elif path == "/api/config-history":
             if not self._authorized():
                 return self._send(403, "application/json; charset=utf-8", json.dumps({"error": "token_required"}))
@@ -4968,6 +5032,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(403, "application/json; charset=utf-8", json.dumps({"error": "token_required"}))
             return self._send(200, "application/json; charset=utf-8",
                               json.dumps(skill_action({"action": "list"}), ensure_ascii=False))
+        elif path == "/api/webhooks":
+            # The hook list is redacted, but the ids and counters still describe this
+            # machine, so it is gated like the other registries.
+            if not self._authorized():
+                return self._send(403, "application/json; charset=utf-8", json.dumps({"error": "token_required"}))
+            return self._send(200, "application/json; charset=utf-8",
+                              json.dumps(webhook_action({"action": "list"}), ensure_ascii=False))
         elif path == "/api/snapshot":
             try:
                 snapshot = cached_snapshot()
@@ -5029,6 +5100,58 @@ class Handler(BaseHTTPRequestHandler):
         self._send(405, "application/json; charset=utf-8",
                    json.dumps({"error": "method_not_allowed"}))
 
+    def _receive_hook(self, hook_id):
+        """The HMAC-authenticated receiver: read the body raw, decide once, answer once.
+
+        The signature covers the body byte for byte, so it is never parsed as JSON first.
+        A request that carries an ``Origin`` header is refused: a webhook sender is a script
+        and never sends one, while a page on this machine always does, so accepting it would
+        let a browser drive the receiver with a stolen signature.
+        """
+        if self.headers.get("origin"):
+            return self._send(403, "application/json; charset=utf-8",
+                              json.dumps({"error": "origin_rejected"}))
+        if not _rate_ok(self.client_address[0], limit=WEBHOOK_REQUEST_LIMIT,
+                        state=_WEBHOOK_REQUEST_RATE):
+            return self._send(429, "application/json; charset=utf-8",
+                              json.dumps({"error": "rate_limited",
+                                          "limit_per_minute": WEBHOOK_REQUEST_LIMIT}))
+        try:
+            length = int(self.headers.get("content-length") or 0)
+        except (TypeError, ValueError):
+            return self._send(400, "application/json; charset=utf-8",
+                              json.dumps({"error": "invalid_length"}))
+        if length < 0:
+            return self._send(400, "application/json; charset=utf-8",
+                              json.dumps({"error": "invalid_length"}))
+        if length > webhookRegistry.MAX_BODY_BYTES:
+            # The declared length already exceeds the cap, so the body is refused unread.
+            return self._send(413, "application/json; charset=utf-8",
+                              json.dumps({"error": "webhook_too_large"}))
+        # From here the body belongs to this handler; a later rejection must not drain it.
+        self._body_consumed = True
+        try:
+            body = self.rfile.read(length) if length else b""
+        except OSError:
+            self.close_connection = True
+            return None
+        try:
+            result = receive_webhook(hook_id, body, self.headers)
+        except webhookRegistry.WebhookError:
+            return self._send(503, "application/json; charset=utf-8",
+                              json.dumps({"error": "storage_unavailable"}))
+        except (OSError, scheduler.SchedulerError):
+            return self._send(503, "application/json; charset=utf-8",
+                              json.dumps({"error": "storage_unavailable"}))
+        code = result.get("code") or "webhook_invalid"
+        status = _WEBHOOK_STATUS.get(code, 200 if result.get("ok") else 400)
+        reply = {"ok": bool(result.get("ok")), "code": code}
+        if result.get("ok"):
+            # The sender gets the task id it queued; nothing about the hook or the body.
+            reply["task_id"] = result.get("task_id")
+        return self._send(status, "application/json; charset=utf-8",
+                          json.dumps(reply, ensure_ascii=False))
+
     do_PUT = _method_not_allowed
     do_PATCH = _method_not_allowed
     do_DELETE = _method_not_allowed
@@ -5038,7 +5161,11 @@ class Handler(BaseHTTPRequestHandler):
         if not _host_allowed(self.headers.get("host")):
             return self._send(403, "application/json; charset=utf-8", json.dumps({"error": "host_rejected"}))
         path = self.path.split("?")[0]
-        if path not in ("/api/browser", "/api/config", "/api/config-history-restore", "/api/test", "/api/default-provider", "/api/config-reset", "/api/blackbox", "/api/select-session", "/api/attention", "/api/models-search", "/api/mcp", "/api/skills", "/api/triggers", "/api/autopilot"):
+        # A webhook sender proves itself with an HMAC, not with the dashboard token, and its
+        # body is signed verbatim, so this branch runs before the JSON body is parsed.
+        if path.startswith("/hooks/"):
+            return self._receive_hook(path[len("/hooks/"):])
+        if path not in ("/api/browser", "/api/config", "/api/config-history-restore", "/api/test", "/api/default-provider", "/api/config-reset", "/api/blackbox", "/api/select-session", "/api/attention", "/api/models-search", "/api/mcp", "/api/skills", "/api/triggers", "/api/autopilot", "/api/webhooks"):
             return self._send(404, "application/json; charset=utf-8", json.dumps({"error": "not_found"}))
         if not self._authorized():
             return self._send(403, "application/json; charset=utf-8", json.dumps({"error": "token_required"}))
@@ -5106,6 +5233,10 @@ class Handler(BaseHTTPRequestHandler):
                     _rate_refund(self.client_address[0], state=_AUTOPILOT_RUN_RATE)
             else:
                 result = autopilot_action(payload)
+            return self._send(400 if "error" in result else 200, "application/json; charset=utf-8",
+                              json.dumps(result, ensure_ascii=False))
+        if path == "/api/webhooks":
+            result = webhook_action(payload)
             return self._send(400 if "error" in result else 200, "application/json; charset=utf-8",
                               json.dumps(result, ensure_ascii=False))
         if path == "/api/skills":
@@ -5594,10 +5725,11 @@ AUTO_UPDATE_LOG = ROOT / ".auto-update.log"
 AUTO_UPDATE_INTERVAL_SECONDS = 60.0
 AUTO_UPDATE_POLL_SECONDS = 5.0
 DASHBOARD_SOURCE_FILES = (Path(__file__).resolve(), ROOT / "browserPresence.js", ROOT / "monitoringPanel.js", ROOT / "startupDiagnostics.py", ROOT / "routeConfig.py", ROOT / "localProcessTree.py",
-                          ROOT / "routeHttp.py", ROOT / "modelQualityProbe.py", ROOT / "routeVersion.py", ROOT / "mcpRegistry.py", ROOT / "skillRegistry.py", ROOT / "triggerRegistry.py", ROOT / "scheduler.py", ROOT / "runLedger.py", ROOT / "manifestStore.py", ROOT / "autopilot.py", ROOT / "VERSION",
+                          ROOT / "routeHttp.py", ROOT / "modelQualityProbe.py", ROOT / "routeVersion.py", ROOT / "mcpRegistry.py", ROOT / "skillRegistry.py", ROOT / "triggerRegistry.py", ROOT / "scheduler.py", ROOT / "runLedger.py", ROOT / "manifestStore.py", ROOT / "autopilot.py", ROOT / "webhookRegistry.py", ROOT / "VERSION",
                           # Listed explicitly as well as through the glob below, so the
                           # autopilot page cannot drop out of the fingerprint unnoticed.
                           ROOT / "dashboard" / "autopilot.html", ROOT / "dashboard" / "autopilot.js",
+                          ROOT / "dashboard" / "webhooks.html", ROOT / "dashboard" / "webhooks.js",
                           # The UI is loaded from these files, so editing one has to move the
                           # fingerprint the same way editing this module does.
                           *sorted((ROOT / "dashboard").glob("*.*")))
