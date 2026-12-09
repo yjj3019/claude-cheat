@@ -1397,6 +1397,44 @@ def local_cli_command(claude: str, compat: bool = False) -> list:
             "--no-chrome", "--settings", json.dumps(settings), "--append-system-prompt", workspace_context]
 
 
+def apply_session_mcp(command, *, path=None):
+    """Hand opted-in MCP connectors to an isolated session.
+
+    A session starts with an empty MCP configuration on purpose, so this only changes the
+    command when the user's own manifest says ``"apply_to_sessions": true``. Anything that
+    goes wrong (unreadable manifest, missing executable, forwarded variable that is not
+    set) leaves the contained command in place and reports one line; a connector problem
+    must never stop a session or half-apply a configuration.
+    """
+    if "--mcp-config" not in command:
+        return command  # compatibility mode does not include the MCP flags
+    try:
+        import mcpRegistry
+    except (ImportError, OSError, ValueError) as error:
+        print(f"MCP connectors skipped: {getattr(error, 'code', 'unavailable')}", file=sys.stderr)
+        return command
+    try:
+        manifest = Path(path) if path is not None else ROOT / mcpRegistry.MANIFEST_NAME
+        servers = mcpRegistry.session_servers(manifest)
+    except (mcpRegistry.ManifestError, OSError, ValueError) as error:
+        print(f"MCP connectors skipped: {getattr(error, 'code', 'unavailable')}", file=sys.stderr)
+        return command
+    if not servers:
+        return command
+    try:
+        target = mcpRegistry.write_session_config(servers, mcpRegistry.session_path(manifest))
+    except (mcpRegistry.ManifestError, OSError) as error:
+        print(f"MCP connectors skipped: {getattr(error, 'code', 'session_config_failed')}", file=sys.stderr)
+        return command
+    updated = list(command)
+    updated[updated.index("--mcp-config") + 1] = str(target)
+    if "--disallowedTools" in updated:
+        index = updated.index("--disallowedTools")
+        if index + 1 < len(updated) and updated[index + 1] == "mcp__*":
+            del updated[index:index + 2]
+    return updated
+
+
 def takeover(provider: str = "auto", debug: bool = False, *, expected_instance=None) -> int:
     """Hand the live port to a fresh proxy so the running CLI keeps working across a restart."""
     record = read_handoff()
@@ -1758,6 +1796,7 @@ def launch(provider: str = "auto", local_only: bool = False, local_compat: bool 
             if openrouter_compat:
                 raise OpenRouterStartupError(exc.code) from None
             raise
+        command = apply_session_mcp(command)
         if openrouter_compat:
             prompt_index = command.index("--append-system-prompt") + 1
             command[prompt_index] = command[prompt_index].replace("Local session", "OpenRouter session")

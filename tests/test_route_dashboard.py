@@ -1191,13 +1191,14 @@ class PageTests(unittest.TestCase):
         self.assertNotIn("saveSettings", dashboard)
         self.assertIn("saveSettings", settings)
         self.assertNotIn("renderGrid", settings)
-        for page in (dash.PAGE, dash.SETTINGS_PAGE, dash.BLACKBOX_PAGE):
+        for page in (dash.PAGE, dash.SETTINGS_PAGE, dash.BLACKBOX_PAGE, dash.CONNECTORS_PAGE):
             self.assertIn("location.hash", page)
             self.assertNotIn("__DASHBOARD_TOKEN__", page)
             self.assertNotIn(dash.TOKEN, page)
             self.assertIn('href="/"', page)
             self.assertIn('href="/settings"', page)
             self.assertIn('href="/blackbox"', page)
+            self.assertIn('href="/connectors"', page)
 
         self.assertNotIn('id="blackbox-title"', dash.PAGE)
         self.assertIn('id="blackbox-title"', dash.BLACKBOX_PAGE)
@@ -4609,7 +4610,7 @@ class MonitoringParityTests(unittest.TestCase):
         endpoints = " ".join(row[0] for row in dash.HELP_SECTION["endpoints"])
         for path in ("/api/status", "/api/diagnostics", "/api/snapshot", "/api/config", "/api/models",
                      "/api/cli", "/api/usage-stats", "/api/blackbox", "/api/default-provider",
-                     "/api/test", "/api/config-reset", "/api/metrics"):
+                     "/api/test", "/api/config-reset", "/api/metrics", "/api/mcp"):
             self.assertIn(path, endpoints)
         config_row = next(row for row in dash.HELP_SECTION["endpoints"] if row[0] == "GET /api/config")
         self.assertIn("세 서비스", config_row[1])

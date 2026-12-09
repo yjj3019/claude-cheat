@@ -47,6 +47,7 @@ from urllib.parse import parse_qs, urlsplit
 from pathlib import Path
 
 import routeConfig
+import mcpRegistry
 from routeHttp import NoRedirect as _NoRedirect, request_json as _http_json
 import routeVersion
 # Reuse the launcher's Windows process identity: a recorded pid is only a dashboard while
@@ -206,6 +207,7 @@ HELP_SECTION = {
         ["GET /api/cli", "감지된 CLI 종류·버전·경로"],
         ["GET /api/usage-stats", "기간별 사용량 (?period=day|week|month)"],
         ["GET·POST /api/blackbox", "블랙박스 상태 조회와 시작·문제 표시·종료"],
+        ["GET·POST /api/mcp", "MCP 커넥터 목록·검사·도구 호출·세션 전달"],
         ["POST /api/default-provider", "기본 실행 서비스 저장 (auto/openrouter/local/cli/sonnet)"],
         ["POST /api/config", "서비스 설정 저장·삭제(clear)"],
         ["POST /api/test", "연결 검사 (metadata·inference·tool_roundtrip)"],
@@ -4253,10 +4255,23 @@ JS_DASHBOARD = _asset("dashboard.js") + (ROOT / "monitoringPanel.js").read_text(
 JS_SETTINGS = _asset("settings.js")
 JS_USAGE = _asset("usage.js")
 JS_BLACKBOX = _asset("blackbox.js")
+JS_CONNECTORS = _asset("connectors.js")
 DASHBOARD_BODY = _asset("dashboard.html")
 SETTINGS_BODY = _asset("settings.html")
 USAGE_BODY = _asset("usage.html")
 BLACKBOX_BODY = _asset("blackbox.html")
+CONNECTORS_BODY = _asset("connectors.html")
+
+_PAGE_TITLES = {"dashboard": "Claude-Cheat 라우팅 콘솔", "settings": "Claude-Cheat 서비스 설정",
+                "blackbox": "Claude-Cheat 블랙박스", "usage": "Claude-Cheat 사용량",
+                "connectors": "Claude-Cheat MCP 커넥터"}
+_PAGE_NAV = (("dashboard", "/", "대시보드"), ("settings", "/settings", "설정"),
+             ("usage", "/usage", "사용량"), ("blackbox", "/blackbox", "블랙박스"),
+             ("connectors", "/connectors", "커넥터"))
+_PAGE_BODIES = {"dashboard": DASHBOARD_BODY, "settings": SETTINGS_BODY, "usage": USAGE_BODY,
+                "blackbox": BLACKBOX_BODY, "connectors": CONNECTORS_BODY}
+_PAGE_SCRIPTS = {"dashboard": JS_DASHBOARD, "settings": JS_SETTINGS, "usage": JS_USAGE,
+                 "blackbox": JS_BLACKBOX, "connectors": JS_CONNECTORS}
 
 
 
@@ -4279,33 +4294,34 @@ BLACKBOX_BODY = _asset("blackbox.html")
 
 def _page(kind="dashboard"):
     dashboard = kind == "dashboard"
-    title = {"dashboard": "Claude-Cheat 라우팅 콘솔", "settings": "Claude-Cheat 서비스 설정",
-             "blackbox": "Claude-Cheat 블랙박스", "usage": "Claude-Cheat 사용량"}[kind]
+    title = _PAGE_TITLES[kind]
     nav = ''.join('<a class="nav-link{}" href="{}"{}>{}</a>'.format(
                       ' active' if kind == name else '', href,
                       ' aria-current="page"' if kind == name else '', label)
-                  for name, href, label in (("dashboard", "/", "대시보드"),
-                                            ("settings", "/settings", "설정"),
-                                            ("usage", "/usage", "사용량"),
-                                            ("blackbox", "/blackbox", "블랙박스")))
+                  for name, href, label in _PAGE_NAV)
     # Present on every page: the badge answers "which build am I looking at".
     version_pill = ('<button class="pill pill-mute" id="version-pill" type="button"'
                     ' aria-label="버전 확인 중" title="버전 확인 중" onclick="checkVersionNow()">v…</button>')
-    actions = (
-               '<span class="pill signal-neutral" id="live-pill" role="status" aria-label="라우팅 상태: 확인 중">'
-               '<span class="signal-lamps" aria-hidden="true"><i class="signal-red-lamp"></i>'
-               '<i class="signal-warn-lamp"></i><i class="signal-green-lamp"></i></span>'
-               '<span id="live-text">확인 중</span></span>'
-               '<select id="session-picker" title="모니터링할 세션" aria-label="모니터링할 세션 선택"'
-               ' onchange="selectSession(this.value)" hidden></select>'
-               '<span class="pill signal-warn" id="attention-pill" role="status" hidden></span>'
-               '<button class="btn btn-sm btn-ghost" id="notify-toggle" type="button"'
-               ' onclick="toggleNotify()" aria-pressed="false" hidden>알림</button>'
-               '<button class="btn btn-sm" onclick="tick(true)">새로고침</button>'
-               '<a class="btn btn-sm btn-ghost" href="#help">도움말</a>' if dashboard else
-               '<button class="btn btn-sm" onclick="loadConfig(true)">다시 불러오기</button>' if kind == "settings" else '')
-    body = DASHBOARD_BODY if dashboard else SETTINGS_BODY if kind == "settings" else USAGE_BODY if kind == "usage" else BLACKBOX_BODY
-    script = JS_SHARED + (JS_DASHBOARD if dashboard else JS_SETTINGS if kind == "settings" else JS_USAGE if kind == "usage" else JS_BLACKBOX)
+    if dashboard:
+        actions = ('<span class="pill signal-neutral" id="live-pill" role="status" aria-label="라우팅 상태: 확인 중">'
+                   '<span class="signal-lamps" aria-hidden="true"><i class="signal-red-lamp"></i>'
+                   '<i class="signal-warn-lamp"></i><i class="signal-green-lamp"></i></span>'
+                   '<span id="live-text">확인 중</span></span>'
+                   '<select id="session-picker" title="모니터링할 세션" aria-label="모니터링할 세션 선택"'
+                   ' onchange="selectSession(this.value)" hidden></select>'
+                   '<span class="pill signal-warn" id="attention-pill" role="status" hidden></span>'
+                   '<button class="btn btn-sm btn-ghost" id="notify-toggle" type="button"'
+                   ' onclick="toggleNotify()" aria-pressed="false" hidden>알림</button>'
+                   '<button class="btn btn-sm" onclick="tick(true)">새로고침</button>'
+                   '<a class="btn btn-sm btn-ghost" href="#help">도움말</a>')
+    elif kind == "settings":
+        actions = '<button class="btn btn-sm" onclick="loadConfig(true)">다시 불러오기</button>'
+    elif kind == "connectors":
+        actions = '<button class="btn btn-sm" onclick="loadConnectors(true)">다시 불러오기</button>'
+    else:
+        actions = ''
+    body = _PAGE_BODIES[kind]
+    script = JS_SHARED + _PAGE_SCRIPTS[kind]
     script += (ROOT / "browserPresence.js").read_text(encoding="utf-8")
     return ('<!doctype html>\n<html lang="ko"><head><meta charset="utf-8">'
             '<title>' + title + '</title>\n'
@@ -4352,6 +4368,7 @@ PAGE = _page("dashboard")
 SETTINGS_PAGE = _page("settings")
 BLACKBOX_PAGE = _page("blackbox")
 USAGE_PAGE = _page("usage")
+CONNECTORS_PAGE = _page("connectors")
 
 
 
@@ -4410,7 +4427,7 @@ def browser_command(payload):
         state = _BROWSER_TABS.setdefault(tab, {"command": None})
         _BROWSER_SEQUENCE += 1
         state.update(at=now, seen=_BROWSER_SEQUENCE, visible=payload.get("visible") is True, focused=payload.get("focused") is True,
-                     page=payload.get("page") if payload.get("page") in {"/", "/settings", "/usage", "/blackbox"} else None)
+                     page=payload.get("page") if payload.get("page") in {"/", "/settings", "/usage", "/blackbox", "/connectors"} else None)
         if state["command"] and state["command"]["id"] == payload.get("ack"):
             _BROWSER_ACKS[state["command"]["id"]] = now
             while len(_BROWSER_ACKS) > 128:
@@ -4418,6 +4435,75 @@ def browser_command(payload):
             state["command"] = None
         ack = payload.get("ack")
         return {"command": state["command"], "acknowledged": isinstance(ack, str) and ack in _BROWSER_ACKS}
+
+
+# Connector edits are cheap; a probe starts a third-party process, so the two budgets are
+# separate: a page that reloads its list must not be able to spawn children in a loop.
+MCP_PROBE_LIMIT = 6
+_MCP_PROBE_RATE = {}
+
+
+def mcp_view(document, target):
+    """The page payload: definitions without environment values or argument text."""
+    return {"servers": mcpRegistry.snapshot(document["servers"]), "manifest": target.name,
+            "example": mcpRegistry.EXAMPLE_NAME, "apply_to_sessions": document["apply_to_sessions"]}
+
+
+def mcp_action(payload, *, path=None):
+    """One authenticated connector action; never raises for a connector problem.
+
+    The page posts everything here, so a broken manifest, a missing executable and a
+    server that speaks no MCP all come back as a code the UI can show.
+    """
+    if not isinstance(payload, dict):
+        return {"error": "invalid_payload"}
+    action = payload.get("action")
+    if action not in ("list", "add", "update", "remove", "toggle", "probe", "call", "session"):
+        return {"error": "unknown_action"}
+    target = mcpRegistry.manifest_path(path)
+    try:
+        if action == "list":
+            return {"ok": True, **mcp_view(mcpRegistry.load_document(target), target)}
+        if action == "probe":
+            server = mcpRegistry.find_server(mcpRegistry.load_servers(target), payload.get("name"))
+            result = mcpRegistry.probe_cached(server, refresh=payload.get("refresh") is True)
+            return {"ok": result.get("ok") is True, "probe": result}
+        if action == "call":
+            server = mcpRegistry.find_server(mcpRegistry.load_servers(target), payload.get("name"))
+            if not server["enabled"]:
+                # A disabled connector stays disabled: probing it is fine, acting on it is not.
+                return {"ok": False, "error": "server_disabled"}
+            arguments = payload.get("arguments", {})
+            with mcpRegistry.Client(server) as client:
+                client.initialize()
+                result = client.call_tool(payload.get("tool"), arguments)
+            return {"ok": True, "call": result}
+        with mcpRegistry.exclusive(target):
+            document = mcpRegistry.load_document(target)
+            if action == "add":
+                document["servers"] = mcpRegistry.add_server(document["servers"], payload.get("entry"))
+            elif action == "update":
+                document["servers"] = mcpRegistry.update_server(document["servers"], payload.get("name"),
+                                                                payload.get("entry"))
+            elif action == "remove":
+                document["servers"] = mcpRegistry.remove_server(document["servers"], payload.get("name"))
+            elif action == "toggle":
+                document["servers"] = mcpRegistry.set_enabled(document["servers"], payload.get("name"),
+                                                              payload.get("enabled"))
+            else:
+                enabled = payload.get("enabled")
+                if not isinstance(enabled, bool):
+                    raise mcpRegistry.ManifestError("manifest_invalid", "apply_to_sessions")
+                document["apply_to_sessions"] = enabled
+            mcpRegistry.save_document(document, target)
+        return {"ok": True, **mcp_view(document, target)}
+    except mcpRegistry.ManifestError as error:
+        return {"ok": False, "error": error.code, "detail": error.detail}
+    except mcpRegistry.McpError as error:
+        return {"ok": False, "error": error.code, "detail": error.detail}
+    except (OSError, ValueError):
+        return {"ok": False, "error": "mcp_failed"}
+
 
 class Handler(BaseHTTPRequestHandler):
     # A local client that opens a socket and trickles headers must not hold a thread forever.
@@ -4496,6 +4582,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, "text/html; charset=utf-8", BLACKBOX_PAGE)
         elif path == "/usage":
             self._send(200, "text/html; charset=utf-8", USAGE_PAGE)
+        elif path == "/connectors":
+            self._send(200, "text/html; charset=utf-8", CONNECTORS_PAGE)
         elif path == "/api/config-history":
             if not self._authorized():
                 return self._send(403, "application/json; charset=utf-8", json.dumps({"error": "token_required"}))
@@ -4589,6 +4677,13 @@ class Handler(BaseHTTPRequestHandler):
             except (OSError, ValueError):
                 return self._send(500, "application/json; charset=utf-8", json.dumps({"error": "blackbox_unavailable"}))
             return self._send(200, "application/json; charset=utf-8", json.dumps(status, ensure_ascii=False))
+        elif path == "/api/mcp":
+            # The manifest names local executables and may carry forwarded secrets, so the
+            # list is session data exactly like /api/config.
+            if not self._authorized():
+                return self._send(403, "application/json; charset=utf-8", json.dumps({"error": "token_required"}))
+            return self._send(200, "application/json; charset=utf-8",
+                              json.dumps(mcp_action({"action": "list"}), ensure_ascii=False))
         elif path == "/api/snapshot":
             try:
                 snapshot = cached_snapshot()
@@ -4659,7 +4754,7 @@ class Handler(BaseHTTPRequestHandler):
         if not _host_allowed(self.headers.get("host")):
             return self._send(403, "application/json; charset=utf-8", json.dumps({"error": "host_rejected"}))
         path = self.path.split("?")[0]
-        if path not in ("/api/browser", "/api/config", "/api/config-history-restore", "/api/test", "/api/default-provider", "/api/config-reset", "/api/blackbox", "/api/select-session", "/api/attention", "/api/models-search"):
+        if path not in ("/api/browser", "/api/config", "/api/config-history-restore", "/api/test", "/api/default-provider", "/api/config-reset", "/api/blackbox", "/api/select-session", "/api/attention", "/api/models-search", "/api/mcp"):
             return self._send(404, "application/json; charset=utf-8", json.dumps({"error": "not_found"}))
         if not self._authorized():
             return self._send(403, "application/json; charset=utf-8", json.dumps({"error": "token_required"}))
@@ -4694,6 +4789,16 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/browser":
             result = browser_command(payload)
             return self._send(400 if "error" in result else 200, "application/json; charset=utf-8", json.dumps(result))
+        if path == "/api/mcp":
+            # A probe starts a third-party process, so it has its own tighter budget than
+            # the edits that share the generic POST limit.
+            if payload.get("action") == "probe" and not _rate_ok(
+                    self.client_address[0], limit=MCP_PROBE_LIMIT, state=_MCP_PROBE_RATE):
+                return self._send(429, "application/json; charset=utf-8",
+                                  json.dumps({"error": "rate_limited", "limit_per_minute": MCP_PROBE_LIMIT}))
+            result = mcp_action(payload)
+            return self._send(400 if "error" in result else 200, "application/json; charset=utf-8",
+                              json.dumps(result, ensure_ascii=False))
         if path == "/api/attention":
             action = payload.get("action")
             minutes = payload.get("minutes")
@@ -5160,7 +5265,7 @@ AUTO_UPDATE_LOG = ROOT / ".auto-update.log"
 AUTO_UPDATE_INTERVAL_SECONDS = 60.0
 AUTO_UPDATE_POLL_SECONDS = 5.0
 DASHBOARD_SOURCE_FILES = (Path(__file__).resolve(), ROOT / "browserPresence.js", ROOT / "monitoringPanel.js", ROOT / "startupDiagnostics.py", ROOT / "routeConfig.py", ROOT / "localProcessTree.py",
-                          ROOT / "routeHttp.py", ROOT / "modelQualityProbe.py", ROOT / "routeVersion.py", ROOT / "VERSION",
+                          ROOT / "routeHttp.py", ROOT / "modelQualityProbe.py", ROOT / "routeVersion.py", ROOT / "mcpRegistry.py", ROOT / "VERSION",
                           # The UI is loaded from these files, so editing one has to move the
                           # fingerprint the same way editing this module does.
                           *sorted((ROOT / "dashboard").glob("*.*")))

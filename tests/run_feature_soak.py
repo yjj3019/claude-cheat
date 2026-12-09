@@ -143,7 +143,7 @@ FEATURES = {
     "agent-connectors": {
         "note": "MCP connector manifest, stdio client and the dashboard connector surface",
         "python": [
-            "tests.test_mcp_registry",
+            "tests.test_mcp_registry", "tests.test_mcp_dashboard",
         ],
     },
 }

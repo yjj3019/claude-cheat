@@ -481,7 +481,16 @@ Claude Code 2.1.304 이상에서 플러그인·스킬·MCP·hooks·하위 에이
 
 새 Local 세션에는 실행 당시 작업 디렉터리를 기본 system 지침에 추가해, 자동 압축 후에도 상대 경로의 기본 기준을 명시합니다. 문맥에 등장하는 이력·설정·로그 경로는 이 기준을 바꾸지 않으며, 사용자가 명시한 다른 기준 디렉터리는 해당 요청에 적용합니다. 적용하려면 같은 명령으로 새 Local 세션을 시작하세요. [상대 경로 검증과 범위](docs/LIVE-VALIDATION.ko.md#local-모드-자동-압축-후-상대-경로-기준-개선-2026-10-23)를 참고하세요.
 
-이 세션에서는 네이티브 beta·advisor·thinking을 제한합니다. Safe 모드로 사용자·프로젝트의 hooks·플러그인·skills·subagents·CLAUDE.md 자동 로딩을 생략하고, 빈 strict MCP 설정과 MCP 도구 차단, hooks·자동 메모리·IDE·Chrome·배경 작업 제한을 적용합니다. API 키 helper도 이 실행에서 비활성화합니다. 필요한 프로젝트 지침은 명시적으로 제공하세요. 관리 정책의 hooks·명령 예외는 CLI 정책을 따르며 이번 검증 범위에 포함하지 않았습니다. [공식 CLI 문서](https://code.claude.com/docs/en/cli-reference)를 참고하세요.
+이 세션에서는 네이티브 beta·advisor·thinking을 제한합니다. Safe 모드로 사용자·프로젝트의 hooks·플러그인·skills·subagents·CLAUDE.md 자동 로딩을 생략하고, 빈 strict MCP 설정과 MCP 도구 차단, hooks·자동 메모리·IDE·Chrome·배경 작업 제한을 적용합니다. API 키 helper도 이 실행에서 비활성화합니다. 필요한 프로젝트 지침은 명시적으로 제공하세요. 관리 정책의 hooks·명령 예외는 CLI 정책을 따르며 이번 검증 범위에 포함하지 않았습니다. [공식 CLI 문서](https://code.claude.com/docs/en/cli-reference)를 참고하세요. 대시보드 **커넥터**에서 세션 전달을 켠 경우에만 아래 MCP 예외가 적용됩니다.
+
+### 대시보드 커넥터(MCP)
+
+대시보드의 **커넥터** 화면에서 로컬 MCP 서버를 등록·검사하고, 켠 경우 다음 `-LocalMode` 세션에 그 서버들을 전달합니다. 정의는 저장소 폴더의 `openclaude.mcp.json`(git 무시)에 남고, [예제](openclaude.mcp.example.json)는 모든 커넥터를 꺼 둔 채로 배포됩니다. 서버의 도구 목록과 실제 호출은 화면에서 바로 확인할 수 있습니다.
+
+- 자식 서버에는 `PATH`·`SYSTEMROOT` 같은 런타임 변수만 전달됩니다. 프록시의 제공자 키는 상속되지 않으며, 정의에 `${이름}`으로 적은 변수만 명시적으로 전달됩니다.
+- 화면은 환경 변수 **이름**과 인수 개수만 표시합니다. 값과 인수 원문은 브라우저로 돌려보내지 않으며, 편집 시 비워 둔 인수·환경 변수는 기존 값을 유지합니다.
+- 세션 전달은 기본 **꺼짐**입니다. 켜면 새 `-LocalMode` 세션에서만 생성된 `--mcp-config`를 쓰고 `--disallowedTools mcp__*`를 해제합니다. 실행 파일을 찾지 못하거나 전달할 변수가 없으면 세션은 기존의 MCP 없는 설정으로 시작하고 이유를 한 줄로 출력합니다(`MCP connectors skipped: <코드>`).
+- 커넥터는 사용자가 등록한 로컬 프로그램입니다. 신뢰할 수 있는 서버만 추가하고, 실행 권한·부작용은 해당 프로그램의 책임임을 확인하세요. [보안 경계](docs/MCP-CONNECTORS.ko.md)를 함께 읽어 주세요.
 
 Plan 로그인을 조회하지 않으며 CLI에는 로컬 프록시용 임시 Bearer 토큰만 전달합니다. Local 서버 키는 프록시만 보유합니다. 미지원 기능이나 Local 실패를 Plan으로 전환하지 않고 명시적으로 거절합니다. 프록시의 외부 시도는 한 번이며 CLI 자체 재시도는 별도입니다. CLI의 `system` 역할 컨텍스트 메시지(비어 있지 않은 문자열 또는 text 블록)는 모든 모드에서 역할·내용을 그대로 전달합니다. 도구·thinking 블록이 섞인 system 메시지와 알 수 없는 메시지 필드는 계속 거절합니다.
 
@@ -713,6 +722,8 @@ python tests/bench_dashboard.py            # 10MB 로그 · 2,000개 세션 파�
 | [openrouterAdvisor.py](openrouterAdvisor.py) | Plan 인증 검사·환경 격리·프록시 수명 관리·Local 목록 점검 |
 | [routeConfig.py](routeConfig.py) | 통합 설정 읽기·검증·원자적 저장·백업 |
 | [routeDashboard.py](routeDashboard.py) | 상태 화면·설정·모델 목록·AI 진단 API |
+| [mcpRegistry.py](mcpRegistry.py) | MCP 커넥터 정의·검증·stdio 클라이언트·세션 설정 생성 |
+| [openclaude.mcp.example.json](openclaude.mcp.example.json) | 커넥터 정의 예제(모두 꺼짐, 세션 전달 꺼짐) |
 | [localProcessTree.py](localProcessTree.py) | Windows Local 전용 진입점의 Job 소유권·프로세스 트리 종료 감시 |
 | [claudeRouteProxy.mjs](claudeRouteProxy.mjs) | 모델별 라우팅·응답 검증·재시도·fallback·복구 |
 | [openclaude.config.example.yaml](openclaude.config.example.yaml) | 키가 없는 통합 설정 예제 (OpenRouter·Local) |
@@ -726,7 +737,8 @@ python tests/bench_dashboard.py            # 10MB 로그 · 2,000개 세션 파�
 | [tests/test_local_lifecycle.py](tests/test_local_lifecycle.py) | Windows 합성 CLI·실행기 강제 종료 후 프록시·연결 정리 검사 |
 | [docs/HISTORY.ko.md](docs/HISTORY.ko.md) | 이전 구현·진단 기록; 현재 정책과 구분 |
 | [docs/DASHBOARD-MONITORING-AUDIT.ko.md](docs/DASHBOARD-MONITORING-AUDIT.ko.md) | 모니터링 정밀 감사와 반영 상태(P0/P1) |
-| [docs/DASHBOARD-MENU-AUDIT.ko.md](docs/DASHBOARD-MENU-AUDIT.ko.md) | 네 메뉴의 구조·완성도·문구 정확성 감사 |
+| [docs/DASHBOARD-MENU-AUDIT.ko.md](docs/DASHBOARD-MENU-AUDIT.ko.md) | 감사 당시 네 메뉴의 구조·완성도·문구 정확성 |
+| [docs/MCP-CONNECTORS.ko.md](docs/MCP-CONNECTORS.ko.md) | MCP 커넥터 사용법·보안 경계·외부 저장소 평가 |
 | [docs/CLAUDE-CODE-COMPATIBILITY.ko.md](docs/CLAUDE-CODE-COMPATIBILITY.ko.md) | Claude Code 버전 기준선과 릴리스 체크리스트 |
 
 `openrouterAdvisor.py`라는 이름은 이전 구현에서 유지한 이름입니다. 이 실행기는 별도 MCP 상담 도구가 아니라 라우팅 세션을 관리하며, 지원되는 원본 Sonnet 실행에서 Claude Code의 네이티브 Advisor 옵션을 전달합니다. 개인 진단 스크립트·로그인 파일·실제 API 키·개인 설정은 배포하지 않습니다.
