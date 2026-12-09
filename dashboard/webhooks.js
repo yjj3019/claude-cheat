@@ -4,6 +4,7 @@
 // shown once as [redacted]; the receiver is the only place that ever reads it.
 const WEBHOOK_TEXT = {
   webhook_disabled: '수신기가 꺼져 있습니다',
+  webhook_hook_disabled: '중지된 훅입니다',
   webhook_unknown_hook: '등록되지 않은 훅입니다',
   webhook_unauthorized: '서명이 맞지 않습니다',
   webhook_stale: '서명 시각이 허용 범위를 벗어났습니다',
@@ -99,10 +100,18 @@ function renderWebhookGate(data) {
 
 function webhookRow(row) {
   const id = String(row.id || '');
+  const enabled = row.enabled !== false;
   const counters = `수락 ${Number(row.accepted) || 0} · 거절 ${Number(row.refused) || 0}`;
   const count = Number(row.max_requests_per_minute) || 0;
+  const state = enabled
+    ? '<span class="pill pill-ok">사용 중</span>'
+    : '<span class="pill pill-mute">중지됨</span>';
+  const toggle = enabled
+    ? `<button class="btn btn-sm btn-ghost" type="button" onclick="toggleWebhookHook('${esc(id)}', false)">중지</button>`
+    : `<button class="btn btn-sm btn-ghost" type="button" onclick="toggleWebhookHook('${esc(id)}', true)">사용</button>`;
   return `<article class="connector" data-webhook-id="${esc(id)}">
     <header class="connector-h"><div><h3>${esc(id)}</h3>
+      ${state}
       <span class="pill pill-mute">분당 ${esc(count)}회</span>
       <span class="pill pill-mute">${esc(row.trigger || '트리거 없음')}</span></div></header>
     <div class="connector-meta">
@@ -114,6 +123,7 @@ function webhookRow(row) {
       ${kv('누적', esc(counters))}
     </div>
     <div class="connector-actions">
+      ${toggle}
       <button class="btn btn-sm btn-ghost" type="button" onclick="removeWebhookHook('${esc(id)}')">삭제</button>
     </div>
   </article>`;
@@ -177,6 +187,20 @@ async function addWebhookHook() {
   });
   renderWebhooks(data);
   webhookStatus('webhook-add-status', '훅을 추가했습니다. 비밀 값은 다시 표시되지 않습니다.');
+  return data;
+}
+
+async function toggleWebhookHook(id, enabled) {
+  webhookStatus('webhook-list-status', enabled ? '사용으로 바꾸는 중…' : '중지하는 중…');
+  const data = await webhookRequest({action: 'update', id,
+    entry: {enabled: Boolean(enabled)}});
+  if (data.error) {
+    webhookStatus('webhook-list-status', webhookError(data), true);
+    return data;
+  }
+  renderWebhooks(data);
+  webhookStatus('webhook-list-status',
+    enabled ? '훅을 사용하도록 설정했습니다.' : '훅을 중지했습니다.');
   return data;
 }
 

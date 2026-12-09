@@ -6,7 +6,8 @@ question: a CI job, a chat message, or a cron on another machine just said *run 
 It is the receiving half of that bridge and nothing more:
 
 * A local manifest (``openclaude.webhooks.json``) lists the hooks. Each hook carries a
-  shared secret, the trigger name it feeds, the task text to queue, and its own rate limit.
+  shared secret, the trigger name it feeds, the task text to queue, its own rate limit, and
+  an ``enabled`` switch so one noisy hook can be stopped without touching the receiver.
   A hook may also carry a ``template`` that names a scalar from the JSON body, so an event
   can say *which* pull request to review instead of always queueing the same sentence.
 * A request is authenticated with an HMAC-SHA256 over the **raw body** and, when the
@@ -77,7 +78,7 @@ HEX64 = re.compile(r"^[0-9a-fA-F]{64}$")
 TIMESTAMP_PART = re.compile(r"(?:^|[,;])\s*(?:t|timestamp|ts)\s*=", re.IGNORECASE)
 
 HOOK_KEYS = frozenset({"id", "secret", "trigger", "task", "template",
-                       "max_requests_per_minute", "created_at"})
+                       "max_requests_per_minute", "created_at", "enabled"})
 DOCUMENT_KEYS = frozenset({"version", "enabled", "hooks"})
 
 SIGNATURE_HEADER = "x-openclaude-signature"
@@ -87,9 +88,10 @@ SIGNATURE_HEADERS = (SIGNATURE_HEADER, "x-hub-signature-256", "x-webhook-signatu
 TIMESTAMP_HEADERS = (TIMESTAMP_HEADER, "x-webhook-timestamp")
 
 REFUSAL_CODES = frozenset({
-    "webhook_disabled", "webhook_unknown_hook", "webhook_unauthorized", "webhook_too_large",
-    "webhook_rate_limited", "webhook_stale", "webhook_invalid", "manifest_missing",
-    "manifest_invalid", "manifest_too_large", "storage_unavailable",
+    "webhook_disabled", "webhook_hook_disabled", "webhook_unknown_hook",
+    "webhook_unauthorized", "webhook_too_large", "webhook_rate_limited", "webhook_stale",
+    "webhook_invalid", "manifest_missing", "manifest_invalid", "manifest_too_large",
+    "storage_unavailable",
 })
 
 
@@ -407,6 +409,9 @@ def normalize_hook(raw, *, label="hook", now=None):
     for name in _placeholders(template):
         if not _placeholder_ok(name):
             raise WebhookError("manifest_invalid", f"{label}.template_placeholder")
+    enabled = raw.get("enabled", True)
+    if not isinstance(enabled, bool):
+        raise WebhookError("manifest_invalid", f"{label}.enabled")
     per_minute = raw.get("max_requests_per_minute", DEFAULT_REQUESTS_PER_MINUTE)
     if isinstance(per_minute, bool) or not isinstance(per_minute, int):
         raise WebhookError("manifest_invalid", f"{label}.max_requests_per_minute")
@@ -425,8 +430,8 @@ def normalize_hook(raw, *, label="hook", now=None):
         except (TypeError, ValueError):
             raise WebhookError("manifest_invalid", f"{label}.created_at") from None
     return {"id": hook_id, "secret": secret, "trigger": trigger, "task": task,
-            "template": template, "max_requests_per_minute": per_minute,
-            "created_at": created_at}
+            "template": template, "enabled": enabled,
+            "max_requests_per_minute": per_minute, "created_at": created_at}
 
 
 def normalize_hooks(raw_hooks):
@@ -514,6 +519,7 @@ def _view(hook):
     """The only shape a read path may return: the secret is a fixed placeholder."""
     return {"id": hook["id"], "secret": REDACTED, "trigger": hook["trigger"],
             "task": hook["task"], "template": hook.get("template") or "",
+            "enabled": bool(hook.get("enabled", True)),
             "max_requests_per_minute": hook["max_requests_per_minute"],
             "created_at": hook["created_at"]}
 
@@ -788,10 +794,10 @@ def _task_entry(hook, moment, stamp, body):
 def accept(hook_id, raw_body, headers, *, path=None, inbox=None, now=None):
     """Authenticate one request and queue its task; refusals come back as values.
 
-    Order matters and is deliberate: the hook must exist and the receiver must be enabled
-    *before* the body or the signature is looked at, so a disabled receiver does not even
-    run HMAC. The payload cap comes next, then the hook's sliding minute, then the
-    signature, and only then the one inbox append.
+    Order matters and is deliberate: the receiver must be enabled, the hook must exist and
+    that hook must be enabled *before* the body or the signature is looked at, so a disabled
+    hook neither runs HMAC nor consumes its sliding minute. The payload cap comes next, then
+    the hook's sliding minute, then the signature, and only then the one inbox append.
     """
     moment = _local(now)
     stamp = _stamp(moment)
@@ -809,6 +815,10 @@ def accept(hook_id, raw_body, headers, *, path=None, inbox=None, now=None):
     if hook is None:
         return _refused("webhook_unknown_hook", moment)
     hook_ids = [item["id"] for item in document["hooks"]]
+    if not hook.get("enabled", True):
+        _note_safely(hook["id"], accepted=False, code="webhook_hook_disabled", stamp=stamp,
+                     path=path, hook_ids=hook_ids)
+        return _refused("webhook_hook_disabled", moment)
 
     body = _body_bytes(raw_body)
     if body is None:

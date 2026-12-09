@@ -161,6 +161,29 @@ class WebhookActionTest(unittest.TestCase):
                                       "entry": {"task": "gone"}})
         self.assertEqual("hook_not_found", missing_update["error"])
 
+    def test_a_hook_can_be_disabled_and_enabled_through_the_update_action(self):
+        self.add()
+        off = self.action({"action": "update", "id": "ci-failure",
+                           "entry": {"enabled": False}})
+        self.assertNotIn("error", off, off)
+        self.assertTrue(off["enabled"], "the document switch must not change")
+        self.assertFalse(off["hooks"][0]["enabled"])
+        stored = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertFalse(stored["hooks"][0]["enabled"])
+
+        refused = self.accept()
+        self.assertEqual("webhook_hook_disabled", refused["code"])
+        self.assertNotIn(SECRET, json.dumps(refused))
+        self.assertFalse(self.inbox.exists())
+        # A disabled hook does not consume its minute, so the first call after re-enabling
+        # works even with the smallest limit.
+        self.assertTrue(self.action({"action": "update", "id": "ci-failure",
+                                     "entry": {"max_requests_per_minute": 1}})["ok"])
+        on = self.action({"action": "update", "id": "ci-failure",
+                          "entry": {"enabled": True}})
+        self.assertTrue(on["hooks"][0]["enabled"])
+        self.assertTrue(self.accept()["ok"])
+
     def test_a_duplicate_hook_id_is_refused_and_keeps_one_hook(self):
         self.add()
         duplicate = self.action({"action": "add", "entry": hook()})
@@ -256,6 +279,15 @@ class WebhookPageTest(unittest.TestCase):
         script = dash.JS_WEBHOOKS
         self.assertIn("webhook-template", script)
         self.assertIn("template", script)
+
+    def test_the_page_can_toggle_one_hook(self):
+        script = dash.JS_WEBHOOKS
+        self.assertIn("toggleWebhookHook", script)
+        self.assertIn("사용 중", script)
+        self.assertIn("중지됨", script)
+        self.assertIn("webhook_hook_disabled", script)
+        self.assertIn("action: 'update'", script)
+        self.assertIn("entry: {enabled", script)
 
     def test_the_page_posts_only_to_the_webhook_api(self):
         script = dash.JS_WEBHOOKS
@@ -438,6 +470,28 @@ class WebhookHTTPTest(unittest.TestCase):
         self.assertEqual(404, status, raw)
         self.assertEqual("webhook_unknown_hook", json.loads(raw)["code"])
         self.assertFalse(self.inbox.exists())
+
+    def test_a_disabled_hook_is_404_before_the_signature_is_checked(self):
+        self.install()
+        status, raw, _ = self.post_json({"action": "update", "id": "ci-failure",
+                                         "entry": {"enabled": False}})
+        self.assertEqual(200, status, raw)
+        self.assertFalse(json.loads(raw)["hooks"][0]["enabled"])
+        self.assertTrue(json.loads(raw)["enabled"], "the receiver stays on")
+
+        status, raw, _ = self.post_hook("ci-failure", headers={
+            registry.SIGNATURE_HEADER: sign(OTHER_SECRET)})
+        self.assertEqual(404, status, raw)
+        self.assertEqual("webhook_hook_disabled", json.loads(raw)["code"])
+        self.assertFalse(self.inbox.exists())
+
+        status, raw, _ = self.post_json({"action": "update", "id": "ci-failure",
+                                         "entry": {"enabled": True}})
+        self.assertEqual(200, status, raw)
+        status, raw, _ = self.post_hook("ci-failure")
+        self.assertEqual(202, status, raw)
+        self.assertTrue(json.loads(raw)["ok"])
+        self.assertEqual(1, len(scheduler.read_inbox(self.inbox)))
 
     def test_a_signed_request_queues_the_task(self):
         self.install()

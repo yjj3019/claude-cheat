@@ -143,6 +143,27 @@ class ManifestTest(WebhookTestCase):
             registry.add_hook(hook(), path=self.path, now=NOW)
         self.assertEqual(caught.exception.code, "hook_exists")
 
+    def test_a_hook_is_enabled_by_default_and_the_flag_must_be_boolean(self):
+        added = registry.add_hook(hook(), path=self.path, now=NOW)
+        self.assertTrue(added["enabled"])
+        self.assertTrue(registry.get_hook("ci-failure", path=self.path)["enabled"])
+        stored = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertTrue(stored["hooks"][0]["enabled"])
+        for value in ("yes", 0, 1, None):
+            with self.subTest(value=value):
+                with self.assertRaises(registry.WebhookError) as caught:
+                    registry.normalize_hook(hook(enabled=value), label="hooks[0]", now=NOW)
+                self.assertEqual("manifest_invalid", caught.exception.code)
+                self.assertEqual("hooks[0].enabled", caught.exception.detail)
+
+    def test_an_older_manifest_without_the_flag_reads_as_enabled(self):
+        self.write_manifest({"version": 1, "enabled": True, "hooks": [hook()]})
+        stored = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertNotIn("enabled", stored["hooks"][0])
+        view = registry.list_view(path=self.path)
+        self.assertTrue(view[0]["enabled"])
+        self.assertTrue(self.accept()["ok"])
+
     def test_rate_limit_bounds_and_defaults_are_validated(self):
         for value in (0, registry.MAX_REQUESTS_PER_MINUTE + 1, True, "10"):
             with self.subTest(value=value):
@@ -171,6 +192,25 @@ class VerificationTest(WebhookTestCase):
         self.assertEqual(result["code"], "webhook_disabled")
         self.assertFalse(self.inbox.exists())
         self.assertFalse(registry.state_path(self.path).exists())
+
+    def test_a_disabled_hook_refuses_before_body_cap_window_and_signature(self):
+        self.add(hook(enabled=False, max_requests_per_minute=1))
+        oversized = b"x" * (registry.MAX_BODY_BYTES + 1)
+        for _ in range(3):
+            result = registry.accept("ci-failure", oversized, {}, path=self.path,
+                                     inbox=self.inbox, now=NOW)
+            self.assertEqual((False, "webhook_hook_disabled"),
+                             (result["ok"], result["code"]))
+        self.assertFalse(self.inbox.exists())
+        state = json.loads(registry.state_path(self.path).read_text(encoding="utf-8"))
+        row = state["hooks"]["ci-failure"]
+        self.assertEqual([], row["recent"], "a disabled hook must not consume its window")
+        self.assertEqual(3, row["refused"])
+        self.assertEqual("webhook_hook_disabled", row["last_refused_code"])
+
+        registry.update_hook("ci-failure", {"enabled": True}, path=self.path, now=NOW)
+        result = self.accept()
+        self.assertTrue(result["ok"], "the first call after re-enabling must fit the window")
 
     def test_an_unknown_hook_is_refused(self):
         self.add()
@@ -371,6 +411,32 @@ class EditTest(WebhookTestCase):
         self.assertTrue(self.accept()["ok"], "the original secret must still verify")
         self.assertEqual(scheduler.read_inbox(self.inbox)[-1]["prompt"], "New task text.")
         self.assertEqual(registry.status(path=self.path, now=NOW)["hooks"][0]["accepted"], 2)
+
+    def test_update_toggles_one_hook_and_every_read_path_reports_it(self):
+        self.add()
+        updated = registry.update_hook("ci-failure", {"enabled": False}, path=self.path)
+        self.assertFalse(updated["enabled"])
+        self.assertFalse(registry.get_hook("ci-failure", path=self.path)["enabled"])
+        self.assertFalse(registry.list_view(path=self.path)[0]["enabled"])
+        self.assertFalse(registry.status(path=self.path, now=NOW)["hooks"][0]["enabled"])
+        stored = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertTrue(stored["enabled"], "the document switch must stay on")
+        self.assertFalse(stored["hooks"][0]["enabled"])
+
+        self.assertEqual("webhook_hook_disabled", self.accept()["code"])
+        self.assertFalse(self.inbox.exists())
+
+        restored = registry.update_hook("ci-failure", {"enabled": True}, path=self.path)
+        self.assertTrue(restored["enabled"])
+        self.assertTrue(self.accept()["ok"])
+
+    def test_update_refuses_a_non_boolean_enabled_flag(self):
+        self.add()
+        with self.assertRaises(registry.WebhookError) as caught:
+            registry.update_hook("ci-failure", {"enabled": "no"}, path=self.path)
+        self.assertEqual("manifest_invalid", caught.exception.code)
+        self.assertEqual("ci-failure.enabled", caught.exception.detail)
+        self.assertTrue(registry.get_hook("ci-failure", path=self.path)["enabled"])
 
     def test_update_refuses_an_unknown_key(self):
         self.add()
