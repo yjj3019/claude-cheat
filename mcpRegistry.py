@@ -32,8 +32,8 @@ import threading
 import time
 from pathlib import Path
 
-import atomicReplace
 import localProcessTree
+import manifestStore
 
 ROOT = Path(__file__).resolve().parent
 MANIFEST_NAME = "openclaude.mcp.json"
@@ -188,21 +188,10 @@ def normalize_servers(raw_servers):
 
 def load_document(path=None):
     """The whole manifest, including the session opt-in; a missing file is empty."""
-    target = manifest_path(path)
-    try:
-        raw = target.read_bytes()
-    except FileNotFoundError:
+    document = manifestStore.read_json(manifest_path(path), limit=MAX_MANIFEST_BYTES,
+                                       error=ManifestError)
+    if document is None:
         return {"version": MANIFEST_VERSION, "apply_to_sessions": False, "servers": []}
-    except OSError:
-        raise ManifestError("manifest_unreadable") from None
-    if len(raw) > MAX_MANIFEST_BYTES:
-        raise ManifestError("manifest_too_large")
-    try:
-        document = json.loads(raw.decode("utf-8-sig"))
-    except (UnicodeDecodeError, ValueError):
-        raise ManifestError("manifest_invalid", "json") from None
-    if not isinstance(document, dict):
-        raise ManifestError("manifest_invalid", "root")
     unknown = set(document) - {"version", "apply_to_sessions", "servers"}
     if unknown:
         raise ManifestError("manifest_invalid", f"{sorted(unknown)[0]}_unknown")
@@ -231,23 +220,8 @@ def dump_document(document):
 
 
 def _write_text(target, text, *, mode=0o600):
-    """Write one text file atomically with unique temporary names per writer."""
-    target = Path(target)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_name(f"{target.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
-    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
-            stream.write(text)
-            stream.flush()
-            os.fsync(stream.fileno())
-        atomicReplace.replace(temporary, target)
-    finally:
-        try:
-            temporary.unlink()
-        except OSError:
-            pass
-    return target
+    """Write one text file atomically; the retrying replace lives in manifestStore."""
+    return manifestStore.write_text(target, text, mode=mode)
 
 
 def save_document(document, path=None):
@@ -262,66 +236,8 @@ def save_servers(servers, path=None):
 
 
 def exclusive(path=None):
-    """Serialise read-modify-write cycles across dashboard processes.
-
-    Two dashboards on different ports can edit connectors at once. Without the lock the
-    later save replaces the earlier one and a server silently disappears.
-    """
-    target = manifest_path(path)
-    lock_path = target.with_name("." + target.name + ".lock")
-    return _FileLock(lock_path)
-
-
-class _FileLock:
-    def __init__(self, path, timeout=10.0):
-        self.path, self.timeout, self._handle, self._acquired = Path(path), timeout, None, False
-
-    def __enter__(self):
-        try:
-            self._handle = open(self.path, "a+b")
-        except OSError:
-            raise ManifestError("manifest_busy") from None
-        try:
-            if os.name == "nt":
-                import msvcrt
-                self._handle.seek(0, os.SEEK_END)
-                if self._handle.tell() == 0:
-                    self._handle.write(b"\0")
-                    self._handle.flush()
-                deadline = time.monotonic() + self.timeout
-                while True:
-                    try:
-                        self._handle.seek(0)
-                        msvcrt.locking(self._handle.fileno(), msvcrt.LK_NBLCK, 1)
-                        self._acquired = True
-                        return self
-                    except OSError:
-                        if time.monotonic() >= deadline:
-                            raise ManifestError("manifest_busy") from None
-                        time.sleep(0.02)
-            import fcntl
-            fcntl.flock(self._handle.fileno(), fcntl.LOCK_EX)
-            self._acquired = True
-            return self
-        except BaseException:
-            self._handle.close()
-            raise
-
-    def __exit__(self, *exc_info):
-        try:
-            if self._acquired:
-                if os.name == "nt":
-                    import msvcrt
-                    self._handle.seek(0)
-                    msvcrt.locking(self._handle.fileno(), msvcrt.LK_UNLCK, 1)
-                else:
-                    import fcntl
-                    fcntl.flock(self._handle.fileno(), fcntl.LOCK_UN)
-        except OSError:
-            pass
-        finally:
-            self._handle.close()
-        return False
+    """Serialise read-modify-write cycles across dashboard processes."""
+    return manifestStore.lock(manifest_path(path), error=ManifestError)
 
 
 # ---------------------------------------------------------------------------
