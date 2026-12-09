@@ -18,9 +18,9 @@
 | --- | --- | --- | --- | --- |
 | `openclaude` (Twigpine) | TypeScript/Bun 에이전트 런타임 | 스킬 로딩 규칙이 직접 해당 | 핵심 모듈 정독 | **적용** |
 | `skill-myway` | `SKILL.md` 팩과 검증 도구 | 스킬 형식·검증 규율 | 주장별 검증 완료 | **적용** |
-| `AI-Harness` | 에이전트 검증 하네스 + `toolbroker` | 실행 원장·승인·감사 | 주장별 검증 완료 | **부분 적용 / 다음 단계** |
-| `open-webui` | FastAPI 기반 채팅 서비스 | 자동화(트리거) 데이터 모델 | 진입점·모델 확인 | **다음 단계 참조** |
-| `n8n` | 워크플로 자동화 엔진 | webhook·사람 대기(HITL) 의미론 | 디렉터리·파일 단위 확인 | **다음 단계 참조** |
+| `AI-Harness` | 에이전트 검증 하네스 + `toolbroker` | 실행 원장·승인·감사 | 주장별 검증 완료 | **적용**(원장·승인) |
+| `open-webui` | FastAPI 기반 채팅 서비스 | 자동화(트리거) 데이터 모델 | 진입점·모델 확인 | **적용**(트리거) |
+| `n8n` | 워크플로 자동화 엔진 | webhook·사람 대기(HITL) 의미론 | 디렉터리·파일 단위 확인 | **부분 적용**(webhook) |
 | `claude-code-local` | MLX 로컬 추론 서버 + 실행 키트 | 겹치지 않음(모델 서버 계층) | 진입점·크기 확인 | 참고만 |
 | `dsh-tui` | DSH용 터미널 UI 번들 | 겹치지 않음(렌더링 계층) | 구조 확인 | 참고만 |
 
@@ -153,15 +153,15 @@ README의 "keep going"은 사용 한도에 걸렸을 때 로컬 모델로 이어
 
 ## 3. 이번에 구현한 것
 
-### 3.1 MCP 커넥터 (PR #24, `main`에 병합)
+### 3.1 MCP 커넥터 (PR #24)
 
 `mcpRegistry.py`(신규) + 대시보드 `/connectors` + `-LocalMode` 세션 전달(기본 꺼짐).
 근거는 2.3절의 "도구는 열거 가능해야 한다"와, 이 저장소가 모든 세션에
 `--mcp-config {"mcpServers":{}}`를 넘겨 **설치한 커넥터가 보이지 않던** 상태였기 때문입니다.
 
-### 3.2 스킬 (이번 PR)
+### 3.2 스킬 (PR #25)
 
-`skillRegistry.py`(신규) + `manifestStore.py`(두 레지스트리 공용 JSON 쓰기·잠금) +
+`skillRegistry.py`(신규) + `manifestStore.py`(레지스트리 공용 JSON 쓰기·잠금) +
 대시보드 `/skills` + `-LocalMode` 세션 색인 전달(기본 꺼짐, 상한 있음).
 
 - 검색 경로·우선순위·가려짐: 2.1절 규칙.
@@ -169,13 +169,47 @@ README의 "keep going"은 사용 한도에 걸렸을 때 로컬 모델로 이어
 - 잘못된 파일은 그 항목만 오류로: 2.2절 검증 규율.
 - 프롬프트 삽입 전 최소 방어: 2.3절 감사 원칙의 축소판.
 
+### 3.3 트리거 + 실행 원장 (PR #26)
+
+`triggerRegistry.py` + `runLedger.py` + `scheduler.py` + 대시보드 `/triggers`.
+
+- `next_slot`·`slot_id`: 2.4절 데이터 모델(정의/발화 분리).
+- 슬롯 선점·펜스·`UNKNOWN`·사람 확인: 2.3절 `toolbroker`의 원장·승인 개념.
+- 놓친 슬롯은 최근 1개만, `UNKNOWN`은 자동 재시도 금지: 2.5절 재시도 의미론의 축소판.
+
+### 3.4 무인 실행 (PR #27)
+
+`autopilot.py` + 대시보드 `/autopilot`. 정책 파일과 환경 변수 **두 문**이 모두 열려야 하고,
+예산은 SQLite 행으로 세며, 승인은 1회용·만료입니다. 2.3절의 "실행 전 승인 + 기록"을
+대기열 실행에 그대로 적용한 형태입니다.
+
+### 3.5 외부 이벤트 수신 (PR #28)
+
+`webhookRegistry.py` + `POST /hooks/<id>` + 대시보드 `/webhooks`. 2.5절 n8n의 webhook 수신을
+HMAC 서명·재생 창·훅별 분당 창으로 축소해 옮겼습니다. 수락된 이벤트는 기존 대기열에
+들어가므로 전달·실행 경로가 하나로 유지됩니다.
+
+### 3.6 자동 틱 (PR #29)
+
+`watchdog.py` + `/triggers`의 "자동 틱" 배너. 대시보드가 떠 있는 동안 `--watchdog-seconds`
+(기본 60초)마다 `scheduler.tick` → 대기열 → 오토파일럿 `plan`/`run_task`를 돕니다. 3.3~3.5에서
+만든 발화·실행 경로를 사람이 버튼을 누르지 않아도 돌게 만드는 마지막 연결입니다.
+
+- 시작 직후 즉시 1회 틱하고 `Event.wait`로 간격을 기다리므로 `stop()`이 즉시 깨어납니다.
+- 틱이 예외로 죽어도 스레드는 다음 간격에 계속 돌고, `last_error`에는 코드와 예외 클래스
+  이름만 남깁니다(프롬프트·출력·비밀 값 없음).
+- 거절은 뒤집지 않습니다. 실행 여부는 여전히 오토파일럿의 두 문·예산·승인이 결정합니다.
+- `stop()`이 시간 안에 끝나지 않아도 등록은 해제합니다. 등록을 남기면 이후 `start`가 모두
+  `already_failed`로 거절되어 "아무것도 발화하지 않는 대시보드"가 조용히 됩니다.
+
 ## 4. 다음 순서 (구현 예정)
 
-1. **트리거 + 실행 원장**: `next_run_at`(2.4절) + `IN_FLIGHT`/`UNKNOWN`/`reconcile`(2.3절) +
-   대기 상태 노출(2.5절). 예약 실행을 켜려면 이 세 가지가 먼저입니다.
+1. **독립 워치독 프로세스**: 대시보드를 열지 않아도 틱이 도는 모드. 지금 자동 틱은 대시보드
+   프로세스가 살아 있는 동안만 돕니다.
 2. **스킬 인젝션 감사**: 2.3절 `REJECT` 패턴 목록을 `skillRegistry` 검증에 추가.
 3. **스킬 사용 증거**: 2.2절 `activation_check`처럼 "제공한 스킬 중 무엇이 실제로 읽혔는지"를
    이벤트에서 확인해 대시보드에 표시.
+4. **webhook 본문 템플릿 + HITL**: 2.5절의 "사람 대기"를 이벤트 기반으로 확장.
 
 ## 5. 검증
 
@@ -185,9 +219,12 @@ node tests/run_node_tests.mjs
 python tests/run_feature_soak.py --check
 ```
 
-스킬 표면은 `tests/test_skill_registry.py`, `tests/test_skill_dashboard.py`,
-`tests/test_local_config.py::SessionSkillsTest`가 고정합니다. 커넥터 표면은
-`tests/test_mcp_registry.py`, `tests/test_mcp_dashboard.py`입니다.
+표면별 고정 파일: 커넥터 `tests/test_mcp_registry.py`·`test_mcp_dashboard.py`, 스킬
+`test_skill_registry.py`·`test_skill_dashboard.py`·`test_local_config.py::SessionSkillsTest`,
+트리거 `test_trigger_schedule.py`·`test_run_ledger.py`·`test_scheduler.py`·`test_trigger_dashboard.py`,
+오토파일럿 `test_autopilot.py`·`test_autopilot_dashboard.py`,
+웹훅 `test_webhook_registry.py`·`test_webhook_dashboard.py`,
+자동 틱 `test_watchdog.py`·`test_watchdog_dashboard.py`.
 
 ## 6. 참고 링크
 

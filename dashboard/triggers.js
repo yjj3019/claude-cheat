@@ -73,6 +73,33 @@ function triggerCard(trigger) {
   </article>`;
 }
 
+// The watchdog is the process that turns a schedule into a fire. A page that only showed
+// the next slot could not tell "nothing is due" from "nothing is ticking", so the loop's
+// own counters are drawn here.
+function renderWatchdog(state) {
+  const pill = document.getElementById('trigger-watchdog-pill');
+  const text = document.getElementById('trigger-watchdog-text');
+  const seconds = Number(state && state.interval_seconds);
+  const running = Boolean(state && state.running === true);
+  if (pill) {
+    pill.className = 'pill ' + (state && state.last_error ? 'pill-bad' : running ? 'pill-ok' : 'pill-mute');
+    pill.textContent = running ? seconds + '초마다' : '꺼짐';
+  }
+  if (!text) return;
+  if (!state) {
+    text.textContent = '이 대시보드에서는 자동 틱이 시작되지 않았습니다.';
+    return;
+  }
+  const parts = [];
+  if (state.last_tick_at) parts.push('마지막 틱 ' + new Date(state.last_tick_at).toLocaleTimeString());
+  parts.push('틱 ' + (Number(state.ticks) || 0) + '회 · 발화 ' + (Number(state.fired) || 0)
+    + ' · 실행 ' + (Number(state.executed) || 0) + ' · 거절 ' + (Number(state.refused) || 0));
+  if (state.last_error) parts.push('오류 ' + state.last_error);
+  text.textContent = running
+    ? parts.join(' · ')
+    : '자동 틱이 멈춰 있습니다. 대시보드를 --watchdog-seconds 60 으로 다시 시작하세요.';
+}
+
 function renderTriggers(data) {
   TRIGGERS = Array.isArray(data && data.triggers) ? data.triggers : [];
   const counts = (data && data.counts) || {};
@@ -81,6 +108,7 @@ function renderTriggers(data) {
     : '등록된 트리거가 없습니다. 아래에서 추가하세요.');
   const list = document.getElementById('triggers-list');
   if (list) list.innerHTML = TRIGGERS.map(triggerCard).join('');
+  renderWatchdog(data && data.watchdog);
   renderInbox(data);
   renderRuns(data);
 }

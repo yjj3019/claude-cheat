@@ -3,6 +3,11 @@
   <p class="sub">사람이 없을 때 실행될 작업을 예약하고, 다음 세션이 받을 대기열을 확인합니다.</p></div></header>
   <div class="card-b">
     <p class="hint">예약은 <code>openclaude.triggers.json</code>에 저장되고, 발화 기록은 SQLite 원장에 남습니다. 틱은 슬롯을 <strong>한 번만</strong> 선점하며, 지난 슬롯이 여러 개면 가장 최근 것 하나만 처리합니다.</p>
+    <div class="connector" id="trigger-watchdog" role="status" aria-live="polite">
+      <header class="connector-h"><h3>자동 틱</h3>
+        <span class="pill pill-mute" id="trigger-watchdog-pill">확인 중…</span></header>
+      <p class="hint" id="trigger-watchdog-text">불러오는 중…</p>
+    </div>
     <div class="connector-actions">
       <button class="btn btn-sm" type="button" onclick="tickTriggers()">지금 틱 실행</button>
       <button class="btn btn-sm btn-ghost" type="button" onclick="loadTriggers(true)">다시 불러오기</button>
