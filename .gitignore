@@ -53,6 +53,14 @@ openclaude.triggers.json.*.tmp
 openclaude.skills.json
 .openclaude.skills.json.lock
 openclaude.skills.json.*.tmp
+# The autopilot policy decides whether a queued trigger may run unattended,
+# and the approval list names the tasks a human already released.
+openclaude.autopilot.json
+.openclaude.autopilot.json.lock
+openclaude.autopilot.json.*.tmp
+.openclaude-autopilot-approvals.json
+..openclaude-autopilot-approvals.json.lock
+.openclaude-autopilot-approvals.json.*.tmp
 .dashboard.session
 .dashboard-attention.json
 .dashboard-attention.json.*.tmp

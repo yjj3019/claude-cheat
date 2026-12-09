@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "enabled": false,
+  "max_runs_per_day": 3,
+  "min_minutes_between_runs": 60,
+  "max_tasks_per_tick": 1,
+  "timeout_seconds": 900,
+  "max_output_chars": 20000,
+  "allowed_triggers": [],
+  "require_approval": true
+}
