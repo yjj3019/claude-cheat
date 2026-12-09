@@ -341,11 +341,16 @@ class VersionModuleTests(unittest.TestCase):
         # never letting the read land: racing a real refresh thread made the test fail
         # whenever the thread won, because a warm cache is no longer a previous check.
         # Freeze the cache too: a refresh thread another test left running would otherwise
-        # overwrite the persisted answer this test just wrote.
+        # overwrite the persisted answer this test just wrote. The checkout cache is pinned
+        # as well, because an earlier test in the same process can leave a reading young
+        # enough to be reused (the TTL outlasts a fast shard), and a reusable reading is not
+        # the pending state this test is about.
         with mock.patch.object(version, "_git", record), \
                 mock.patch.object(version, "_local_signature", return_value=(1, 2)), \
                 mock.patch.object(version, "_refresh_local", lambda: None), \
-                mock.patch.object(version, "_save_update_cache", lambda data: None):
+                mock.patch.object(version, "_save_update_cache", lambda data: None), \
+                mock.patch.object(version, "_LOCAL",
+                                  {"at": 0.0, "signature": None, "data": None, "inflight": False}):
             clock = time.perf_counter()
             report = version.version_report()
             elapsed = time.perf_counter() - clock
