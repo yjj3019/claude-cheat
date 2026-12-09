@@ -5,6 +5,11 @@
     <p class="hint">검색 경로는 <code>.openclaude/skills</code>, <code>.claude/skills</code>이며, 필요하면 <code>OPENCLAUDE_SKILL_PATH</code>로 폴더를 추가할 수 있습니다. 앞 경로가 이깁니다.</p>
     <div class="field"><label><input type="checkbox" id="skills-apply" onchange="setSessionSkills(this.checked)"> 새 세션에 스킬 안내 전달</label>
       <p class="hint">켜면 다음 로컬 세션이 스킬 이름·설명 목록을 받습니다. 본문은 고정한 스킬만 들어가고, 전체 길이는 상한이 있습니다.</p></div>
+    <div class="connector" id="skill-usage" role="status" aria-live="polite">
+      <header class="connector-h"><h3>사용 증거</h3>
+        <span class="pill pill-mute" id="skill-usage-pill">확인 중…</span></header>
+      <p class="hint" id="skill-usage-text">불러오는 중…</p>
+    </div>
     <p class="hint" id="skills-status" role="status" aria-live="polite">불러오는 중…</p>
     <div class="connector-list" id="skills-list"></div>
   </div>

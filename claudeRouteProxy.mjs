@@ -1632,6 +1632,9 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
   instanceId = process.env.ROUTE_INSTANCE_ID,
   instanceMetricsPath = process.env.ROUTE_INSTANCE_METRICS_PATH,
   usageEventsPath = process.env.ROUTE_USAGE_EVENTS_PATH,
+  // Skill usage evidence: which installed skill a session actually read or invoked. Names
+  // only - never a path, a prompt or an output - and bounded, because this rides the request.
+  skillEventsPath = process.env.ROUTE_SKILL_EVENTS_PATH,
   streamPassthrough = process.env.ROUTE_STREAM_PASSTHROUGH,
   // Idle, not total: a client may send for minutes as long as it keeps sending. 0 disables it.
   requestIdleTimeoutMs = Number.isFinite(Number(process.env.ROUTE_REQUEST_IDLE_TIMEOUT_MS))
@@ -1857,6 +1860,73 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
     if (usageQueue.length >= 1024) { usageState.dropped++; return; }
     usageQueue.push(JSON.stringify({ schema_version: 2, instance_id: usageId, event_seq: usageSeq, ...row }) + '\n');
     scheduleUsage();
+  };
+  // Skill evidence: a session that read a SKILL.md, or invoked the Skill tool, leaves that
+  // name in the history it sends with its next request. The scan is bounded and records the
+  // skill name only, so the evidence file cannot become a transcript.
+  const skillState = { enabled: Boolean(usageId && skillEventsPath), written: 0, dropped: 0, errors: 0 };
+  const SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+  const SKILL_EVENT_LIMIT = 8, SKILL_BLOCK_LIMIT = 4000;
+  let skillSeq = 0, skillQueue = [], skillWriting = false, skillScheduled = false;
+  const scheduleSkill = () => {
+    if (!skillScheduled && !skillWriting && skillQueue.length) {
+      skillScheduled = true;
+      setImmediate(() => { skillScheduled = false; flushSkill(); });
+    }
+  };
+  const flushSkill = () => {
+    if (skillWriting || !skillQueue.length || !skillState.enabled) return;
+    const batch = skillQueue.splice(0, 64);
+    skillWriting = true;
+    appendFile(skillEventsPath, batch.join(''), { encoding: 'utf8', mode: 0o600 }, error => {
+      skillWriting = false;
+      if (error) { skillState.errors++; skillState.dropped += batch.length; }
+      else skillState.written += batch.length;
+      scheduleSkill();
+    });
+  };
+  const appendSkill = (name, via) => {
+    if (!skillState.enabled) return;
+    skillSeq++;
+    if (skillQueue.length >= 256) { skillState.dropped++; return; }
+    skillQueue.push(JSON.stringify({ schema_version: 1, instance_id: usageId, event_seq: skillSeq,
+      at: new Date(now()).toISOString(), name, via }) + '\n');
+    scheduleSkill();
+  };
+  // Only two call shapes are evidence: the Skill tool names a skill, and a Read whose file is
+  // a SKILL.md names the folder that holds it. Any other tool call, and any other file, is not.
+  const skillCall = block => {
+    if (block?.type !== 'tool_use' || typeof block.name !== 'string') return null;
+    const input = block.input;
+    if (!input || typeof input !== 'object') return null;
+    if (block.name === 'Skill') {
+      const name = typeof input.skill === 'string' ? input.skill : input.name;
+      return typeof name === 'string' && SKILL_NAME.test(name) ? { name, via: 'skill' } : null;
+    }
+    if (block.name === 'Read') {
+      const target = typeof input.file_path === 'string' ? input.file_path : null;
+      if (!target || !/(?:^|[\\/])SKILL\.md$/i.test(target)) return null;
+      const parts = target.split(/[\\/]/).filter(Boolean);
+      const folder = parts.length > 1 ? parts[parts.length - 2] : '';
+      return SKILL_NAME.test(folder) ? { name: folder, via: 'read' } : null;
+    }
+    return null;
+  };
+  const recordSkillEvidence = body => {
+    if (!skillState.enabled || !Array.isArray(body?.messages)) return;
+    const seen = new Set();
+    let blocks = 0;
+    for (const message of body.messages) {
+      if (!Array.isArray(message?.content)) continue;
+      for (const block of message.content) {
+        if (++blocks > SKILL_BLOCK_LIMIT) return;
+        const found = skillCall(block);
+        if (!found || seen.has(found.name)) continue;
+        seen.add(found.name);
+        appendSkill(found.name, found.via);
+        if (seen.size >= SKILL_EVENT_LIMIT) return;
+      }
+    }
   };
   // Bounded lifetime aggregates for validated, usage-reporting external JSON responses.
   const modelPerformance = Object.fromEntries(['local', 'openrouter', 'cli'].map(name =>
@@ -2302,6 +2372,7 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
       let body;
       try { body = timeSync('body_parse', () => JSON.parse(raw.toString('utf8'))); } catch { return reject(400, 'Invalid JSON'); }
       if (!body || typeof body !== 'object' || Array.isArray(body)) return reject(403, 'Unsupported request fields');
+      recordSkillEvidence(body);
       const model = body.model;
       // Opt-in correlation aid only: this does not identify or reroute a classifier.
       // No request content, tool names, headers, or client identifiers are recorded.

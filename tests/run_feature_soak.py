@@ -147,10 +147,12 @@ FEATURES = {
         ],
     },
     "agent-skills": {
-        "note": "skill discovery, the pin manifest and the dashboard skill surface",
+        "note": "skill discovery, the pin manifest, the injection audit and the evidence surface",
         "python": [
             "tests.test_skill_registry", "tests.test_skill_dashboard",
+            "tests.test_skill_usage",
         ],
+        "node": ["tests/skill_evidence.test.mjs"],
     },
     "agent-triggers": {
         "note": "trigger schedules, the fire ledger, the task inbox and the dashboard surface",
