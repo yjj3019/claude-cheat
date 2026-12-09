@@ -19,6 +19,7 @@ import atomicReplace
 import json
 import os
 import re
+import secrets
 import subprocess
 import threading
 import time
@@ -317,13 +318,22 @@ def _save_update_cache(data: dict) -> None:
     """Persist the last remote answer so a fresh launcher can show it without waiting."""
     if not isinstance(data, dict) or not data.get("state") or data["state"] == "checking":
         return
+    temporary = None
     try:
         payload = {"version": UPDATE_CACHE_VERSION, "saved_at": _iso(_now()), "data": data}
-        temporary = UPDATE_CACHE_FILE.with_suffix(UPDATE_CACHE_FILE.suffix + ".tmp")
+        # A unique temporary: a launcher and a dashboard (or a background refresh) can save
+        # at the same time, and a shared temporary name makes one of them fail to open the
+        # file, which loses that answer silently because this write must never raise.
+        temporary = UPDATE_CACHE_FILE.with_name(
+            f"{UPDATE_CACHE_FILE.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
         temporary.write_text(json.dumps(payload), encoding="utf-8")
         atomicReplace.replace(temporary, UPDATE_CACHE_FILE)
     except OSError:
-        pass
+        if temporary is not None:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def _load_update_cache() -> dict | None:
