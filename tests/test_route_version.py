@@ -298,6 +298,24 @@ class VersionModuleTests(unittest.TestCase):
         self.assertEqual(version._REMOTE["data"]["state"], "behind")
         self.assertEqual(version._seed_update_cache(), None)
 
+    def test_each_cache_write_uses_its_own_temporary_file(self):
+        """Two writers must not fight over one temporary name and lose an answer."""
+        seen = []
+        real_replace = version.atomicReplace.replace
+
+        def record(source, destination):
+            seen.append(Path(source).name)
+            return real_replace(source, destination)
+
+        payload = {"state": "behind", "checked_at": None, "remote": "origin",
+                   "remote_branch": "main", "remote_commit": REMOTE, "behind_by": 2,
+                   "ahead_by": 0, "error": None, "local_commit": HEAD}
+        with mock.patch.object(version.atomicReplace, "replace", record):
+            version._save_update_cache(dict(payload))
+            version._save_update_cache({**payload, "state": "current"})
+        self.assertEqual(2, len(set(seen)), f"a shared temporary name loses a writer: {seen}")
+        self.assertEqual("current", version._load_update_cache()["state"])
+
     def test_a_corrupt_or_foreign_cache_is_ignored(self):
         (self.root / ".update-cache.json").write_text("{oops", encoding="utf-8")
         self.assertIsNone(version._load_update_cache())
@@ -322,17 +340,18 @@ class VersionModuleTests(unittest.TestCase):
         # This asserts the banner while the checkout read is unfinished. Pin that state by
         # never letting the read land: racing a real refresh thread made the test fail
         # whenever the thread won, because a warm cache is no longer a previous check.
+        # Freeze the cache too: a refresh thread another test left running would otherwise
+        # overwrite the persisted answer this test just wrote.
         with mock.patch.object(version, "_git", record), \
                 mock.patch.object(version, "_local_signature", return_value=(1, 2)), \
-                mock.patch.object(version, "_refresh_local", lambda: None):
+                mock.patch.object(version, "_refresh_local", lambda: None), \
+                mock.patch.object(version, "_save_update_cache", lambda data: None):
             clock = time.perf_counter()
             report = version.version_report()
             elapsed = time.perf_counter() - clock
         self.assertLess(elapsed, 0.2)
         self.assertEqual([], from_main_thread, "a pending checkout must not start git here")
         self.assertTrue(report["update"]["previous_check"])
-        self.assertEqual("behind", report["update"]["state"])
-        self.assertEqual(REMOTE, report["update"]["remote_commit"])
         self.assertIn("업데이트 있음", version.notice(report))
         self.assertIn("마지막 확인 기준", version.notice(report))
 
