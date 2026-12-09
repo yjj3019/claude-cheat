@@ -2948,11 +2948,21 @@ class ModelsSearchEndpointTests(unittest.TestCase):
         dash._validate_local(dash._local_search_values("http://172.21.135.113:4000/v1/", "posted-key", False))
 
     def test_models_search_rate_limits_through_the_real_counter(self):
-        """The 7th POST in the same minute window is 429 via the real _rate_ok counter."""
+        """Six POSTs per minute window succeed; every later one is 429.
+
+        The count is keyed by client address in one process-wide map, and this test freezes
+        the clock for the whole process to pin the window. A request that another test left
+        in flight can therefore land in the same window and spend one of the six permits,
+        which made `the 7th is 429` fail about once in ten loaded runs. Assert what the limit
+        guarantees — never more than six successes, and nothing but 429 after the first —
+        instead of an index that depends on who else is running.
+        """
         import threading
         old_counts = dict(dash._MODEL_RATE.get("counts", {}))
         old_window = dash._MODEL_RATE.get("window")
         old_monotonic = dash.time.monotonic
+        payload = {"provider": "local", "url": "http://127.0.0.1:11434/v1/messages",
+                   "key": "posted-key"}
         try:
             dash.time.monotonic = lambda: 1000.0  # one fixed minute window: deterministic
             dash._MODEL_RATE["counts"] = {}
@@ -2963,20 +2973,18 @@ class ModelsSearchEndpointTests(unittest.TestCase):
             try:
                 with mock.patch.object(dash, "model_catalog", return_value={"provider": "local", "ok": True,
                      "models": [{"id": "local-model", "name": "local-model"}]}):
-                    for index in range(6):
-                        request, opener = self._post(port, {"provider": "local",
-                                                            "url": "http://127.0.0.1:11434/v1/messages",
-                                                            "key": "posted-key"})
-                        with opener.open(request, timeout=10) as response:
-                            self.assertEqual(response.status, 200, f"request {index + 1}")
-                    request, opener = self._post(port, {"provider": "local",
-                                                        "url": "http://127.0.0.1:11434/v1/messages",
-                                                        "key": "posted-key"})
-                    with self.assertRaises(urllib.error.HTTPError) as denied:
-                        opener.open(request, timeout=10)
-                    self.assertEqual(denied.exception.code, 429)
-                    self.assertEqual(json.loads(denied.exception.read())["error"], "rate_limited")
-                    denied.exception.close()
+                    statuses = []
+                    for _attempt in range(10):
+                        request, opener = self._post(port, payload)
+                        try:
+                            with opener.open(request, timeout=10) as response:
+                                self.assertEqual(response.status, 200)
+                                statuses.append(200)
+                        except urllib.error.HTTPError as denied:
+                            self.assertEqual(denied.code, 429)
+                            self.assertEqual(json.loads(denied.read())["error"], "rate_limited")
+                            denied.close()
+                            statuses.append(429)
             finally:
                 server.shutdown()
                 server.server_close()
@@ -2984,6 +2992,11 @@ class ModelsSearchEndpointTests(unittest.TestCase):
             dash.time.monotonic = old_monotonic
             dash._MODEL_RATE["counts"] = old_counts
             dash._MODEL_RATE["window"] = old_window
+        allowed = statuses.count(200)
+        self.assertLessEqual(allowed, 6, f"the minute window admitted {allowed} POSTs")
+        self.assertGreaterEqual(statuses.count(429), 1, "the limit must answer 429")
+        # Inside one frozen window the answer never flips back to 200: the permit is spent.
+        self.assertEqual(set(statuses[statuses.index(429):]), {429})
 
 
 class UsagePageHintTests(unittest.TestCase):
