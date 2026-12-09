@@ -431,5 +431,68 @@ class StatusTest(WebhookTestCase):
         self.assertEqual([], payload["hooks"])
 
 
+class TemplateTest(WebhookTestCase):
+    """A template names a value from the event; the event document is never forwarded."""
+
+    def accept_prompt(self, body, template, **fields):
+        self.add(hook(template=template, **fields))
+        result = self.accept(body=body)
+        self.assertTrue(result["ok"], result)
+        return result["entry"]["prompt"]
+
+    def test_a_hook_without_a_template_queues_its_task(self):
+        self.add()
+        self.assertEqual(TASK, self.accept()["entry"]["prompt"])
+
+    def test_a_template_names_json_scalars_and_the_fixed_values(self):
+        body = json.dumps({"issue": {"title": "Loop hangs", "number": 42, "draft": False}})
+        prompt = self.accept_prompt(
+            body, "이슈 {{body.issue.title}} (#{{body.issue.number}}), "
+                  "draft={{body.issue.draft}} / {{hook}} / {{trigger}}")
+        self.assertEqual("이슈 Loop hangs (#42), draft=false / ci-failure / nightly", prompt)
+
+    def test_the_whole_body_and_headers_are_not_available(self):
+        for template in ("{{body}}", "{{header.x-event}}", "{{secret}}", "{{body.}}"):
+            with self.subTest(template=template):
+                with self.assertRaises(registry.WebhookError) as caught:
+                    registry.normalize_hook(hook(template=template), now=NOW)
+                self.assertEqual("manifest_invalid", caught.exception.code)
+                self.assertTrue(caught.exception.detail.endswith("template_placeholder"))
+
+    def test_a_missing_value_renders_empty(self):
+        prompt = self.accept_prompt('{"a": 1}', "PR #{{body.b.c}} {{body.a}}")
+        self.assertEqual("PR # 1", prompt)
+
+    def test_a_non_json_body_renders_empty_and_falls_back_to_the_task(self):
+        self.assertEqual(TASK, self.accept_prompt("not json at all", "{{body.issue.title}}"))
+
+    def test_a_value_is_bounded_and_stripped_of_control_characters(self):
+        prompt = self.accept_prompt(json.dumps({"text": "a\x01b" + "x" * 400}), "{{body.text}}")
+        self.assertNotIn("\x01", prompt)
+        self.assertEqual(registry.MAX_TEMPLATE_VALUE, len(prompt))
+
+    def test_a_render_over_the_task_cap_is_cut(self):
+        prompt = self.accept_prompt(json.dumps({"text": "y" * 400}), "{{body.text}}" * 25)
+        self.assertEqual(registry.MAX_TASK, len(prompt))
+
+    def test_the_template_is_readable_and_editable(self):
+        self.add(hook(template="이슈 {{body.issue.title}}"))
+        view = registry.get_hook("ci-failure", path=self.path)
+        self.assertEqual("이슈 {{body.issue.title}}", view["template"])
+        edited = registry.update_hook("ci-failure", {"template": "{{hook}}: {{body.run}}"},
+                                      path=self.path)
+        self.assertEqual("{{hook}}: {{body.run}}", edited["template"])
+        untouched = registry.update_hook("ci-failure", {"task": "another task"}, path=self.path)
+        self.assertEqual("{{hook}}: {{body.run}}", untouched["template"],
+                         "an edit that omits the template must keep it")
+
+    def test_a_bad_signature_is_still_refused_when_a_template_is_set(self):
+        self.add(hook(template="{{body.run}}"))
+        result = self.accept(headers={registry.SIGNATURE_HEADER: sign(OTHER_SECRET)})
+        self.assertFalse(result["ok"])
+        self.assertEqual("webhook_unauthorized", result["code"])
+        self.assertIsNone(result["entry"])
+
+
 if __name__ == "__main__":
     unittest.main()

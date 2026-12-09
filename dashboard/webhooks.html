@@ -33,6 +33,11 @@
       <input class="input" id="webhook-trigger" maxlength="64" placeholder="nightly" autocomplete="off" spellcheck="false"></div>
     <div class="field"><label for="webhook-task">대기열에 넣을 작업</label>
       <input class="input" id="webhook-task" maxlength="2000" placeholder="CI 실패 원인을 요약하고 수정안을 제안해줘" autocomplete="off"></div>
+    <div class="field"><label for="webhook-template">본문 템플릿 (선택)</label>
+      <input class="input" id="webhook-template" maxlength="2000" placeholder="이슈 {{body.issue.title}} (#{{body.issue.number}}) 를 검토해줘" autocomplete="off">
+      <p class="hint">비우면 위 작업 문장을 그대로 씁니다. 쓸 수 있는 자리표시자는
+        <code>{{body.a.b}}</code>(JSON 스칼라), <code>{{hook}}</code>, <code>{{trigger}}</code>,
+        <code>{{received_at}}</code>입니다. 본문 전체나 헤더는 넣을 수 없고, 없는 값은 빈 문자열이 됩니다.</p></div>
     <div class="field"><label for="webhook-rpm">분당 최대 요청 (1~120)</label>
       <input class="input" id="webhook-rpm" inputmode="numeric" placeholder="10"></div>
     <div class="connector-actions">

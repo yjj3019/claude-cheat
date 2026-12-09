@@ -100,6 +100,22 @@ class WebhookActionTest(unittest.TestCase):
         self.assertEqual("unknown_action", self.action({})["error"])
         self.assertEqual("invalid_payload", self.action("nope")["error"])
 
+    def test_a_template_round_trips_through_the_api_and_renders_the_body(self):
+        self.add(hook(template="이슈 {{body.issue.title}} (#{{body.issue.number}})"))
+        row = self.action({"action": "list"})["hooks"][0]
+        self.assertEqual("이슈 {{body.issue.title}} (#{{body.issue.number}})", row["template"])
+        result = self.accept(body=json.dumps({"issue": {"title": "Loop hangs", "number": 42}}))
+        self.assertTrue(result["ok"], result)
+        self.assertEqual("이슈 Loop hangs (#42)", result["entry"]["prompt"])
+
+    def test_an_unknown_placeholder_is_a_validation_error_not_a_render_time_surprise(self):
+        entry = hook(template="{{secret}}")
+        del entry["created_at"]
+        result = self.action({"action": "add", "entry": entry})
+        self.assertEqual("manifest_invalid", result["error"])
+        self.assertTrue(result["detail"].endswith("template_placeholder"))
+        self.assertFalse(self.path.exists(), "a refused add must not write a manifest")
+
     def test_add_list_update_remove_and_enable(self):
         entry = hook()
         del entry["created_at"]  # the injected clock stamps it
@@ -232,6 +248,14 @@ class WebhookPageTest(unittest.TestCase):
         for kind, page in self.pages().items():
             with self.subTest(page=kind):
                 self.assertIn('href="/webhooks"', page)
+
+    def test_the_page_can_edit_a_template(self):
+        page = dash.WEBHOOKS_PAGE
+        self.assertIn('id="webhook-template"', page)
+        self.assertIn("{{body.a.b}}", page, "the placeholder grammar has to be on the page")
+        script = dash.JS_WEBHOOKS
+        self.assertIn("webhook-template", script)
+        self.assertIn("template", script)
 
     def test_the_page_posts_only_to_the_webhook_api(self):
         script = dash.JS_WEBHOOKS

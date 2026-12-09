@@ -7,6 +7,8 @@ It is the receiving half of that bridge and nothing more:
 
 * A local manifest (``openclaude.webhooks.json``) lists the hooks. Each hook carries a
   shared secret, the trigger name it feeds, the task text to queue, and its own rate limit.
+  A hook may also carry a ``template`` that names a scalar from the JSON body, so an event
+  can say *which* pull request to review instead of always queueing the same sentence.
 * A request is authenticated with an HMAC-SHA256 over the **raw body** and, when the
   caller supplies one, a timestamp that must be close to now. Verification is constant
   time, and neither the secret nor the body is ever echoed in a refusal.
@@ -25,6 +27,7 @@ unexpected storage faults in the read/write helpers.
 """
 import hashlib
 import hmac
+import json
 import math
 import re
 import secrets
@@ -47,6 +50,14 @@ MAX_HOOKS = 32
 MIN_SECRET = 16
 MAX_SECRET = 256
 MAX_TASK = 4000
+# A template may name `{{body.a.b}}`, `{{hook}}`, `{{trigger}}` and `{{received_at}}`. The
+# whole body is deliberately not available: this text becomes the prompt of an unattended
+# run, so a template is a place to *name* a value from the event, not to forward a document.
+MAX_TEMPLATE = 2000
+MAX_TEMPLATE_VALUE = 200
+MAX_TEMPLATE_DEPTH = 6
+TEMPLATE_PLACEHOLDER = re.compile(r"\{\{\s*([A-Za-z0-9_.\[\]-]{1,64})\s*\}\}")
+TEMPLATE_SCALARS = frozenset({"hook", "trigger", "received_at"})
 MAX_TRIGGER = 32
 MIN_REQUESTS_PER_MINUTE = 1
 MAX_REQUESTS_PER_MINUTE = 120
@@ -65,8 +76,8 @@ TRIGGER_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 HEX64 = re.compile(r"^[0-9a-fA-F]{64}$")
 TIMESTAMP_PART = re.compile(r"(?:^|[,;])\s*(?:t|timestamp|ts)\s*=", re.IGNORECASE)
 
-HOOK_KEYS = frozenset({"id", "secret", "trigger", "task", "max_requests_per_minute",
-                       "created_at"})
+HOOK_KEYS = frozenset({"id", "secret", "trigger", "task", "template",
+                       "max_requests_per_minute", "created_at"})
 DOCUMENT_KEYS = frozenset({"version", "enabled", "hooks"})
 
 SIGNATURE_HEADER = "x-openclaude-signature"
@@ -292,6 +303,82 @@ def _text(value, field, limit, *, allow_empty=False):
     return text
 
 
+def _placeholders(template):
+    return [match.group(1) for match in TEMPLATE_PLACEHOLDER.finditer(template)]
+
+
+def _placeholder_ok(name):
+    """``{{hook}}`` style scalars, or ``{{body.a.b}}`` reaching a scalar by dotted path."""
+    root, _, rest = name.partition(".")
+    if root in TEMPLATE_SCALARS:
+        return not rest
+    if root != "body" or not rest:
+        return False
+    parts = rest.split(".")
+    if len(parts) > MAX_TEMPLATE_DEPTH:
+        return False
+    return all(re.fullmatch(r"[A-Za-z0-9_-]{1,64}", part) for part in parts)
+
+
+def _scalar_at(node, parts):
+    for part in parts:
+        if isinstance(node, dict):
+            node = node.get(part)
+        elif isinstance(node, list) and part.isdigit():
+            index = int(part)
+            node = node[index] if 0 <= index < len(node) else None
+        else:
+            return None
+    return node
+
+
+def _printable(text):
+    return "".join(character for character in text
+                   if ord(character) >= 32 or character in "\n\t")
+
+
+def _template_value(value):
+    """One event value as text: scalars only, bounded, and never a nested document."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, float):
+        return repr(value)
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, str):
+        return _printable(value)[:MAX_TEMPLATE_VALUE]
+    return ""
+
+
+def render_template(hook, body, moment):
+    """The prompt for one accepted request, or the hook's fixed task when it has no template.
+
+    Extraction is deliberately narrow. The body is attacker-controlled text that ends up as
+    the prompt of an unattended run, so a template can name a scalar (``{{body.issue.title}}``)
+    but cannot forward the document or reach a header. A missing value renders empty, and a
+    template that renders empty falls back to the task rather than queueing a blank prompt.
+    """
+    template = hook.get("template") or ""
+    if not template:
+        return hook["task"]
+    try:
+        parsed = json.loads(body.decode("utf-8")) if body else None
+    except (UnicodeDecodeError, ValueError):
+        parsed = None
+    fixed = {"hook": hook["id"], "trigger": hook["trigger"] or DEFAULT_TRIGGER,
+             "received_at": _local(moment).isoformat()}
+
+    def replace(match):
+        name = match.group(1)
+        root, _, rest = name.partition(".")
+        if root in TEMPLATE_SCALARS:
+            return fixed.get(root, "")
+        return _template_value(_scalar_at(parsed, rest.split(".")))
+
+    rendered = _printable(TEMPLATE_PLACEHOLDER.sub(replace, template)).strip()
+    return rendered[:MAX_TASK] or hook["task"]
+
+
 def normalize_hook(raw, *, label="hook", now=None):
     """One validated hook; ``now`` stamps ``created_at`` when the caller omits it."""
     if not isinstance(raw, dict):
@@ -315,6 +402,11 @@ def normalize_hook(raw, *, label="hook", now=None):
     if trigger and not TRIGGER_PATTERN.match(trigger):
         raise WebhookError("manifest_invalid", f"{label}.trigger")
     task = _text(raw.get("task"), f"{label}.task", MAX_TASK)
+    template = _text(raw.get("template", ""), f"{label}.template", MAX_TEMPLATE,
+                     allow_empty=True)
+    for name in _placeholders(template):
+        if not _placeholder_ok(name):
+            raise WebhookError("manifest_invalid", f"{label}.template_placeholder")
     per_minute = raw.get("max_requests_per_minute", DEFAULT_REQUESTS_PER_MINUTE)
     if isinstance(per_minute, bool) or not isinstance(per_minute, int):
         raise WebhookError("manifest_invalid", f"{label}.max_requests_per_minute")
@@ -333,7 +425,8 @@ def normalize_hook(raw, *, label="hook", now=None):
         except (TypeError, ValueError):
             raise WebhookError("manifest_invalid", f"{label}.created_at") from None
     return {"id": hook_id, "secret": secret, "trigger": trigger, "task": task,
-            "max_requests_per_minute": per_minute, "created_at": created_at}
+            "template": template, "max_requests_per_minute": per_minute,
+            "created_at": created_at}
 
 
 def normalize_hooks(raw_hooks):
@@ -420,7 +513,8 @@ def _find(hooks, hook_id):
 def _view(hook):
     """The only shape a read path may return: the secret is a fixed placeholder."""
     return {"id": hook["id"], "secret": REDACTED, "trigger": hook["trigger"],
-            "task": hook["task"], "max_requests_per_minute": hook["max_requests_per_minute"],
+            "task": hook["task"], "template": hook.get("template") or "",
+            "max_requests_per_minute": hook["max_requests_per_minute"],
             "created_at": hook["created_at"]}
 
 
@@ -679,12 +773,12 @@ def _refused(code, moment):
             "at": moment.isoformat()}
 
 
-def _task_entry(hook, moment, stamp):
+def _task_entry(hook, moment, stamp, body):
     return {"id": secrets.token_hex(8),
             "trigger": hook["trigger"] or DEFAULT_TRIGGER,
             "slot": moment.replace(second=0, microsecond=0).isoformat(),
             "title": f"Webhook {hook['id']}",
-            "prompt": hook["task"],
+            "prompt": render_template(hook, body, moment),
             "created_at": stamp,
             "delivered_at": None,
             "source": "webhook",
@@ -746,7 +840,7 @@ def accept(hook_id, raw_body, headers, *, path=None, inbox=None, now=None):
                      path=path, hook_ids=hook_ids)
         return _refused(code, moment)
 
-    entry = _task_entry(hook, moment, stamp)
+    entry = _task_entry(hook, moment, stamp, body)
     try:
         target_inbox = scheduler.inbox_path(path) if inbox is None else Path(inbox)
     except (TypeError, ValueError):

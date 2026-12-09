@@ -23,7 +23,8 @@ const WEBHOOK_TEXT = {
 };
 const WEBHOOK_DETAIL_TEXT = {
   id: '훅 ID', secret: '비밀 값', trigger: '대상 트리거', task: '작업', max_requests_per_minute: '분당 한도',
-  enabled: '사용 여부', entry: '훅 정의', hooks: '훅 목록',
+  template: '본문 템플릿', template_placeholder: '템플릿 자리표시자', enabled: '사용 여부',
+  entry: '훅 정의', hooks: '훅 목록',
 };
 
 let WEBHOOK_DATA = null;
@@ -107,6 +108,7 @@ function webhookRow(row) {
     <div class="connector-meta">
       ${kv('수신 주소', esc('/hooks/' + id))}
       ${kv('작업', esc(row.task || '—'))}
+      ${row.template ? kv('본문 템플릿', esc(row.template)) : ''}
       ${kv('비밀 값', esc(row.secret || '[redacted]'))}
       ${kv('마지막 사용', esc(webhookMoment(row.last_used_at)))}
       ${kv('누적', esc(counters))}
@@ -158,6 +160,7 @@ async function addWebhookHook() {
     secret: webhookValue('webhook-secret'),
     trigger: webhookValue('webhook-trigger').trim(),
     task: webhookValue('webhook-task').trim(),
+    template: webhookValue('webhook-template').trim(),
     max_requests_per_minute: Number(webhookValue('webhook-rpm') || 10),
   };
   webhookStatus('webhook-add-status', '추가하는 중…');
@@ -167,7 +170,8 @@ async function addWebhookHook() {
     return data;
   }
   // The secret is never echoed back, so the field is cleared rather than re-shown.
-  ['webhook-id', 'webhook-secret', 'webhook-trigger', 'webhook-task', 'webhook-rpm'].forEach(id => {
+  ['webhook-id', 'webhook-secret', 'webhook-trigger', 'webhook-task', 'webhook-template',
+    'webhook-rpm'].forEach(id => {
     const node = document.getElementById(id);
     if (node) node.value = '';
   });
