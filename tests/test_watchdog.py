@@ -5,6 +5,8 @@ timezone and no test depends on wall-clock timing except the one that proves an 
 sleep returns immediately. The runner is always injected; the module's default runner is
 patched to fail loudly if a test ever reaches it.
 """
+import contextlib
+import io
 import json
 import os
 import tempfile
@@ -376,6 +378,82 @@ class StatusTest(WatchdogCase):
         self.assertEqual(1, payload["ticks"])
         self.assertEqual(triggerRegistry.slot_id(self.now), payload["last_tick_at"])
         self.assertIsNone(payload["last_error"])
+
+
+class CliTest(WatchdogCase):
+    """``python watchdog.py``: the dashboard-free entry point a supervisor would run."""
+
+    def run_cli(self, argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = watchdog.main(argv)
+        lines = [line for line in out.getvalue().splitlines() if line.strip()]
+        return code, [json.loads(line) for line in lines]
+
+    def test_once_runs_one_iteration_and_prints_one_line(self):
+        self.manifest()
+        code, docs = self.run_cli(["--once", "--path", str(self.path)])
+        self.assertEqual(0, code)
+        self.assertEqual(1, len(docs))
+        self.assertEqual({"ok", "at", "fired", "queued", "executed", "refused", "codes", "error"},
+                         set(docs[0]))
+        self.assertTrue(docs[0]["ok"])
+        self.assertEqual(0, docs[0]["fired"])
+
+    def test_once_keeps_its_ledger_in_the_folder_it_reads(self):
+        self.manifest()
+        self.run_cli(["--once", "--path", str(self.path)])
+        beside = self.root / runLedger.DEFAULT_PATH_NAME
+        self.assertTrue(beside.exists(), "a standalone tick must not write the repo's ledger")
+        self.assertNotEqual(self.ledger_path, beside)
+
+    def test_a_broken_manifest_is_one_line_and_a_nonzero_exit(self):
+        self.path.write_text("{ not json", encoding="utf-8")
+        code, docs = self.run_cli(["--once", "--path", str(self.path)])
+        self.assertEqual(1, code)
+        self.assertFalse(docs[0]["ok"])
+        self.assertTrue(docs[0]["error"])
+        self.assertNotIn("{ not json", json.dumps(docs[0]))
+
+    def test_an_out_of_range_interval_refuses_to_start(self):
+        code, docs = self.run_cli(["--interval", "5"])
+        self.assertEqual(1, code)
+        self.assertEqual("interval_invalid", docs[0]["error"])
+        self.assertFalse(watchdog.running())
+
+    def test_the_loop_reports_a_start_line_and_a_stop_line(self):
+        started = {**watchdog.status(), "running": True, "interval_seconds": 30,
+                   "started_at": "2026-12-09T08:00:00+09:00"}
+        stopped = {**started, "running": False, "ticks": 2}
+        with mock.patch.object(watchdog, "start", return_value=started) as start, \
+                mock.patch.object(watchdog, "running", side_effect=KeyboardInterrupt), \
+                mock.patch.object(watchdog, "stop", return_value=stopped):
+            code, docs = self.run_cli(["--interval", "30"])
+        self.assertEqual(30, start.call_args.kwargs["interval_seconds"])
+        self.assertEqual(0, code, "Ctrl+C is a clean stop")
+        self.assertEqual(2, len(docs))
+        self.assertTrue(docs[0]["ok"])
+        self.assertEqual(30, docs[0]["interval_seconds"])
+        self.assertFalse(docs[1]["running"])
+
+    def test_a_loop_that_leaves_on_its_own_exits_nonzero(self):
+        started = {**watchdog.status(), "running": True, "interval_seconds": 60}
+        with mock.patch.object(watchdog, "start", return_value=started), \
+                mock.patch.object(watchdog, "running", return_value=False), \
+                mock.patch.object(watchdog, "stop", return_value={**started, "running": False}):
+            code, docs = self.run_cli(["--interval", "60"])
+        self.assertEqual(1, code, "a supervisor has to see that the thread is gone")
+        self.assertFalse(docs[-1]["ok"])
+
+    def test_help_lists_the_interval_bounds(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as caught:
+            watchdog.main(["--help"])
+        self.assertEqual(0, caught.exception.code)
+        text = out.getvalue()
+        self.assertIn(str(watchdog.MIN_INTERVAL_SECONDS), text)
+        self.assertIn(str(watchdog.MAX_INTERVAL_SECONDS), text)
+        self.assertIn("--once", text)
 
 
 if __name__ == "__main__":
