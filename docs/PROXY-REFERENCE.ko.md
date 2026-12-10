@@ -89,6 +89,7 @@
 
 - **컨텍스트 초과 번역**: Local이 400/413으로 `maximum context length`, `exceeds the available context size`, `prompt is too long` 같은 문구를 보내면 Anthropic 표준 형식(`invalid_request_error`, `prompt is too long: N tokens > M maximum …`)으로 돌려줍니다. 숫자는 서버 응답에서 읽은 값이며 서버 원문은 그대로 노출하지 않습니다. 진단 코드 `local_context_limit`은 메시지에 남습니다. Claude Code 2.1.341이 이 형식을 "Prompt is too long"으로 인식하는 것은 확인했습니다. 긴 대화에서 자동 압축까지 이어지는지는 따로 확인되지 않았습니다.
 - **도구 호출 보정(Local 한정)**: 요청에 선언된 도구 정의만 근거로 두 가지를 고칩니다. ① 이름이 대소문자만 다르고 일치하는 도구가 하나뿐일 때 ② 스키마가 `boolean`·`integer`·`number`·`array`·`object` 하나로 선언한 인자가 문자열로 왔을 때(`"5"`→5, `"True"`→true, `"[1]"`→[1]). `anyOf`/`oneOf`/`$ref`와 모호한 이름은 건드리지 않고 기존처럼 거절합니다. 스트림에서는 보정 대상 도구의 인자를 모았다가 한 번에 보냅니다. 보정 건수는 `local_tool_repaired` 이벤트로 남습니다.
+- **텍스트로 쓴 도구 호출(Local 한정)**: 도구가 선언된 요청에서 응답 전체가 `<tool_call>…`, `<function=…>`, 또는 선언된 도구 이름을 가진 `{"name":…,"arguments":…}` 하나이면 도구를 호출한 것이 아니라 글로 쓴 것입니다. 이때 1회 새로 생성하고(재시도가 없는 `-LocalMode`·`-LocalCompat`도 이 1회는 허용), 다시 같으면 `local_text_tool_call`(422)로 거절합니다. 텍스트를 도구 호출로 바꿔 실행하지는 않습니다. 코드 설명 속 인용이나 선언되지 않은 이름의 JSON은 건드리지 않습니다. 스트리밍 전달(`-Stream`)이 켜진 응답은 이미 보낸 뒤라 검사하지 않습니다.
 
 ## 6. 실제로 사용한 모델 확인하기
 

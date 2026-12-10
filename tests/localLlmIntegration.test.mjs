@@ -211,6 +211,52 @@ test('Tool repair never touches a reply from a request without a matching defini
   assert.deepEqual((await response.json()).content[0].input, { n: '5' });
 });
 
+// A weak model sometimes writes its tool call as plain text. The client would show it as
+// an answer and stall, so a reply that is only a call-shaped text gets one fresh attempt.
+const TEXT_CALLS = [
+  '<tool_call>{"name":"Read","arguments":{"path":"a.txt"}}</tool_call>',
+  '<function=Read><parameter=path>a.txt</parameter></function>',
+  '{"name":"Read","arguments":{"path":"a.txt"}}',
+  '```json\n{"name":"read","parameters":{"path":"a.txt"}}\n```',
+];
+const READ_TOOLS = [{ name: 'Read', input_schema: { type: 'object', properties: { path: { type: 'string' } } } }];
+for (const localOnly of [false, true]) {
+  for (const leaked of TEXT_CALLS) {
+    test(`a text-only tool call is regenerated once (localOnly=${localOnly}): ${leaked.slice(0, 18)}`, async t => {
+      const replies = [message(MODEL, [{ type: 'text', text: leaked }]),
+        { ...message(MODEL, [{ type: 'tool_use', id: 'fixed', name: 'Read', input: { path: 'a.txt' } }]), stop_reason: 'tool_use' }];
+      const f = await fixture(t, (_req, res) => json(res, replies.shift()), { localOnly });
+      const response = await f.request({ tools: READ_TOOLS });
+      assert.equal(response.status, 200);
+      assert.equal((await response.json()).content[0].type, 'tool_use');
+      assert.equal(f.localCalls.length, 2);
+      assert.match(JSON.stringify(f.localCalls[1].body.system), /plain text|exact callable tool name/i);
+      assert.equal(f.proCalls.length, 0);
+    });
+  }
+}
+
+test('a second text-only tool call is rejected, not delivered as an answer', async t => {
+  const f = await fixture(t, (_req, res) => json(res, message(MODEL, [{ type: 'text', text: '<tool_call>{"name":"Read"}</tool_call>' }])));
+  const response = await f.request({ tools: READ_TOOLS });
+  assert.equal(response.status, 422);
+  assert.match(await response.text(), /local_text_tool_call/);
+  assert.equal(f.localCalls.length, 2);
+});
+
+for (const [name, text, tools] of [
+  ['prose that mentions a call', 'Use <tool_call> tags like so: it is an example sentence.', READ_TOOLS],
+  ['JSON naming a tool the request does not declare', '{"name":"Teleport","arguments":{}}', READ_TOOLS],
+  ['a call-shaped text when no tool is declared', '<tool_call>{"name":"Read"}</tool_call>', undefined],
+]) {
+  test(`not treated as a leaked call: ${name}`, async t => {
+    const f = await fixture(t, (_req, res) => json(res, message(MODEL, [{ type: 'text', text }])));
+    const response = await f.request(tools ? { tools } : {});
+    assert.equal(response.status, 200);
+    assert.equal(f.localCalls.length, 1);
+  });
+}
+
 test('Local context errors expose a fixed diagnosis without leaking provider text', async t => {
   const f=await fixture(t,(_req,res)=>{
     res.writeHead(400,{'content-type':'application/json'});

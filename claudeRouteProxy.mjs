@@ -923,6 +923,32 @@ function repairToolInput(name, input, table) {
   return repaired;
 }
 
+// A reply that is nothing but a tool call written as text (a weak model that did not use
+// the structured call). The tag forms are unmistakable; the JSON form must also name a
+// declared tool, so an example the user asked for is not mistaken for a call.
+function looksLikeTextToolCall(text, allowed) {
+  if (typeof text !== 'string' || text.length > 20000) return false;
+  let body = text.trim();
+  if (/^<tool_call>/i.test(body) || /^<function=[\w.-]+>/i.test(body) || /^<function_calls>/i.test(body)) return true;
+  const fence = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(body);
+  if (fence) body = fence[1];
+  if (body[0] !== '{') return false;
+  try {
+    const call = JSON.parse(body);
+    if (!call || typeof call !== 'object' || Array.isArray(call) || typeof call.name !== 'string') return false;
+    const keys = Object.keys(call);
+    if (!keys.every(key => ['name', 'arguments', 'parameters', 'input', 'id', 'type'].includes(key))) return false;
+    if (!keys.some(key => ['arguments', 'parameters', 'input'].includes(key))) return false;
+    return [...(allowed || [])].some(name => name.toLowerCase() === call.name.toLowerCase());
+  } catch { return false; }
+}
+function textOnlyToolCall(content, allowed, repair) {
+  if (!repair?.textCalls || !allowed?.size || !Array.isArray(content)) return false;
+  if (content.some(block => block.type === 'tool_use')) return false;
+  const texts = content.filter(block => block.type === 'text' && block.text.trim());
+  return texts.length === 1 && looksLikeTextToolCall(texts[0].text, allowed);
+}
+
 function checkToolIdentity(call, allowed, seen) {
   if (seen.has(call.id)) throw new Error('Duplicate tool call id');
   if (!allowed?.has(call.name)) {
@@ -1276,6 +1302,7 @@ function streamValidator(model, clientModel, strictMeta, rejectThinking = false,
   let measuredInput = null, measuredOutput = null;
   const chosenCalls = [];
   const seenIds = new Set();
+  let leakedText = '';
   const thinking = block => ['thinking', 'redacted_thinking'].includes(block?.type);
   // One pass over the frame's lines replaces three split(/\r?\n/) arrays per frame: the
   // joined `data:` payload and the event name the previous code built twice.
@@ -1374,6 +1401,7 @@ function streamValidator(model, clientModel, strictMeta, rejectThinking = false,
             (event.delta.type === 'thinking_delta' && block.type === 'thinking' && typeof event.delta.thinking === 'string') ||
             (event.delta.type === 'signature_delta' && block.type === 'thinking' && typeof event.delta.signature === 'string')))
           throw new Error('Invalid content delta');
+        if (event.delta.type === 'text_delta' && repair?.textCalls && leakedText.length <= 20000) leakedText += event.delta.text;
         if (event.delta.type === 'text_delta' && event.delta.text.trim().length > 0) { usable = true; publishable = true; }
       }
       if (event.type === 'content_block_stop') {
@@ -1420,6 +1448,7 @@ function streamValidator(model, clientModel, strictMeta, rejectThinking = false,
       if (!usable && !CONTROL_STOPS.has(stopReason)) throw emptyResponseError(
         'stream_without_usable_content', 'sse', stopReason, diagnosticCounts, diagnosticUsage);
       if (rejectThinking && sawThinking) throw new Error('Thinking response in ordinary mode');
+      if (repair?.textCalls && allowedTools?.size && !diagnosticCounts.tool_use && looksLikeTextToolCall(leakedText, allowedTools)) throw new Error('Text tool call');
     },
   };
 }
@@ -1546,6 +1575,7 @@ async function bufferedResponse(upstream, model, clientModel, stream, signal, on
       block.input = repairToolInput(block.name, block.input, repair);
       checkToolIdentity(block, allowedTools, seenIds);
     }
+    if (textOnlyToolCall(response.content, allowedTools, repair)) throw new Error('Text tool call');
     if (choice) {
       const calls = response.content.filter(block => block.type === 'tool_use');
       if (!(CONTROL_STOPS.has(response.stop_reason) && !calls.length) && !validToolSelection(choice, calls))
@@ -3075,9 +3105,9 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
         if ((compatProfile || localRequestCompat) && req.headers['anthropic-beta']) headers['anthropic-beta'] = req.headers['anthropic-beta'];
         const credential = target.key;
         if (credential) headers.authorization = `Bearer ${credential}`;
-        const attempts = noPlan || provider === 'cli' ? 1 : 4;
+        let attempts = noPlan || provider === 'cli' ? 1 : 4;
         // Permanent 4xx will not change on retry; request-level ones must not open the provider-wide circuit.
-        let correctedToolRequest = false;
+        let correctedToolRequest = false, correctedTextCall = false;
         let requestRejected = false, outputBudgetExhausted = false, retryBudgetLeft = retryBudgetMs;
         let consecutiveLocalOutputLimits = 0;
         for (let attempt = 0; attempt < attempts; attempt++) {
@@ -3209,6 +3239,8 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
               });
               const passthroughEnabled = streamPassthrough === true || streamPassthrough === '1' || streamPassthrough === '2';
               const streaming = passthroughEnabled && !forceJson && body.stream === true && !body.tool_choice;
+              // Frames already sent cannot be regenerated, so a streamed reply is not checked for leaked calls.
+              if (toolRepair) toolRepair.textCalls = !streaming;
               const validated = await bufferedResponse(response, externalModel, model, forceJson ? false : body.stream,
                 controller.signal, () => {
                   if (!receivedBody && !controller.signal.aborted) {
@@ -3331,7 +3363,7 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
               return reject(502, error.message);
             }
             const toolErrors = new Map([['Unsupported tool schema','unsupported_tool_schema'], ['Invalid tool input','invalid_tool_input'],
-              ['Duplicate tool call id','duplicate_tool_id'], ['Undeclared tool call','undeclared_tool'], ['Invalid tool selection','invalid_tool_selection']]);
+              ['Duplicate tool call id','duplicate_tool_id'], ['Undeclared tool call','undeclared_tool'], ['Invalid tool selection','invalid_tool_selection'], ['Text tool call','text_tool_call']]);
             const toolError = toolErrors.get(error?.message);
             if (toolError) requestRejected = true;
             // Headers on the wire means the client already has part of the answer: retrying
@@ -3424,6 +3456,21 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
                 externalPayload = JSON.stringify(externalBody);
               } else {
                 return reject(422, '[local_undeclared_tool] Local model requested a tool unavailable in this request.');
+              }
+            }
+            if (toolError === 'text_tool_call') {
+              const auto = !body.tool_choice || body.tool_choice.type === 'auto';
+              if (auto && !correctedTextCall && provider !== 'cli') {
+                correctedTextCall = true;
+                // A session without retries still gets this one fresh generation.
+                attempts = Math.max(attempts, attempt + 2);
+                requestRejected = false;
+                externalBody.system = withHostToolAccessGuidance(externalBody.system,
+                  'The previous generation wrote a tool call as plain text. Generate a fresh response. Call a tool only through the structured tool-call mechanism with an exact callable tool name, or answer in plain text.');
+                externalPayload = JSON.stringify(externalBody);
+                logEvent({ event: 'local_text_tool_call_retry', provider: 'local' });
+              } else {
+                return reject(422, '[local_text_tool_call] Local model wrote a tool call as plain text instead of calling the tool.');
               }
             }
             controller.abort('attempt_failed');
