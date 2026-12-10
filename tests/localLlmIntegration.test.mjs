@@ -117,6 +117,100 @@ for (const validJson of [true, false]) {
   });
 }
 
+// Claude Code recognises Anthropic's own wording ("prompt is too long: N tokens > M maximum")
+// and an invalid_request_error type; a generic api_error is shown as an opaque failure.
+const OVERFLOWS = [
+  ['OpenAI style', 400, "This model's maximum context length is 8192 tokens. However, you requested 9000 tokens PRIVATE_MARKER", 9000, 8192],
+  ['llama.cpp style', 400, 'request (9000 tokens) exceeds the available context size (8192 tokens) PRIVATE_MARKER', 9000, 8192],
+  ['Anthropic style', 400, 'prompt is too long: 250000 tokens > 200000 maximum PRIVATE_MARKER', 250000, 200000],
+  ['no numbers', 400, 'Context length exceeded PRIVATE_MARKER', null, null],
+  ['413 status', 413, 'payload too large: prompt is too long PRIVATE_MARKER', null, null],
+];
+for (const [name, status, text, tokens, limit] of OVERFLOWS) {
+  test(`Local context overflow (${name}) is reported in Anthropic's wording`, async t => {
+    const f=await fixture(t,(_req,res)=>{
+      res.writeHead(status,{'content-type':'application/json'});
+      res.end(JSON.stringify({error:{message:text}}));
+    });
+    const response=await f.request();
+    const raw=await response.text();
+    const parsed=JSON.parse(raw);
+    assert.equal(response.status,400);
+    assert.equal(parsed.error.type,'invalid_request_error');
+    assert.match(parsed.error.message,/^prompt is too long/);
+    assert.match(parsed.error.message,/local_context_limit/);
+    if (tokens !== null) assert.ok(parsed.error.message.startsWith(`prompt is too long: ${tokens} tokens > ${limit} maximum`));
+    assert.doesNotMatch(raw,/PRIVATE_MARKER/);
+    assert.equal(f.localCalls.length,1);
+    assert.equal(f.proCalls.length,0);
+  });
+}
+
+test('An unrelated Local 400 keeps its generic error type', async t => {
+  const f=await fixture(t,(_req,res)=>{
+    res.writeHead(400,{'content-type':'application/json'});
+    res.end(JSON.stringify({error:{message:'unknown parameter foo'}}));
+  });
+  const response=await f.request();
+  const parsed=await response.json();
+  assert.equal(response.status,400);
+  assert.equal(parsed.error.type,'api_error');
+  assert.doesNotMatch(parsed.error.message,/prompt is too long/);
+});
+
+// Small local models often return a tool call that is right in spirit but wrong in form:
+// a name in the wrong case, or a number/boolean sent as a string. The proxy repairs only
+// those two things, and only from the request's own tool definitions.
+const REPAIR_TOOLS = [{ name: 'Bash', input_schema: { type: 'object', properties: {
+  command: { type: 'string' }, timeout: { type: 'integer' }, ratio: { type: 'number' },
+  background: { type: 'boolean' }, paths: { type: 'array' }, either: { anyOf: [{ type: 'integer' }, { type: 'string' }] },
+  label: { type: 'string' } } } }];
+const BROKEN = { command: 'ls', timeout: '5', ratio: '0.5', background: 'True', paths: '["a","b"]', either: '7', label: '12' };
+const REPAIRED = { command: 'ls', timeout: 5, ratio: 0.5, background: true, paths: ['a', 'b'], either: '7', label: '12' };
+
+test('Local tool call is repaired in a JSON reply (name case and string scalars)', async t => {
+  const call = name => [{ type: 'tool_use', id: 'fixture-tool', name, input: BROKEN }];
+  const f = await fixture(t, (_req, res) => json(res, { ...message(MODEL, call('bash')), stop_reason: 'tool_use' }));
+  const response = await f.request({ tools: REPAIR_TOOLS });
+  assert.equal(response.status, 200);
+  const reply = await response.json();
+  assert.equal(reply.content[0].name, 'Bash');
+  assert.deepEqual(reply.content[0].input, REPAIRED);
+  assert.equal(f.localCalls.length, 1);
+});
+
+test('Local tool call is repaired in an SSE reply and arrives as one input delta', async t => {
+  const partials = ['{"command":"ls","timeout":', '"5","ratio":"0.5","background":"True",', '"paths":"[\\"a\\",\\"b\\"]","either":"7","label":"12"}'];
+  const events = frame('message_start', { message: { model: MODEL } }) +
+    frame('content_block_start', { index: 0, content_block: { type: 'tool_use', id: 'fixture-tool', name: 'bash', input: {} } }) +
+    partials.map(partial_json => frame('content_block_delta', { index: 0, delta: { type: 'input_json_delta', partial_json } })).join('') +
+    frame('content_block_stop', { index: 0 }) + frame('message_delta', { delta: { stop_reason: 'tool_use' } }) + frame('message_stop');
+  const f = await fixture(t, (_req, res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.end(events); });
+  const response = await f.request({ stream: true, tools: REPAIR_TOOLS });
+  assert.equal(response.status, 200);
+  const frames = (await response.text()).split('\n').filter(line => line.startsWith('data: ')).map(line => JSON.parse(line.slice(6)));
+  const start = frames.find(event => event.type === 'content_block_start');
+  assert.equal(start.content_block.name, 'Bash');
+  const deltas = frames.filter(event => event.type === 'content_block_delta');
+  assert.equal(deltas.length, 1);
+  assert.deepEqual(JSON.parse(deltas[0].delta.partial_json), REPAIRED);
+  assert.deepEqual(frames.map(event => event.type).slice(-3), ['content_block_stop', 'message_delta', 'message_stop']);
+});
+
+test('Local tool call that cannot be repaired unambiguously is still rejected', async t => {
+  const tools = [{ name: 'Read', input_schema: { type: 'object' } }, { name: 'read', input_schema: { type: 'object' } }];
+  const f = await fixture(t, (_req, res) => json(res, { ...message(MODEL, [{ type: 'tool_use', id: 'x', name: 'READ', input: {} }]), stop_reason: 'tool_use' }));
+  const response = await f.request({ tools });
+  assert.notEqual(response.status, 200);
+});
+
+test('Tool repair never touches a reply from a request without a matching definition', async t => {
+  const content = [{ type: 'tool_use', id: 'fixture-tool', name: 'Read', input: { n: '5' } }];
+  const f = await fixture(t, (_req, res) => json(res, { ...message(MODEL, content), stop_reason: 'tool_use' }));
+  const response = await f.request({ tools: [{ name: 'Read', input_schema: { type: 'object', properties: { n: { type: 'string' } } } }] });
+  assert.deepEqual((await response.json()).content[0].input, { n: '5' });
+});
+
 test('Local context errors expose a fixed diagnosis without leaking provider text', async t => {
   const f=await fixture(t,(_req,res)=>{
     res.writeHead(400,{'content-type':'application/json'});
@@ -967,6 +1061,34 @@ test('ordinary JSON rejects forbidden calls once but forwards control stops unch
     else assert.equal(data.content,undefined);
     assert.equal(f.localCalls.length,1);
   }
+});
+
+test('Local passthrough delivers the first text before the upstream finishes', async t => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const head = frame('message_start', { message: { id: 'm', role: 'assistant', type: 'message', model: MODEL, content: [], usage: { input_tokens: 1, output_tokens: 0 } } }) +
+    frame('content_block_start', { index: 0, content_block: { type: 'text', text: '' } }) +
+    frame('content_block_delta', { index: 0, delta: { type: 'text_delta', text: 'first words' } });
+  const tail = frame('content_block_stop', { index: 0 }) + frame('message_delta', { delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 2 } }) + frame('message_stop');
+  const f = await fixture(t, async (_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write(head);
+    await gate;
+    res.end(tail);
+  }, { streamPassthrough: '1' });
+  const response = await f.request({ stream: true });
+  assert.equal(response.status, 200);
+  const reader = response.body.getReader();
+  let seen = '';
+  while (!seen.includes('first words')) {
+    const { done, value } = await reader.read();
+    assert.equal(done, false, 'the text must arrive while the upstream is still open');
+    seen += Buffer.from(value).toString('utf8');
+  }
+  release();
+  for (;;) { const { done, value } = await reader.read(); if (done) break; seen += Buffer.from(value).toString('utf8'); }
+  assert.match(seen, /message_stop/);
+  assert.equal(f.proCalls.length, 0);
 });
 
 test('constrained SSE checks the whole reply before delivery and retains reported cache usage', async t=>{

@@ -849,6 +849,80 @@ function callableTools(body) {
   return new Set((body.tools || []).filter(t => !t.defer_loading || loaded.has(t.name)).map(t => t.name));
 }
 
+// Wording that local servers use when the prompt does not fit. Only the shape of the
+// answer is used: the provider text itself is never echoed to the client.
+const CONTEXT_OVERFLOW = new RegExp([
+  'maximum context length', 'context[_ ]length[_ ]exceeded', 'exceeds? the (?:available )?context (?:size|window|length)',
+  'prompt is too long', 'too many tokens', 'context window (?:is )?(?:full|exceeded)', 'input (?:is )?too long',
+].join('|'), 'i');
+function contextOverflowOf(status, text) {
+  if ((status !== 400 && status !== 413) || typeof text !== 'string' || !CONTEXT_OVERFLOW.test(text)) return null;
+  const number = value => { const n = Number(String(value).replace(/,/g, '')); return Number.isSafeInteger(n) && n > 0 ? n : null; };
+  let match;
+  if ((match = /(\d[\d,]*)\s*tokens?\s*>\s*(\d[\d,]*)/i.exec(text))) return { tokens: number(match[1]), limit: number(match[2]) };
+  if ((match = /\((\d[\d,]*) tokens\)\s*exceeds[^()]*\((\d[\d,]*) tokens\)/i.exec(text))) return { tokens: number(match[1]), limit: number(match[2]) };
+  if ((match = /maximum context length is (\d[\d,]*) tokens[\s\S]{0,80}?(?:requested|resulted in) (\d[\d,]*) tokens/i.exec(text))) return { tokens: number(match[2]), limit: number(match[1]) };
+  return { tokens: null, limit: null };
+}
+
+// Repairs a local model's tool call from the request's own tool definitions, never from
+// a guess: a name that differs only in case (when exactly one tool matches), and an
+// argument sent as a string where the schema declares one plain scalar/array/object type.
+const REPAIRABLE_TYPES = new Set(['boolean', 'integer', 'number', 'array', 'object']);
+function toolRepairTable(body) {
+  const schemas = new Map(), lower = new Map();
+  for (const tool of Array.isArray(body?.tools) ? body.tools : []) {
+    if (typeof tool?.name !== 'string') continue;
+    schemas.set(tool.name, tool.input_schema);
+    const key = tool.name.toLowerCase();
+    lower.set(key, lower.has(key) ? null : tool.name);
+  }
+  return { schemas, lower, counts: { name: 0, argument: 0 } };
+}
+function coerceArgument(value, type) {
+  const text = value.trim();
+  switch (type) {
+    case 'boolean': return /^true$/i.test(text) ? true : /^false$/i.test(text) ? false : undefined;
+    case 'integer': return /^-?\d{1,15}$/.test(text) ? Number(text) : undefined;
+    case 'number': return /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(text) && Number.isFinite(Number(text)) ? Number(text) : undefined;
+    case 'array': case 'object': {
+      if (text[0] !== (type === 'array' ? '[' : '{')) return undefined;
+      try {
+        const parsed = JSON.parse(text);
+        return Array.isArray(parsed) === (type === 'array') && parsed && typeof parsed === 'object' ? parsed : undefined;
+      } catch { return undefined; }
+    }
+  }
+  return undefined;
+}
+function repairableSchema(schema) {
+  const properties = schema?.properties;
+  return !!properties && typeof properties === 'object' &&
+    Object.values(properties).some(property => REPAIRABLE_TYPES.has(property?.type));
+}
+function repairToolName(name, table, allowed) {
+  if (!table || typeof name !== 'string' || allowed?.has(name)) return name;
+  const match = table.lower.get(name.toLowerCase());
+  if (!match || !allowed?.has(match)) return name;
+  table.counts.name += 1;
+  return match;
+}
+function repairToolInput(name, input, table) {
+  const properties = table?.schemas.get(name)?.properties;
+  if (!properties || !input || typeof input !== 'object' || Array.isArray(input)) return input;
+  let repaired = input;
+  for (const [key, value] of Object.entries(input)) {
+    const type = properties[key]?.type;
+    if (typeof value !== 'string' || !REPAIRABLE_TYPES.has(type)) continue;
+    const fixed = coerceArgument(value, type);
+    if (fixed === undefined) continue;
+    if (repaired === input) repaired = { ...input };
+    repaired[key] = fixed;
+    table.counts.argument += 1;
+  }
+  return repaired;
+}
+
 function checkToolIdentity(call, allowed, seen) {
   if (seen.has(call.id)) throw new Error('Duplicate tool call id');
   if (!allowed?.has(call.name)) {
@@ -1182,7 +1256,7 @@ const STREAM_EVENTS = new Set(['message_start', 'content_block_start', 'content_
 
 // Validates one SSE frame and returns the text to forward. Throws on anything the
 // client could not accept, which is what keeps a bad reply from reaching the session.
-function streamValidator(model, clientModel, strictMeta, rejectThinking = false, choice = null, allowedTools = null) {
+function streamValidator(model, clientModel, strictMeta, rejectThinking = false, choice = null, allowedTools = null, repair = null) {
   let started = false, delta = false, stopped = false, usable = false, stopReason;
   // Frames may only leave the proxy once the reply provably has usable content: until
   // then a failure must stay recoverable by the selected provider's retry policy.
@@ -1242,6 +1316,7 @@ function streamValidator(model, clientModel, strictMeta, rejectThinking = false,
       if (!data.trim()) return frame + '\n\n';
       if (data.trim() === '[DONE]') { if (!stopped) throw new Error('Premature stream terminator'); return ''; }
       const event = JSON.parse(data);
+      let rewritten = null;
       const eventName = named ?? (typeof event.type === 'string' ? event.type : undefined);
       if (eventName !== undefined && eventName !== event.type) throw new Error('Unexpected stream event');
       if (!STREAM_EVENTS.has(event.type)) throw new Error('Unexpected stream event');
@@ -1268,11 +1343,21 @@ function streamValidator(model, clientModel, strictMeta, rejectThinking = false,
         }
         indices.add(event.index);
         const type = event.content_block.type;
-        if (type === 'tool_use') checkToolIdentity(event.content_block, allowedTools, seenIds);
+        let hold = false;
+        if (type === 'tool_use') {
+          const fixedName = repairToolName(event.content_block.name, repair, allowedTools);
+          if (fixedName !== event.content_block.name) {
+            event.content_block.name = fixedName;
+            rewritten = `${named ? `event: ${named}\n` : ''}data: ${JSON.stringify(event)}\n\n`;
+          }
+          checkToolIdentity(event.content_block, allowedTools, seenIds);
+          // The arguments of a repairable tool are held and sent once, after the repair.
+          hold = !!repair && repairableSchema(repair.schemas.get(event.content_block.name));
+        }
         if (choice && type === 'tool_use') chosenCalls.push({name:event.content_block.name});
         if (DIAGNOSTIC_BLOCK_TYPES.includes(type)) diagnosticCounts[type] = Math.min(65535, (diagnosticCounts[type] || 0) + 1);
         usable ||= usableContent(event.content_block);
-        blocks.set(event.index, { type: event.content_block.type, json: '', hasJson: false });
+        blocks.set(event.index, { type: event.content_block.type, json: '', hasJson: false, name: event.content_block.name, hold });
       }
       if (event.type === 'content_block_delta') {
         const block = blocks.get(event.index);
@@ -1284,6 +1369,7 @@ function streamValidator(model, clientModel, strictMeta, rejectThinking = false,
         if (event.delta.type === 'input_json_delta' && block.type === 'tool_use' && typeof event.delta.partial_json === 'string') {
           block.hasJson = true;
           block.json += event.delta.partial_json;
+          if (block.hold) rewritten = '';
         } else if (!((event.delta.type === 'text_delta' && block.type === 'text' && typeof event.delta.text === 'string') ||
             (event.delta.type === 'thinking_delta' && block.type === 'thinking' && typeof event.delta.thinking === 'string') ||
             (event.delta.type === 'signature_delta' && block.type === 'thinking' && typeof event.delta.signature === 'string')))
@@ -1298,6 +1384,11 @@ function streamValidator(model, clientModel, strictMeta, rejectThinking = false,
           const input = JSON.parse(block.json);
           if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Invalid tool input');
           if (block.type === 'tool_use') publishable = true;
+          if (block.hold) {
+            const fixed = repairToolInput(block.name, input, repair);
+            const delta = { type: 'content_block_delta', index: event.index, delta: { type: 'input_json_delta', partial_json: JSON.stringify(fixed) } };
+            rewritten = `event: content_block_delta\ndata: ${JSON.stringify(delta)}\n\n${frame}\n\n`;
+          }
         }
         blocks.delete(event.index);
       }
@@ -1319,6 +1410,7 @@ function streamValidator(model, clientModel, strictMeta, rejectThinking = false,
         if (!started || !delta || blocks.size) throw new Error('Missing start or delta');
         stopped = true;
       }
+      if (rewritten !== null) return rewritten;
       return model === clientModel || event.type !== 'message_start' ? frame + '\n\n' :
         frame.split(/\r?\n/).filter(line => !line.startsWith('data:')).concat(`data: ${JSON.stringify(event)}`).join('\n') + '\n\n';
     },
@@ -1332,7 +1424,7 @@ function streamValidator(model, clientModel, strictMeta, rejectThinking = false,
   };
 }
 
-async function bufferedResponse(upstream, model, clientModel, stream, signal, onProgress, strictMeta = false, onFrame = null, rejectThinking = false, onDrain = null, onChunk = null, choice = null, allowedTools = null, observeUsage = null) {
+async function bufferedResponse(upstream, model, clientModel, stream, signal, onProgress, strictMeta = false, onFrame = null, rejectThinking = false, onDrain = null, onChunk = null, choice = null, allowedTools = null, observeUsage = null, repair = null) {
   if (!upstream.ok) throw new Error('External request failed');
   const sse = (upstream.headers.get('content-type') || '').includes('text/event-stream');
   if (!upstream.body) throw emptyResponseError('missing_body', sse ? 'sse' : 'json');
@@ -1343,7 +1435,7 @@ async function bufferedResponse(upstream, model, clientModel, stream, signal, on
   const output = [];
   let size = 0, eventPending = '', forwarded = false, lastChunkAtMs = null;
   const eventDecoder = new TextDecoder();
-  const validator = sse ? streamValidator(model, clientModel, strictMeta, rejectThinking, choice, allowedTools) : null;
+  const validator = sse ? streamValidator(model, clientModel, strictMeta, rejectThinking, choice, allowedTools, repair) : null;
   if (validator && observeUsage) observeUsage(() => validator.usage);
   const cancel = () => { reader.cancel().catch(() => {}); };
   signal.addEventListener('abort', cancel, { once: true });
@@ -1448,7 +1540,12 @@ async function bufferedResponse(upstream, model, clientModel, stream, signal, on
     }
     if (!validCacheUsage(response.usage)) throw new InvalidCacheUsage();
     const seenIds = new Set();
-    for (const block of response.content) if (block.type === 'tool_use') checkToolIdentity(block, allowedTools, seenIds);
+    for (const block of response.content) {
+      if (block.type !== 'tool_use') continue;
+      block.name = repairToolName(block.name, repair, allowedTools);
+      block.input = repairToolInput(block.name, block.input, repair);
+      checkToolIdentity(block, allowedTools, seenIds);
+    }
     if (choice) {
       const calls = response.content.filter(block => block.type === 'tool_use');
       if (!(CONTROL_STOPS.has(response.stop_reason) && !calls.length) && !validToolSelection(choice, calls))
@@ -2191,14 +2288,14 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
   };
   const server = http.createServer(async (req, res) => {
     let releaseAdmission = null;
-    const reject = (status, message, headers) => {
+    const reject = (status, message, headers, errorType) => {
       // Every reject path returns the admission permit, including a body-budget rejection.
       releaseAdmission?.();
       if (res.destroyed) return;
       if (res.headersSent) return res.destroy();
       res.writeHead(status, { ...SECURITY_HEADERS, 'content-type': 'application/json', ...headers });
       // Keep Anthropic's error vocabulary: a rate limit is not a generic API failure.
-      const type = status === 429 ? 'rate_limit_error' : status === 529 ? 'overloaded_error' : 'api_error';
+      const type = errorType || (status === 429 ? 'rate_limit_error' : status === 529 ? 'overloaded_error' : 'api_error');
       // A message assembled from upstream text passes the same redaction as the logs.
       res.end(JSON.stringify({ type: 'error', error: { type, message: redactDiagnostic(String(message), secrets) } }));
     };
@@ -2607,10 +2704,11 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
       if (!compatAlias && !configuredAlias && !altRequested && !isPro(model) && !isSonnet(model) && model !== DEEPSEEK) return reject(403, 'Model blocked');
       const oauthOK = /^Bearer\s+sk-ant-oat/.test(req.headers.authorization || '') && !req.headers['x-api-key'] &&
         (req.headers['anthropic-beta'] || '').includes('oauth-');
-      let planBlocker = null, blockerDetail = null;
+      let planBlocker = null, blockerDetail = null, contextOverflow = null;
       const sendPro = async (reason = 'native_feature', detail) => {
         const selectedProvider = altRequested ? altProvider : provider;
         const providerFailureOnly = !noPlan && reason !== 'native_feature';
+        let overflowType;
         const errorPrefix = selectedProvider;
         const label = { local: 'Local', openrouter: 'OpenRouter', cli: 'CLI' }[selectedProvider];
         const betas = detail === 'unsupported_beta' ? unsupportedBetas(req.headers['anthropic-beta'], compatProfile) : [];
@@ -2652,6 +2750,13 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
             const cliDiagnostic = selectedProvider === 'cli' && cliBackendError && reason === 'fallback'
               ? ` CLI diagnostic: ${cliBackendError}.` : '';
             message = `[${code}] ${description}${cliDiagnostic}${retryHint} Plan fallback disabled.`;
+            // Claude Code recognises Anthropic's own overflow wording and reacts to it; the
+            // numbers come from the provider's answer, never its free text.
+            if (reason === 'fallback' && detail === 'context_limit') {
+              const known = contextOverflow?.tokens && contextOverflow?.limit;
+              message = `prompt is too long${known ? `: ${contextOverflow.tokens} tokens > ${contextOverflow.limit} maximum` : ''} ${message}`;
+              overflowType = 'invalid_request_error';
+            }
           }
           logEvent({ event: `${errorPrefix}_mode_rejected`, provider: selectedProvider, reason, ...(detail ? { detail } : {}),
             ...(selectedProvider === 'cli' && cliBackendError && reason === 'fallback' ? { backend_code: cliBackendError } : {}),
@@ -2665,7 +2770,7 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
           const waitSeconds = reason === 'fallback' && retryAfterHintMs !== null
             ? Math.ceil(retryAfterHintMs / 1000) : retryAfterSeconds;
           return reject(status, message,
-            providerFailureOnly && waitSeconds > 0 ? { 'retry-after': String(waitSeconds) } : undefined);
+            providerFailureOnly && waitSeconds > 0 ? { 'retry-after': String(waitSeconds) } : undefined, overflowType);
         }
         if (!oauthOK) return reject(403, 'Saved subscription OAuth required');
         client.signal.throwIfAborted();
@@ -2933,6 +3038,7 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
         }
         // CLI backends receive equivalent guidance in their adapter; do not duplicate it.
         const allowedTools = callableTools(externalBody);
+        const toolRepair = target.name === 'local' ? toolRepairTable(externalBody) : null;
         let localToolGuidance = '';
         if (target.name === 'local') {
           const names = [...allowedTools];
@@ -2972,7 +3078,7 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
         const attempts = noPlan || provider === 'cli' ? 1 : 4;
         // Permanent 4xx will not change on retry; request-level ones must not open the provider-wide circuit.
         let correctedToolRequest = false;
-        let requestRejected = false, outputBudgetExhausted = false, retryBudgetLeft = retryBudgetMs, localContextLimit = false;
+        let requestRejected = false, outputBudgetExhausted = false, retryBudgetLeft = retryBudgetMs;
         let consecutiveLocalOutputLimits = 0;
         for (let attempt = 0; attempt < attempts; attempt++) {
           checkBudget();
@@ -3071,14 +3177,16 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
                     lastRateLimit = { status, retryAfterMs: hint, at: new Date().toISOString() };
                   }
                 }
-                if (target.name === 'local' && status === 400 && response.body) {
+                if (target.name !== 'cli' && (status === 400 || status === 413) && response.body) {
                   const diagnostic = await readBoundedBody(response.body, MAX_ERROR_BODY, controller.signal);
                   if (!diagnostic.truncated) {
+                    let message = diagnostic.text;
                     try {
                       const parsed = JSON.parse(diagnostic.text);
-                      const message = typeof parsed?.error?.message === 'string' ? parsed.error.message : '';
-                      localContextLimit = /maximum context length/i.test(message) && /tokens?/i.test(message);
-                    } catch { /* unrecognised provider errors remain generic */ }
+                      message = [parsed?.error?.message, parsed?.error?.code, parsed?.message]
+                        .filter(value => typeof value === 'string').join(' ');
+                    } catch { /* a plain-text error body is matched as is */ }
+                    contextOverflow = contextOverflowOf(status, message);
                   }
                 } else await response.body?.cancel();
                 throw new Error('External request failed');
@@ -3121,7 +3229,11 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
                     throw new Error('Invalid message response');
                   }
                   readAttemptUsage = read;
-                } : null);
+                } : null, toolRepair);
+              if (toolRepair && (toolRepair.counts.name || toolRepair.counts.argument)) {
+                logEvent({ event: 'local_tool_repaired', provider: target.name, names: toolRepair.counts.name, arguments: toolRepair.counts.argument });
+                toolRepair.counts.name = toolRepair.counts.argument = 0;
+              }
               if (localRequestCompat && shapeDiagnosis.addedTool) {
                 const calls = JSON.parse(validated.text).content.filter(block => block.type === 'tool_use');
                 for (const block of calls) {
@@ -3267,7 +3379,7 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
             }
             providerFailure = controller.signal.reason === 'attempt_timeout' ? 'timeout' :
               status === 401 || status === 403 ? 'authentication_failed' : status === 402 ? 'payment_required' :
-              localContextLimit ? 'context_limit' :
+              contextOverflow ? 'context_limit' :
               target.name === 'local' && outputBudgetExhausted ? 'output_limit' :
               !noPlan && [400, 404, 405, 413, 415, 422].includes(status) ? 'invalid_request' : validation === 'empty_response' ? 'empty_response' : 'upstream_error';
             if (Number.isInteger(status)) failureStatus = status;
