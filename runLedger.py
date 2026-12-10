@@ -370,6 +370,24 @@ class Ledger:
 
         return self._run(operation)
 
+    def last_slot(self, trigger):
+        """The newest slot the scheduler claimed for ``trigger``, or None.
+
+        The autopilot mirrors its runs into this table as ``autopilot:<task>``; those rows
+        are not positions on the schedule, and reading one as the last slot made every later
+        tick fail. They are excluded in SQL because ordering by creation time would
+        otherwise put them first.
+        """
+        trigger = _text(trigger, "trigger_invalid")
+
+        def operation(db):
+            record = db.execute(
+                "SELECT slot FROM runs WHERE trigger=? AND substr(slot, 1, 10) != 'autopilot:'"
+                " ORDER BY created_at DESC, rowid DESC LIMIT 1", (trigger,)).fetchone()
+            return None if record is None else record[0]
+
+        return self._run(operation)
+
     def counts(self):
         """Every state in ``STATES``, with 0 for states no row holds yet."""
         def operation(db):

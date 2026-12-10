@@ -224,9 +224,10 @@ class TickTest(WatchdogCase):
         self.policy(min_minutes_between_runs=0)
         runner = Recorder(None, "")
         with mock.patch.dict(os.environ, {ARMED: "1"}):
-            # A failed inbox write leaves the task pending; the autopilot would otherwise be
-            # willing to run it again, so the watchdog has to remember the UNKNOWN outcome.
-            with mock.patch.object(autopilot, "_mark_inbox", return_value="failed"):
+            # The queue entry stays pending (the mark finds nothing to mark); the autopilot
+            # would otherwise be willing to run it again, so both the run row that owns the
+            # task id and the watchdog's own memory have to refuse the UNKNOWN outcome.
+            with mock.patch.object(autopilot, "_mark_inbox", return_value="missing"):
                 first = self.tick(runner=runner)
             self.assertEqual(1, len(scheduler.pending(path=self.inbox)))
             second = self.tick(runner=runner)

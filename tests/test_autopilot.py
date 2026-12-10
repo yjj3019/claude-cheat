@@ -409,8 +409,8 @@ class ExecutionTest(AutopilotCase):
         self.assertEqual(1, self.accepted())
         planned = self.plan([self.task()], policy=policy)
         self.assertFalse(planned["tasks"][0]["allowed"])
-        self.assertIn(planned["tasks"][0]["code"],
-                      (autopilot.APPROVAL_STALE, autopilot.BUDGET_EXHAUSTED))
+        self.assertEqual(autopilot.TASK_ACTIVE, planned["tasks"][0]["code"],
+                         "a task that already owns a run row is refused by name")
         refused = self.run_task(policy=policy, runner=runner)
         self.assertFalse(refused["allowed"])
         self.assertEqual(1, len(runner.calls))

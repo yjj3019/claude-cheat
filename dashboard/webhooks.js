@@ -11,6 +11,7 @@ const WEBHOOK_TEXT = {
   webhook_invalid: '요청 형식이 올바르지 않습니다',
   webhook_too_large: '본문이 너무 큽니다(최대 64KiB)',
   webhook_rate_limited: '분당 요청 한도를 넘었습니다',
+  webhook_replayed: '이미 받은 서명입니다(재전송)',
   manifest_missing: '훅 정의 파일이 없습니다',
   manifest_invalid: '훅 정의 파일이 올바르지 않습니다',
   manifest_too_large: '훅 정의 파일이 너무 큽니다',
@@ -25,6 +26,7 @@ const WEBHOOK_TEXT = {
 const WEBHOOK_DETAIL_TEXT = {
   id: '훅 ID', secret: '비밀 값', trigger: '대상 트리거', task: '작업', max_requests_per_minute: '분당 한도',
   template: '본문 템플릿', template_placeholder: '템플릿 자리표시자', enabled: '사용 여부',
+  require_timestamp: '재전송 보호',
   entry: '훅 정의', hooks: '훅 목록',
 };
 
@@ -109,9 +111,19 @@ function webhookRow(row) {
   const toggle = enabled
     ? `<button class="btn btn-sm btn-ghost" type="button" onclick="toggleWebhookHook('${esc(id)}', false)">중지</button>`
     : `<button class="btn btn-sm btn-ghost" type="button" onclick="toggleWebhookHook('${esc(id)}', true)">사용</button>`;
+  // A hook stored before replay protection existed reads as off; say so instead of
+  // letting "enabled" look like "protected".
+  const guarded = row.require_timestamp === true;
+  const guard = guarded
+    ? '<span class="pill pill-ok">재전송 보호 켜짐</span>'
+    : '<span class="pill pill-bad">재전송 보호 꺼짐</span>';
+  const guardToggle = guarded
+    ? `<button class="btn btn-sm btn-ghost" type="button" onclick="toggleWebhookGuard('${esc(id)}', false)">재전송 보호 끄기</button>`
+    : `<button class="btn btn-sm btn-ghost" type="button" onclick="toggleWebhookGuard('${esc(id)}', true)">재전송 보호 켜기</button>`;
   return `<article class="connector" data-webhook-id="${esc(id)}">
     <header class="connector-h"><div><h3>${esc(id)}</h3>
       ${state}
+      ${guard}
       <span class="pill pill-mute">분당 ${esc(count)}회</span>
       <span class="pill pill-mute">${esc(row.trigger || '트리거 없음')}</span></div></header>
     <div class="connector-meta">
@@ -124,6 +136,7 @@ function webhookRow(row) {
     </div>
     <div class="connector-actions">
       ${toggle}
+      ${guardToggle}
       <button class="btn btn-sm btn-ghost" type="button" onclick="removeWebhookHook('${esc(id)}')">삭제</button>
     </div>
   </article>`;
@@ -172,6 +185,8 @@ async function addWebhookHook() {
     task: webhookValue('webhook-task').trim(),
     template: webhookValue('webhook-template').trim(),
     max_requests_per_minute: Number(webhookValue('webhook-rpm') || 10),
+    require_timestamp: Boolean(document.getElementById('webhook-require-timestamp')
+      && document.getElementById('webhook-require-timestamp').checked),
   };
   webhookStatus('webhook-add-status', '추가하는 중…');
   const data = await webhookRequest({action: 'add', entry});
@@ -201,6 +216,21 @@ async function toggleWebhookHook(id, enabled) {
   renderWebhooks(data);
   webhookStatus('webhook-list-status',
     enabled ? '훅을 사용하도록 설정했습니다.' : '훅을 중지했습니다.');
+  return data;
+}
+
+async function toggleWebhookGuard(id, on) {
+  webhookStatus('webhook-list-status', on ? '재전송 보호를 켜는 중…' : '재전송 보호를 끄는 중…');
+  const data = await webhookRequest({action: 'update', id,
+    entry: {require_timestamp: Boolean(on)}});
+  if (data.error) {
+    webhookStatus('webhook-list-status', webhookError(data), true);
+    return data;
+  }
+  renderWebhooks(data);
+  webhookStatus('webhook-list-status', on
+    ? '재전송 보호를 켰습니다. 발신자는 타임스탬프가 들어간 서명을 보내야 합니다.'
+    : '재전송 보호를 껐습니다. 가로챈 요청을 다시 보내도 막지 못합니다.');
   return data;
 }
 

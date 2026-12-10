@@ -16,6 +16,7 @@ actions explicitly update the shared configuration file. Run it next to a routin
 
 import argparse
 import atomicReplace
+import manifestStore
 import contextlib
 import concurrent.futures
 import gzip
@@ -121,7 +122,12 @@ TOKEN_PATH = ROOT / ".dashboard.token"
 _TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{16,128}")
 
 
-def _load_or_create_token(path=None):
+def _load_or_create_token(path=None, narrow=None):
+    # An existing, looser token file is narrowed to the current user once at load (Windows
+    # ignores 0o600). The token is not rotated: tabs opened with the write_url depend on it.
+    # The import-time call (path=None) leaves an existing file alone so merely importing
+    # this module, as tests do, never changes a real file's ACL; main() narrows it instead.
+    narrow = (path is not None) if narrow is None else narrow
     path = TOKEN_PATH if path is None else Path(path)
     env_token = os.environ.pop("DASHBOARD_TOKEN", "")
     if env_token and _TOKEN_PATTERN.fullmatch(env_token):
@@ -143,10 +149,12 @@ def _load_or_create_token(path=None):
 
     existing = read()
     if existing:
+        if narrow:
+            manifestStore.restrict_to_owner(path)
         return existing
     fresh = secrets.token_urlsafe(24)
     try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        fd = manifestStore.open_private(path, exclusive=True)
     except FileExistsError:
         # Another dashboard created it first; prefer its token when it becomes readable. A
         # corrupt file stays unreadable, so replace it instead of returning an unpersisted token.
@@ -156,7 +164,8 @@ def _load_or_create_token(path=None):
                 return existing
             time.sleep(0.01)
         try:
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            manifestStore.restrict_to_owner(path)
+            fd = manifestStore.open_private(path, exclusive=False)
         except OSError:
             return fresh
     except OSError:
@@ -4655,6 +4664,26 @@ def trigger_action(payload, *, path=None, ledger_path=None, inbox=None, now=None
 # Only accepted runs spend it: a refusal is refunded below, because nothing ran.
 AUTOPILOT_RUN_LIMIT = 3
 _AUTOPILOT_RUN_RATE = {"window": -1, "counts": {}}
+# Paid runs in flight in this process. The source-change restart waits for it to reach zero:
+# exiting mid-run would orphan the child and leave a run row nothing ever closes.
+_AUTOPILOT_INFLIGHT = {"count": 0}
+_AUTOPILOT_INFLIGHT_LOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def _autopilot_in_flight():
+    with _AUTOPILOT_INFLIGHT_LOCK:
+        _AUTOPILOT_INFLIGHT["count"] += 1
+    try:
+        yield
+    finally:
+        with _AUTOPILOT_INFLIGHT_LOCK:
+            _AUTOPILOT_INFLIGHT["count"] -= 1
+
+
+def _autopilot_busy():
+    with _AUTOPILOT_INFLIGHT_LOCK:
+        return _AUTOPILOT_INFLIGHT["count"] > 0
 # A queued prompt can carry private text, so the page only ever receives this preview.
 AUTOPILOT_PROMPT_PREVIEW = 160
 
@@ -4669,6 +4698,10 @@ def _autopilot_queue(entries):
     rows = []
     for entry in entries:
         if not isinstance(entry, dict) or not entry.get("id"):
+            continue
+        # An id that cannot be used by ``run_task`` is not a queued task, and it must never
+        # reach the page, which writes ids into inline handlers.
+        if not (isinstance(entry["id"], str) and autopilot.TASK_ID_PATTERN.match(entry["id"])):
             continue
         prompt = entry.get("prompt")
         prompt = " ".join(prompt.split()) if isinstance(prompt, str) else ""
@@ -4791,12 +4824,27 @@ WEBHOOK_REQUEST_LIMIT = 60
 _WEBHOOK_REQUEST_RATE = {"window": -1, "counts": {}}
 # Refusal to HTTP status. A sender has to be able to tell "wrong secret" from "slow down",
 # and none of these bodies echoes the hook id, the secret or the payload.
-_WEBHOOK_STATUS = {"accepted": 202, "webhook_unauthorized": 401, "webhook_stale": 400,
-                   "webhook_invalid": 400, "webhook_too_large": 413,
+#
+# An unauthenticated caller must not learn which hook ids exist, so every refusal that is
+# decided *about the hook or its signature* (unknown id, stopped hook, bad or stale or
+# replayed or malformed signature) is one and the same reply: 401 webhook_unauthorized.
+# The detailed code stays in the registry's counters for the dashboard. 429 is only ever
+# produced after a valid signature, and a disabled receiver (404) is not hook-specific.
+_WEBHOOK_PUBLIC_UNAUTHORIZED = frozenset({
+    "webhook_unauthorized", "webhook_stale", "webhook_invalid", "webhook_replayed",
+    "webhook_hook_disabled", "webhook_unknown_hook"})
+_WEBHOOK_STATUS = {"accepted": 202, "webhook_unauthorized": 401, "webhook_stale": 401,
+                   "webhook_invalid": 401, "webhook_replayed": 401,
+                   "webhook_too_large": 413,
                    "webhook_rate_limited": 429, "webhook_disabled": 404,
-                   "webhook_hook_disabled": 404, "webhook_unknown_hook": 404,
+                   "webhook_hook_disabled": 401, "webhook_unknown_hook": 401,
                    "manifest_missing": 404, "manifest_invalid": 503,
                    "manifest_too_large": 503, "storage_unavailable": 503}
+
+
+def webhook_public_code(code):
+    """The code an HTTP caller sees: hook- and signature-level refusals are indistinguishable."""
+    return "webhook_unauthorized" if code in _WEBHOOK_PUBLIC_UNAUTHORIZED else code
 
 
 def webhook_view(*, path=None, now=None):
@@ -5155,7 +5203,7 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, scheduler.SchedulerError):
             return self._send(503, "application/json; charset=utf-8",
                               json.dumps({"error": "storage_unavailable"}))
-        code = result.get("code") or "webhook_invalid"
+        code = webhook_public_code(result.get("code") or "webhook_invalid")
         status = _WEBHOOK_STATUS.get(code, 200 if result.get("ok") else 400)
         reply = {"ok": bool(result.get("ok")), "code": code}
         if result.get("ok"):
@@ -5240,7 +5288,13 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(429, "application/json; charset=utf-8",
                                       json.dumps({"error": "rate_limited",
                                                   "limit_per_minute": AUTOPILOT_RUN_LIMIT}))
-                result = autopilot_action(payload)
+                # The request is authenticated and fully read; a run may legitimately take
+                # minutes, longer than the slow-client deadline that guards the header phase.
+                # Without this the page saw a network error while the paid run went on, and a
+                # second click started the next attempt.
+                self.server._forget_connection(self.connection)
+                with _autopilot_in_flight():
+                    result = autopilot_action(payload)
                 if result.get("allowed") is not True:
                     _rate_refund(self.client_address[0], state=_AUTOPILOT_RUN_RATE)
             else:
@@ -5822,6 +5876,8 @@ def _auto_reload_loop(initial, bound_port=None):
         return
     while True:
         time.sleep(3)
+        if _autopilot_busy():
+            continue
         try:
             with routeConfig.Store(UPDATE_LOCK_PATH)._cross_process_lock(timeout=0.05):
                 if UPDATE_INCOMPLETE.exists():
@@ -6411,6 +6467,8 @@ def main(argv=None):
     parser.add_argument("--open", dest="open_page", nargs="?", const="settings", default=None,
                         metavar="PAGE", help="Open this dashboard page in the browser (default: settings)")
     args = parser.parse_args(argv)
+    if TOKEN_PATH.exists():
+        manifestStore.restrict_to_owner(TOKEN_PATH)
     if args.stop:
         record = _read_pid_record()
         if not record:

@@ -225,6 +225,21 @@ class LocalCliModeTests(LocalTestCase):
                 proxy.terminate.assert_called_once()
                 proxy.stdin.close.assert_called_once()
 
+    def test_stream_passthrough_reaches_a_local_proxy_only_when_requested(self):
+        self.configure(LOCAL_LLM_API_KEY="private-local-key")
+        for requested in (None, "1"):
+            with self.subTest(requested=requested):
+                proxy = mock.Mock()
+                proxy.stdout.readline.return_value = '{"port":12345}'
+                with mock.patch.dict(os.environ, {"ROUTE_STREAM_PASSTHROUGH": requested} if requested else {}), \
+                        mock.patch.object(route.Path, "home", return_value=self.root), \
+                        mock.patch.object(route.shutil, "which", return_value="synthetic-cli"), \
+                        mock.patch.object(route.subprocess, "Popen", return_value=proxy) as spawn:
+                    if requested is None:
+                        os.environ.pop("ROUTE_STREAM_PASSTHROUGH", None)
+                    with route.routed_session("local", local_only=True):
+                        self.assertEqual(spawn.call_args.kwargs["env"].get("ROUTE_STREAM_PASSTHROUGH"), requested)
+
     def test_compat_invalid_combinations_fail_before_startup(self):
         for args in (["--local-compat"], ["--provider", "local", "--local-compat", "--local-mode"],
                      ["--provider", "local", "--local-compat", "--check-local"],
