@@ -1762,7 +1762,7 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
   // Skill usage evidence: which installed skill a session actually read or invoked. Names
   // only - never a path, a prompt or an output - and bounded, because this rides the request.
   skillEventsPath = process.env.ROUTE_SKILL_EVENTS_PATH,
-  streamPassthrough = process.env.ROUTE_STREAM_PASSTHROUGH,
+  streamPassthrough = process.env.ROUTE_STREAM_PASSTHROUGH, localStream = process.env.ROUTE_LOCAL_STREAM,
   // Idle, not total: a client may send for minutes as long as it keeps sending. 0 disables it.
   requestIdleTimeoutMs = Number.isFinite(Number(process.env.ROUTE_REQUEST_IDLE_TIMEOUT_MS))
     ? Number(process.env.ROUTE_REQUEST_IDLE_TIMEOUT_MS) : 30000,
@@ -2985,6 +2985,16 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
       }
       let retryingWrongStream = false;
       if (target.name === 'local' && body.stream === true && now() < preferLocalJsonUntil) forceJson = true;
+      // Opt-in: a Local-only/compat session may stream too. The reply is still validated frame
+      // by frame and nothing is sent before the first usable content; requests that need the
+      // whole body (a tool_choice, an inlined-tool schema check) keep the buffered path.
+      let localStreaming = false;
+      if (forceJson && localStream === '1' && noPlan && target.name === 'local' && !localRequestCompat &&
+          !openrouterRequestCompat && body.stream === true && !body.tool_choice && now() >= preferLocalJsonUntil) {
+        forceJson = false;
+        localStreaming = true;
+      }
+      const streamsLive = () => localStreaming && !forceJson;
       usageProvider = target.name;
       usageRequestedModel = target.name === 'cli' ? cliRequestedModel : target.model;
       circuitState = circuits[target.name];
@@ -3140,12 +3150,12 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
             controller.abort('attempt_timeout');
           };
           const arm = () => {
-            const wait = target.name === 'local' && !noPlan && !receivedBody ? localFirstByteTimeoutMs : attemptTimeoutMs;
+            const wait = target.name === 'local' && (!noPlan || streamsLive()) && !receivedBody ? localFirstByteTimeoutMs : attemptTimeoutMs;
             clearTimeout(timer);
             timer = setTimeout(() => timeout('deadline'), wait);
           };
           arm();
-          const ceiling = noPlan ? undefined : setTimeout(() => timeout('ceiling'), attemptCeilingMs);
+          const ceiling = noPlan && !streamsLive() ? undefined : setTimeout(() => timeout('ceiling'), attemptCeilingMs);
           let readAttemptUsage;
           let usageFields = DIAGNOSTIC_USAGE_FIELDS;
           let status, retryAfterMs = 0, congested = false;
@@ -3238,7 +3248,7 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
                 res.once('close', done);
               });
               const passthroughEnabled = streamPassthrough === true || streamPassthrough === '1' || streamPassthrough === '2';
-              const streaming = passthroughEnabled && !forceJson && body.stream === true && !body.tool_choice;
+              const streaming = (passthroughEnabled || localStreaming) && !forceJson && body.stream === true && !body.tool_choice;
               // Frames already sent cannot be regenerated, so a streamed reply is not checked for leaked calls.
               if (toolRepair) toolRepair.textCalls = !streaming;
               const validated = await bufferedResponse(response, externalModel, model, forceJson ? false : body.stream,
@@ -3248,7 +3258,7 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
                     recordTiming('externalFirstBody', performance.now() - attemptStarted);
                     phaseMs.externalFirstBody = Number((performance.now() - attemptStarted).toFixed(2));
                   }
-                  noteFirstByte(); if (!noPlan) arm();
+                  noteFirstByte(); if (!noPlan || streamsLive()) arm();
                 }, target.openrouter,
                 streaming ? onFrame : null, !compatProfile && !localOnly, streaming ? onDrain : null,
                 gap => {
@@ -3439,7 +3449,8 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
             // endpoint reports the requested id. Retry once in JSON before publishing
             // anything, and keep the normal exact-model validation on the retry.
             if (target.name === 'local' && validation === 'wrong_model' && !forceJson &&
-                body.stream === true && attempt + 1 < attempts) {
+                body.stream === true && (attempt + 1 < attempts || localStreaming)) {
+              attempts = Math.max(attempts, attempt + 2);
               retryingWrongStream = true;
               forceJson = true;
               externalBody.stream = false;

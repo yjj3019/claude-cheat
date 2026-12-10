@@ -1169,10 +1169,12 @@ def _routed_session(provider: str = "openrouter", local_only: bool = False, loca
         proxy_env["ROUTE_LOG_PATH"] = str(ROOT / ".route.log")
         proxy_env["ROUTE_METRICS_PATH"] = str(ROOT / ".proxy-metrics.json")
         # Opt-in frame passthrough (OpenClaude.ps1 -Stream); the proxy reads it at startup.
-        # Local-only and compat sessions keep buffering: the proxy validates the whole reply
-        # there, so the flag has no effect on them.
         if provider in {"openrouter", "local"} and os.environ.get("ROUTE_STREAM_PASSTHROUGH"):
             proxy_env["ROUTE_STREAM_PASSTHROUGH"] = os.environ["ROUTE_STREAM_PASSTHROUGH"]
+        # The same switch lets a local-only/compat session stream: the proxy validates frame by
+        # frame and bounds silence between chunks instead of the whole generation.
+        if provider == "local" and os.environ.get("ROUTE_STREAM_PASSTHROUGH"):
+            proxy_env["ROUTE_LOCAL_STREAM"] = "1"
         # Opt-in Local admission tuning (Agent Teams / slow local servers). Only well-formed
         # ASCII-digit values inside the documented bounds are forwarded so a typo cannot
         # fail the proxy at startup (the proxy itself rejects out-of-range values); a

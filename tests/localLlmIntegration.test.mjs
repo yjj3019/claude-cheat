@@ -1137,6 +1137,96 @@ test('Local passthrough delivers the first text before the upstream finishes', a
   assert.equal(f.proCalls.length, 0);
 });
 
+// ROUTE_LOCAL_STREAM=1 lets a local-only/compat session stream too; without it those
+// sessions validate the whole reply before sending anything.
+const sseHead = (extra = {}) => frame('message_start', { message: { id: 'm', role: 'assistant', type: 'message', model: MODEL, content: [], usage: { input_tokens: 1, output_tokens: 0 } , ...extra } }) +
+  frame('content_block_start', { index: 0, content_block: { type: 'text', text: '' } });
+const sseText = text => frame('content_block_delta', { index: 0, delta: { type: 'text_delta', text } });
+const sseTail = frame('content_block_stop', { index: 0 }) + frame('message_delta', { delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 2 } }) + frame('message_stop');
+
+async function firstTextWhileOpen(response, marker, release) {
+  const reader = response.body.getReader();
+  let seen = '';
+  const started = Date.now();
+  while (!seen.includes(marker)) {
+    const next = await Promise.race([reader.read(), new Promise(resolve => setTimeout(() => resolve('late'), 800))]);
+    if (next === 'late') { release(); await reader.cancel().catch(() => {}); return null; }
+    if (next.done) break;
+    seen += Buffer.from(next.value).toString('utf8');
+  }
+  release();
+  for (;;) { const { done, value } = await reader.read(); if (done) break; seen += Buffer.from(value).toString('utf8'); }
+  return seen;
+}
+
+for (const [label, option, expectEarly] of [['opted in', '1', true], ['default', undefined, false]]) {
+  test(`local-only session ${label}: first text ${expectEarly ? 'arrives before' : 'waits for'} the end of generation`, async t => {
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const f = await fixture(t, async (_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write(sseHead() + sseText('first words'));
+      await gate;
+      res.end(sseTail);
+    }, { localOnly: true, localStream: option, attemptTimeoutMs: 3000 });
+    // The default session turns the same upstream into a JSON request; the fake answers with
+    // SSE only when asked to stream, so give it a JSON body in that case.
+    const response = await f.request({ stream: true });
+    if (expectEarly) {
+      assert.equal(response.status, 200);
+      const seen = await firstTextWhileOpen(response, 'first words', release);
+      assert.ok(seen, 'text must arrive while the upstream is still open');
+      assert.match(seen, /message_stop/);
+    } else {
+      release();
+      assert.equal(f.localCalls[0].body.stream, false, 'default local-only keeps requesting a whole reply');
+      await response.text().catch(() => {});
+    }
+  });
+}
+
+test('streaming local-only: a live generation outlives the per-attempt total limit', async t => {
+  const f = await fixture(t, async (_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write(sseHead());
+    for (let i = 0; i < 6; i++) { res.write(sseText(`w${i} `)); await new Promise(resolve => setTimeout(resolve, 200)); }
+    res.end(sseTail);
+  }, { localOnly: true, localStream: '1', attemptTimeoutMs: 500 });
+  const response = await f.request({ stream: true });
+  assert.equal(response.status, 200);
+  const text = await response.text();
+  for (let i = 0; i < 6; i++) assert.match(text, new RegExp(`w${i}`));
+  assert.match(text, /message_stop/);
+});
+
+test('streaming local-only: silence between chunks still times out', async t => {
+  const f = await fixture(t, async (_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write(sseHead() + sseText('hello'));
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    res.end(sseTail);
+  }, { localOnly: true, localStream: '1', attemptTimeoutMs: 400 });
+  const response = await f.request({ stream: true });
+  const text = await response.text().catch(() => '');
+  assert.doesNotMatch(text, /message_stop/);
+});
+
+test('streaming local-only: a wrong model id falls back to one JSON attempt', async t => {
+  let calls = 0;
+  const f = await fixture(t, (req, res, request) => {
+    calls++;
+    if (request.body.stream === true) {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      return res.end(sseHead({ model: 'other-model' }).replace(MODEL, 'other-model') + sseText('x') + sseTail);
+    }
+    json(res, { ...message(), id: 'm', role: 'assistant', usage: { input_tokens: 1, output_tokens: 2 } });
+  }, { localOnly: true, localStream: '1', attemptTimeoutMs: 3000 });
+  const response = await f.request({ stream: true });
+  assert.equal(response.status, 200);
+  assert.match(await response.text(), /local fixture answer/);
+  assert.equal(calls, 2);
+});
+
 test('constrained SSE checks the whole reply before delivery and retains reported cache usage', async t=>{
   for(const forbidden of [false,true]) {
     const f=await fixture(t,(_q,r)=>{

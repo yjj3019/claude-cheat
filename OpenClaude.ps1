@@ -32,7 +32,7 @@ param([ValidateSet('Auto', 'OpenRouter', 'Local', 'CLI', 'Sonnet')][string]$Prov
 # An explicit -Provider overrides the saved default for this invocation only.
 # -Stream forwards provider frames as they validate (lower first-token latency) but a late
 # protocol error can no longer fall back to Plan; the default buffers and keeps fallback.
-# It applies to OpenRouter and to Local with Plan; -LocalMode/-LocalCompat sessions keep buffering.
+# It applies to OpenRouter and Local; -LocalMode/-LocalCompat stream frame by frame too (ROUTE_LOCAL_STREAM).
 if ($args.Count -gt 0) {
     Write-Warning 'Use -CliArgs @(''--continue'') for native Claude arguments.'
     exit 2

@@ -239,6 +239,8 @@ class LocalCliModeTests(LocalTestCase):
                         os.environ.pop("ROUTE_STREAM_PASSTHROUGH", None)
                     with route.routed_session("local", local_only=True):
                         self.assertEqual(spawn.call_args.kwargs["env"].get("ROUTE_STREAM_PASSTHROUGH"), requested)
+                        # -Stream also lets a local-only/compat session stream its replies.
+                        self.assertEqual(spawn.call_args.kwargs["env"].get("ROUTE_LOCAL_STREAM"), requested)
 
     def test_compat_invalid_combinations_fail_before_startup(self):
         for args in (["--local-compat"], ["--provider", "local", "--local-compat", "--local-mode"],

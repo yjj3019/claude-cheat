@@ -82,7 +82,8 @@
 
 - 전달은 **첫 유효 콘텐츠가 검증된 뒤** 시작합니다. 빈 응답·thinking 전용·깨진 도구 JSON도 같은 제공자별 실패 정책을 따릅니다.
 - 환경 변수로도 켤 수 있습니다: `$env:ROUTE_STREAM_PASSTHROUGH = '1'; OpenClaude.ps1`
-- OpenRouter와 Local(Plan 병행 모드) 모두 적용됩니다. **Local 전용(`-LocalMode`)·호환(`-LocalCompat`)·`-OpenRouterCompat` 세션은 응답 전체를 검증해야 하므로 이 옵션과 무관하게 버퍼링**합니다.
+- OpenRouter와 Local 모두 적용됩니다. `-LocalMode`·`-LocalCompat` 세션도 `-Stream`(`ROUTE_LOCAL_STREAM=1`)이면 프레임 단위로 검증하며 전달합니다. 이때 타임아웃은 생성 전체가 아니라 **첫 바이트 상한 + 청크 사이 무응답 상한**이고(총 상한은 `attemptCeilingMs`), 살아 있는 긴 생성은 끊기지 않습니다. 같은 가짜 서버로 측정한 첫 바이트는 버퍼링 1537ms, 전달 7ms였습니다(생성 총 시간은 동일). 서버가 SSE의 모델 ID를 다르게 보고하면 전달 전에 한 번 JSON으로 재시도합니다.
+- 전달 중인 응답은 이미 보낸 프레임을 되돌릴 수 없어 5-2의 텍스트 도구 호출 검사를 하지 않습니다. `tool_choice`가 있는 요청, `-OpenRouterCompat`, 인라인 도구 변환 요청은 계속 버퍼링합니다.
 - `tool_choice`가 있는 요청과 전달 시작 후의 실패는 재시도할 수 없습니다.
 
 ## 5-2. Local 모델의 약한 출력 다루기
