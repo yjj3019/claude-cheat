@@ -85,7 +85,8 @@ class WindowsOwnerOnlyTests(unittest.TestCase):
                 self.skipTest("the temporary folder passes no ACEs down to files, so there is nothing to inherit")
             target = Path(directory) / "plain.json"
             manifestStore.write_json(target, {"k": 1})
-            self.assertTrue(any("(I)" in rights for _, rights in _aces(target)))
+            self.assertTrue(any("(I)" in rights for _, rights in _aces(target)),
+                            f"folder {_aces(directory)} file {_aces(target)}")
 
     def test_open_private_exclusive_refuses_an_existing_file(self):
         with tempfile.TemporaryDirectory() as directory:
