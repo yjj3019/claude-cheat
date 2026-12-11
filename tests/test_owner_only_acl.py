@@ -81,6 +81,8 @@ class WindowsOwnerOnlyTests(unittest.TestCase):
 
     def test_non_private_write_keeps_the_inherited_acl(self):
         with tempfile.TemporaryDirectory() as directory:
+            if not any("(OI)" in rights or "(CI)" in rights for _, rights in _aces(directory)):
+                self.skipTest("the temporary folder passes no ACEs down, so there is nothing to inherit")
             target = Path(directory) / "plain.json"
             manifestStore.write_json(target, {"k": 1})
             self.assertTrue(any("(I)" in rights for _, rights in _aces(target)))
