@@ -80,13 +80,17 @@ class WindowsOwnerOnlyTests(unittest.TestCase):
             self.assertIsNotNone(manifestStore.last_restrict_error)
 
     def test_non_private_write_keeps_the_inherited_acl(self):
+        # A plain write must not narrow the file: it keeps every principal its folder grants.
+        # Whether icacls tags those ACEs "(I)" depends on how the runner creates files, so the
+        # check compares who is granted access, not the tag.
         with tempfile.TemporaryDirectory() as directory:
-            if not any("(OI)" in rights for _, rights in _aces(directory)):
+            granted = {principal for principal, rights in _aces(directory)
+                       if "(OI)" in rights}
+            if not granted:
                 self.skipTest("the temporary folder passes no ACEs down to files, so there is nothing to inherit")
             target = Path(directory) / "plain.json"
             manifestStore.write_json(target, {"k": 1})
-            self.assertTrue(any("(I)" in rights for _, rights in _aces(target)),
-                            f"folder {_aces(directory)} file {_aces(target)}")
+            self.assertEqual({principal for principal, _ in _aces(target)}, granted)
 
     def test_open_private_exclusive_refuses_an_existing_file(self):
         with tempfile.TemporaryDirectory() as directory:
