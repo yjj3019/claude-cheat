@@ -146,6 +146,37 @@ for (const [name, status, text, tokens, limit] of OVERFLOWS) {
   });
 }
 
+// Some servers report the overflow with a 5xx or 422. That is a property of the request, not
+// an outage: it must be translated once, not retried, and must not open the circuit.
+for (const [status, text, tokens, limit] of [
+  [500, 'maximum context length is 8192 tokens, however you requested 9000 tokens PRIVATE_MARKER', 9000, 8192],
+  [502, 'upstream: request too large PRIVATE_MARKER', null, null],
+  [422, 'prompt is too long: 9000 tokens > 8192 maximum PRIVATE_MARKER', 9000, 8192],
+  [400, 'input length and `max_tokens` exceed context limit: 7000 + 2000 > 8192 PRIVATE_MARKER', 9000, 8192],
+  [413, 'payload too large PRIVATE_MARKER', null, null],
+]) {
+  test(`Local overflow reported as ${status} is translated once and does not open the circuit`, async t => {
+    let calls = 0;
+    const f = await fixture(t, (_req, res) => {
+      calls++;
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: text } }));
+    });
+    const first = await f.request();
+    const raw = await first.text();
+    assert.equal(first.status, 400);
+    assert.equal(JSON.parse(raw).error.type, 'invalid_request_error');
+    assert.match(JSON.parse(raw).error.message, /^prompt is too long/);
+    if (tokens !== null) assert.ok(JSON.parse(raw).error.message.startsWith(`prompt is too long: ${tokens} tokens > ${limit} maximum`));
+    assert.doesNotMatch(raw, /PRIVATE_MARKER/);
+    assert.equal(calls, 1, 'an overflow is not retried');
+    const second = await f.request();
+    await second.text();
+    assert.equal(calls, 2, 'the next request still reaches Local: the circuit stayed closed');
+    assert.equal(f.proCalls.length, 0);
+  });
+}
+
 test('An unrelated Local 400 keeps its generic error type', async t => {
   const f=await fixture(t,(_req,res)=>{
     res.writeHead(400,{'content-type':'application/json'});
@@ -236,6 +267,36 @@ for (const localOnly of [false, true]) {
   }
 }
 
+// Reasoning models often write their thinking inline before the call. The leading block is
+// not part of the answer, so it must not hide a call-shaped text from the check.
+for (const leaked of [
+  '<think>I should read the file first.</think>\n<tool_call>{"name":"Read","arguments":{"path":"a.txt"}}</tool_call>',
+  '<thinking attr="x">plan</thinking>\n\n{"name":"Read","arguments":{"path":"a.txt"}}',
+]) {
+  test(`a call written after inline thinking is regenerated once: ${leaked.slice(0, 22)}`, async t => {
+    const replies = [message(MODEL, [{ type: 'text', text: leaked }]),
+      { ...message(MODEL, [{ type: 'tool_use', id: 'fixed', name: 'Read', input: { path: 'a.txt' } }]), stop_reason: 'tool_use' }];
+    const f = await fixture(t, (_req, res) => json(res, replies.shift()));
+    const response = await f.request({ tools: READ_TOOLS });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).content[0].type, 'tool_use');
+    assert.equal(f.localCalls.length, 2);
+  });
+}
+
+for (const [name, text] of [
+  ['thinking followed by prose', '<think>consider</think>\nThe tool_call format is documented in the README.'],
+  ['a think example in the middle of prose', 'Wrap reasoning like <think>x</think> and then <tool_call> tags are used by some models.'],
+  ['thinking that never closes', '<think>still thinking about <tool_call>{"name":"Read","arguments":{}}</tool_call>'],
+]) {
+  test(`inline thinking does not turn an answer into a leaked call: ${name}`, async t => {
+    const f = await fixture(t, (_req, res) => json(res, message(MODEL, [{ type: 'text', text }])));
+    const response = await f.request({ tools: READ_TOOLS });
+    assert.equal(response.status, 200);
+    assert.equal(f.localCalls.length, 1);
+  });
+}
+
 test('a second text-only tool call is rejected, not delivered as an answer', async t => {
   const f = await fixture(t, (_req, res) => json(res, message(MODEL, [{ type: 'text', text: '<tool_call>{"name":"Read"}</tool_call>' }])));
   const response = await f.request({ tools: READ_TOOLS });
@@ -259,22 +320,24 @@ for (const [name, text, tools] of [
 
 // A model stuck in a loop repeats the same call. The proxy only observes it: a counter and
 // a log line without arguments, so the dashboard can show it. Nothing is changed or blocked.
-const toolTurn = (id, name, input) => [
+const toolTurn = (id, name, input, result = 'same result') => [
   { role: 'assistant', content: [{ type: 'tool_use', id, name, input }] },
-  { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'same result' }] },
+  { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: result }] },
 ];
 const repeatedCount = async f => (await (await fetch(new URL('/api/metrics', f.proxyUrl),
   { headers: { 'x-local-route-token': 'loopback-nonce' } })).json()).efficiency.repeated_tool_calls;
 
 for (const [name, history, expected] of [
   ['three identical calls in a row', [...toolTurn('a', 'Read', { path: 'x', n: 1 }), ...toolTurn('b', 'Read', { n: 1, path: 'x' }), ...toolTurn('c', 'Read', { path: 'x', n: 1 })], 1],
+  ['identical calls whose results keep changing (polling)', [...toolTurn('a', 'Bash', { command: 'status' }, 'running 1'), ...toolTurn('b', 'Bash', { command: 'status' }, 'running 2'), ...toolTurn('c', 'Bash', { command: 'status' }, 'done')], 0],
+  ['null and missing arguments are the same call', [...toolTurn('a', 'Read', { path: 'x', limit: null }), ...toolTurn('b', 'Read', { path: 'x' }), ...toolTurn('c', 'Read', { limit: null, path: 'x' })], 1],
   ['two identical calls', [...toolTurn('a', 'Read', { path: 'x' }), ...toolTurn('b', 'Read', { path: 'x' })], 0],
   ['same tool with different input', [...toolTurn('a', 'Read', { path: 'x' }), ...toolTurn('b', 'Read', { path: 'y' }), ...toolTurn('c', 'Read', { path: 'z' })], 0],
   ['identical calls interrupted by another', [...toolTurn('a', 'Read', { p: 1 }), ...toolTurn('b', 'Read', { p: 1 }), ...toolTurn('c', 'Grep', { p: 1 }), ...toolTurn('d', 'Read', { p: 1 })], 0],
 ]) {
   test(`repeated tool call signal: ${name}`, async t => {
     const f = await fixture(t, (_req, res) => json(res, message()));
-    const tools = [{ name: 'Read', input_schema: { type: 'object' } }, { name: 'Grep', input_schema: { type: 'object' } }];
+    const tools = [{ name: 'Read', input_schema: { type: 'object' } }, { name: 'Grep', input_schema: { type: 'object' } }, { name: 'Bash', input_schema: { type: 'object' } }];
     const response = await f.request({ tools, messages: [{ role: 'user', content: 'go' }, ...history, { role: 'user', content: 'continue' }].reduce((all, item) =>
       all.length && all[all.length - 1].role === 'user' && item.role === 'user'
         ? [...all.slice(0, -1), { role: 'user', content: [...(Array.isArray(all.at(-1).content) ? all.at(-1).content : [{ type: 'text', text: all.at(-1).content }]), ...(Array.isArray(item.content) ? item.content : [{ type: 'text', text: item.content }])] }]

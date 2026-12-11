@@ -854,11 +854,18 @@ function callableTools(body) {
 const CONTEXT_OVERFLOW = new RegExp([
   'maximum context length', 'context[_ ]length[_ ]exceeded', 'exceeds? the (?:available )?context (?:size|window|length)',
   'prompt is too long', 'too many tokens', 'context window (?:is )?(?:full|exceeded)', 'input (?:is )?too long',
+  'request too large', 'payload too large', 'exceed(?:s)? context limit',
 ].join('|'), 'i');
+// A server that reports an overflow with a 5xx or 422 still describes the request, not an outage.
+const OVERFLOW_STATUSES = new Set([400, 413, 422, 500, 502]);
 function contextOverflowOf(status, text) {
-  if ((status !== 400 && status !== 413) || typeof text !== 'string' || !CONTEXT_OVERFLOW.test(text)) return null;
+  if (!OVERFLOW_STATUSES.has(status) || typeof text !== 'string' || !CONTEXT_OVERFLOW.test(text)) return null;
   const number = value => { const n = Number(String(value).replace(/,/g, '')); return Number.isSafeInteger(n) && n > 0 ? n : null; };
   let match;
+  if ((match = /(\d[\d,]*)\s*\+\s*(\d[\d,]*)\s*>\s*(\d[\d,]*)/.exec(text))) {
+    const input = number(match[1]), output = number(match[2]);
+    return { tokens: input !== null && output !== null ? input + output : null, limit: number(match[3]) };
+  }
   if ((match = /(\d[\d,]*)\s*tokens?\s*>\s*(\d[\d,]*)/i.exec(text))) return { tokens: number(match[1]), limit: number(match[2]) };
   if ((match = /\((\d[\d,]*) tokens\)\s*exceeds[^()]*\((\d[\d,]*) tokens\)/i.exec(text))) return { tokens: number(match[1]), limit: number(match[2]) };
   if ((match = /maximum context length is (\d[\d,]*) tokens[\s\S]{0,80}?(?:requested|resulted in) (\d[\d,]*) tokens/i.exec(text))) return { tokens: number(match[2]), limit: number(match[1]) };
@@ -929,6 +936,14 @@ function repairToolInput(name, input, table) {
 function looksLikeTextToolCall(text, allowed) {
   if (typeof text !== 'string' || text.length > 20000) return false;
   let body = text.trim();
+  // Reasoning written inline before the call is not part of the answer. Only a closed block
+  // at the very start is set aside; one that never closes hides nothing it could be judged by.
+  const lead = /^<(think|thinking|reasoning|thought|reasoning_scratchpad)(?:\s[^>]*)?>/i.exec(body);
+  if (lead) {
+    const close = new RegExp(`</${lead[1]}\\s*>`, 'i').exec(body.slice(lead[0].length));
+    if (!close) return false;
+    body = body.slice(lead[0].length + close.index + close[0].length).trim();
+  }
   if (/^<tool_call>/i.test(body) || /^<function=[\w.-]+>/i.test(body) || /^<function_calls>/i.test(body)) return true;
   const fence = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(body);
   if (fence) body = fence[1];
@@ -954,18 +969,30 @@ function textOnlyToolCall(content, allowed, repair) {
 const REPEAT_SIGNAL_MIN = 3;
 function canonicalJson(value) {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
-  if (value && typeof value === 'object') return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(',')}}`;
+  // An explicit null and an omitted argument are the same call.
+  if (value && typeof value === 'object') return `{${Object.keys(value).filter(key => value[key] !== null).sort().map(key => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(',')}}`;
   return JSON.stringify(value) ?? 'null';
 }
+// A call counts as repeated only when its result is the same too: polling a status the
+// same way while its answer changes is progress, not a loop.
 function trailingRepeatedToolCall(messages) {
   if (!Array.isArray(messages)) return null;
+  const results = new Map();
+  for (const message of messages) {
+    if (message?.role !== 'user' || !Array.isArray(message.content)) continue;
+    for (const block of message.content) {
+      if (block?.type === 'tool_result' && typeof block.tool_use_id === 'string') results.set(block.tool_use_id, canonicalJson(block.content ?? null));
+    }
+  }
   const calls = [];
   for (let i = messages.length - 1; i >= 0 && calls.length < 40; i--) {
     const message = messages[i];
     if (message?.role !== 'assistant' || !Array.isArray(message.content)) continue;
     for (let j = message.content.length - 1; j >= 0 && calls.length < 40; j--) {
       const block = message.content[j];
-      if (block?.type === 'tool_use' && typeof block.name === 'string') calls.push({ name: block.name, signature: block.name + '\0' + canonicalJson(block.input) });
+      if (block?.type === 'tool_use' && typeof block.name === 'string') {
+        calls.push({ name: block.name, signature: block.name + '\0' + canonicalJson(block.input) + '\0' + (results.get(block.id) ?? '') });
+      }
     }
   }
   if (!calls.length) return null;
@@ -3251,7 +3278,7 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
                     lastRateLimit = { status, retryAfterMs: hint, at: new Date().toISOString() };
                   }
                 }
-                if (target.name !== 'cli' && (status === 400 || status === 413) && response.body) {
+                if (target.name !== 'cli' && OVERFLOW_STATUSES.has(status) && response.body) {
                   const diagnostic = await readBoundedBody(response.body, MAX_ERROR_BODY, controller.signal);
                   if (!diagnostic.truncated) {
                     let message = diagnostic.text;
@@ -3459,7 +3486,7 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
               target.name === 'local' && outputBudgetExhausted ? 'output_limit' :
               !noPlan && [400, 404, 405, 413, 415, 422].includes(status) ? 'invalid_request' : validation === 'empty_response' ? 'empty_response' : 'upstream_error';
             if (Number.isInteger(status)) failureStatus = status;
-            failureClass = toolError ? 'request' : failureClassOf(status, controller.signal.reason === 'attempt_timeout');
+            failureClass = toolError || contextOverflow ? 'request' : failureClassOf(status, controller.signal.reason === 'attempt_timeout');
             congested = target.name === 'local' &&
               ([429, 503, 529].includes(status) || controller.signal.reason === 'attempt_timeout');
             logEvent({ event: 'external_attempt_failed', provider: target.name, attempt: attempt + 1,
@@ -3522,7 +3549,7 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
             // This attempt is discarded, so its first byte is not the response's.
             firstByteMs = null;
             // 404 is request-level too: a renamed model must not open the provider circuit.
-            if (error?.message === 'Invalid tool selection' || [400, 404, 413, 422].includes(status) || error?.message === 'Thinking response in ordinary mode') requestRejected = true;
+            if (error?.message === 'Invalid tool selection' || contextOverflow || [400, 404, 413, 422].includes(status) || error?.message === 'Thinking response in ordinary mode') requestRejected = true;
             // A second empty generation at the same caller-supplied limit is enough.
             if (consecutiveLocalOutputLimits >= 2 || requestRejected || [401, 402, 403, 404, 405, 415].includes(status)) break;
           } finally {

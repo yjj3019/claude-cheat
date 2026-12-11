@@ -51,6 +51,32 @@
 뿐입니다(`activateProactive`/`pauseProactive`/`setContextBlocked`). 스케줄러는 없습니다. 이름에
 끌려 기능이 있다고 가정하면 안 된다는 사례로 남깁니다.
 
+#### 2.1.1 프록시 선로 관점의 재분석 (2026-12, `bd27cfb` 기준, shallow)
+
+2.1절은 스킬 로딩만 다뤘습니다. 이번에는 "Local·OpenRouter·CLI로 Claude Code를 쓸 때 성능·지능·호환"
+관점에서 `runtimeMetadata.ts`, `autoCompact.ts`, `reactiveCompact.ts`, `withRetry.ts`,
+`smartModelRouting.ts`, `xmlToolCallParsing.ts`, `doomLoop.ts`, `thinkTagSanitizer.ts`,
+`promptCacheBreakDetection.ts`를 전체 정독했습니다. `compact.ts`, `utils/context.ts`,
+`openaiContextWindows.ts`, `rawToolCallParsing.ts`, `streamConversion.ts`는 미열람입니다.
+openclaude는 루프를 직접 소유하므로 **동작은 참고용**이고, 이 프록시에서 구현 가능한 것은 선로 위의 일뿐입니다.
+
+| openclaude의 것 | 판정 | 반영 |
+| --- | --- | --- |
+| 컨텍스트 초과 분류(`openaiErrorClassification.ts`) | 가져옴 | `contextOverflowOf`: Anthropic 표준 문구로 번역, 5xx/422 포함, 재시도·회로 제외 |
+| `<tool_call>`·`<function=>` 텍스트 호출(`xmlToolCallParsing.ts`) | 감지만 | 1회 재생성 후 422. 텍스트를 도구 호출로 바꾸지 않음(거절 우선) |
+| 선행 think 처리(`thinkTagSanitizer.ts`) | 감지에만 | 닫힌 선두 블록만 떼고 판단. 본문 제거는 응답 변형이라 하지 않음 |
+| 반복 호출 `doomLoop.ts` | 신호만 | 결과까지 같을 때만 계수(openclaude에 없는 폴링 오탐 방어). 차단은 입력 변형이라 하지 않음 |
+| 스트리밍(`streamingOptimizer.ts`) | 가져옴 | `-Stream`을 Local 전용·호환 세션까지 확장 |
+| 한도 소진 문구의 즉시 종결(`withRetry.ts`) | **미구현** | 정책 충돌 없음. 429 본문을 읽는 변경이 필요해 다음 후보 |
+| 프롬프트 캐시 깨짐 원인 분류(`promptCacheBreakDetection.ts`) | **미구현** | 관측 전용으로 가능. 추적 키(서브에이전트 구분) 설계가 선결 |
+| 난이도별 모델 라우팅(`smartModelRouting.ts`) | **측정만 가능** | 전환은 "자동 전환 없음"과 충돌. 판정 키워드가 영어 전용이라 한국어 사용에 부적합 |
+| 컨텍스트 창 선언·한도 표(`runtimeMetadata.ts`) | **보류** | Claude Code가 `CLAUDE_CODE_AUTO_COMPACT_WINDOW`에 반응하는지 확인하지 못함 |
+| max_tokens 자동 축소(402·overflow), 529 후 fallback 모델, 무인 무한 재시도, `model_context_window_exceeded` 합성 | **채택 안 함** | 출력 예산 불변, 자동 전환 없음, 재시도 예산, 응답 조작 금지와 충돌 |
+
+참고: 이 스냅샷의 `reactiveCompact.ts`는 스텁이라 "prompt is too long"에 대한 openclaude의 압축 반응은 확인되지 않습니다.
+Claude Code 2.1.341은 이 문구를 인식하고 "단일 교환은 압축할 수 없다"고 응답했으므로, 압축 시도가 이 오류와
+연결돼 있다는 정황은 있으나 긴 대화에서의 자동 압축은 아직 확인하지 못했습니다.
+
 ### 2.2 `skill-myway` — 검증 규율을 가져왔다
 
 - `scripts/validate_repo.py:485` `check_skills`: 이름이 디렉터리와 같아야 하고(501),
