@@ -70,12 +70,10 @@ openclaude는 루프를 직접 소유하므로 **동작은 참고용**이고, �
 | 한도 소진 문구의 즉시 종결(`withRetry.ts`) | **미구현** | 정책 충돌 없음. 429 본문을 읽는 변경이 필요해 다음 후보 |
 | 프롬프트 캐시 깨짐 원인 분류(`promptCacheBreakDetection.ts`) | **미구현** | 관측 전용으로 가능. 추적 키(서브에이전트 구분) 설계가 선결 |
 | 난이도별 모델 라우팅(`smartModelRouting.ts`) | **측정만 가능** | 전환은 "자동 전환 없음"과 충돌. 판정 키워드가 영어 전용이라 한국어 사용에 부적합 |
-| 컨텍스트 창 선언·한도 표(`runtimeMetadata.ts`) | **보류** | Claude Code가 `CLAUDE_CODE_AUTO_COMPACT_WINDOW`에 반응하는지 확인하지 못함 |
+| 컨텍스트 창 선언·한도 표(`runtimeMetadata.ts`) | **구현 후보(검증됨)** | 2.1.341 실측: `CLAUDE_CODE_AUTO_COMPACT_WINDOW`는 100000 이상에서 압축 시점을 바꾸고 50000은 무시됨. 앞서 "확인하지 못함"이라 한 것은 2턴짜리 짧은 대화로 시험한 탓의 오판이었음 |
 | max_tokens 자동 축소(402·overflow), 529 후 fallback 모델, 무인 무한 재시도, `model_context_window_exceeded` 합성 | **채택 안 함** | 출력 예산 불변, 자동 전환 없음, 재시도 예산, 응답 조작 금지와 충돌 |
 
-참고: 이 스냅샷의 `reactiveCompact.ts`는 스텁이라 "prompt is too long"에 대한 openclaude의 압축 반응은 확인되지 않습니다.
-Claude Code 2.1.341은 이 문구를 인식하고 "단일 교환은 압축할 수 없다"고 응답했으므로, 압축 시도가 이 오류와
-연결돼 있다는 정황은 있으나 긴 대화에서의 자동 압축은 아직 확인하지 못했습니다.
+참고: 이 스냅샷의 `reactiveCompact.ts`는 스텁이라 openclaude로는 "prompt is too long"의 압축 반응을 알 수 없습니다. Claude Code 2.1.341은 직접 실측했습니다. 표준 형식의 초과 오류를 받으면 대화를 줄여 스스로 재시도하고 세션이 이어지며, 이전 형식(`api_error`)에서는 같은 요청을 반복하다 오류로 끝났습니다.
 
 ### 2.2 `skill-myway` — 검증 규율을 가져왔다
 
