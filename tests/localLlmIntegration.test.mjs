@@ -257,6 +257,33 @@ for (const [name, text, tools] of [
   });
 }
 
+// A model stuck in a loop repeats the same call. The proxy only observes it: a counter and
+// a log line without arguments, so the dashboard can show it. Nothing is changed or blocked.
+const toolTurn = (id, name, input) => [
+  { role: 'assistant', content: [{ type: 'tool_use', id, name, input }] },
+  { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'same result' }] },
+];
+const repeatedCount = async f => (await (await fetch(new URL('/api/metrics', f.proxyUrl),
+  { headers: { 'x-local-route-token': 'loopback-nonce' } })).json()).efficiency.repeated_tool_calls;
+
+for (const [name, history, expected] of [
+  ['three identical calls in a row', [...toolTurn('a', 'Read', { path: 'x', n: 1 }), ...toolTurn('b', 'Read', { n: 1, path: 'x' }), ...toolTurn('c', 'Read', { path: 'x', n: 1 })], 1],
+  ['two identical calls', [...toolTurn('a', 'Read', { path: 'x' }), ...toolTurn('b', 'Read', { path: 'x' })], 0],
+  ['same tool with different input', [...toolTurn('a', 'Read', { path: 'x' }), ...toolTurn('b', 'Read', { path: 'y' }), ...toolTurn('c', 'Read', { path: 'z' })], 0],
+  ['identical calls interrupted by another', [...toolTurn('a', 'Read', { p: 1 }), ...toolTurn('b', 'Read', { p: 1 }), ...toolTurn('c', 'Grep', { p: 1 }), ...toolTurn('d', 'Read', { p: 1 })], 0],
+]) {
+  test(`repeated tool call signal: ${name}`, async t => {
+    const f = await fixture(t, (_req, res) => json(res, message()));
+    const tools = [{ name: 'Read', input_schema: { type: 'object' } }, { name: 'Grep', input_schema: { type: 'object' } }];
+    const response = await f.request({ tools, messages: [{ role: 'user', content: 'go' }, ...history, { role: 'user', content: 'continue' }].reduce((all, item) =>
+      all.length && all[all.length - 1].role === 'user' && item.role === 'user'
+        ? [...all.slice(0, -1), { role: 'user', content: [...(Array.isArray(all.at(-1).content) ? all.at(-1).content : [{ type: 'text', text: all.at(-1).content }]), ...(Array.isArray(item.content) ? item.content : [{ type: 'text', text: item.content }])] }]
+        : [...all, item], []) });
+    assert.equal(response.status, 200);
+    assert.equal(await repeatedCount(f), expected);
+  });
+}
+
 test('Local context errors expose a fixed diagnosis without leaking provider text', async t => {
   const f=await fixture(t,(_req,res)=>{
     res.writeHead(400,{'content-type':'application/json'});

@@ -949,6 +949,31 @@ function textOnlyToolCall(content, allowed, repair) {
   return texts.length === 1 && looksLikeTextToolCall(texts[0].text, allowed);
 }
 
+// How many times the newest tool call was already made, identically, back to back. Only the
+// shape is used (tool name plus its arguments with sorted keys); arguments are never logged.
+const REPEAT_SIGNAL_MIN = 3;
+function canonicalJson(value) {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (value && typeof value === 'object') return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(',')}}`;
+  return JSON.stringify(value) ?? 'null';
+}
+function trailingRepeatedToolCall(messages) {
+  if (!Array.isArray(messages)) return null;
+  const calls = [];
+  for (let i = messages.length - 1; i >= 0 && calls.length < 40; i--) {
+    const message = messages[i];
+    if (message?.role !== 'assistant' || !Array.isArray(message.content)) continue;
+    for (let j = message.content.length - 1; j >= 0 && calls.length < 40; j--) {
+      const block = message.content[j];
+      if (block?.type === 'tool_use' && typeof block.name === 'string') calls.push({ name: block.name, signature: block.name + '\0' + canonicalJson(block.input) });
+    }
+  }
+  if (!calls.length) return null;
+  let count = 1;
+  while (count < calls.length && calls[count].signature === calls[0].signature) count++;
+  return { count, name: calls[0].name };
+}
+
 function checkToolIdentity(call, allowed, seen) {
   if (seen.has(call.id)) throw new Error('Duplicate tool call id');
   if (!allowed?.has(call.name)) {
@@ -2090,7 +2115,7 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
   const planBlockers = Object.create(null);
   const planBlockerDetails = Object.create(null);
   const efficiency = { logical_messages: 0, upstream_calls: 0, repeat_calls: 0, measured_calls: 0,
-    observed_input: 0, observed_output: 0, cache_read: 0, cache_write: 0, repeat_tokens: 0, first_call_success: 0, eligible_after_plan: 0, first_local_returns: 0, local_returns: 0, instance_followups: 0 };
+    observed_input: 0, observed_output: 0, cache_read: 0, cache_write: 0, repeat_tokens: 0, repeated_tool_calls: 0, first_call_success: 0, eligible_after_plan: 0, first_local_returns: 0, local_returns: 0, instance_followups: 0 };
   const pendingReturns = new Map();
   let unknownPlan = false;
   let preferLocalJsonUntil = 0;
@@ -2996,6 +3021,15 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
       }
       const streamsLive = () => localStreaming && !forceJson;
       usageProvider = target.name;
+      if (!countTokens) {
+        const repeated = trailingRepeatedToolCall(body.messages);
+        if (repeated && repeated.count >= REPEAT_SIGNAL_MIN) {
+          efficiency.repeated_tool_calls++;
+          logEvent({ event: 'repeated_tool_call', provider: target.name, count: Math.min(repeated.count, 40),
+            tool_kind: ['Read', 'Write', 'Edit', 'Bash', 'ToolSearch', 'TodoWrite', 'Agent', 'Skill', 'Grep', 'Glob'].includes(repeated.name)
+              ? repeated.name : repeated.name.startsWith('mcp__') ? 'mcp' : 'other' });
+        }
+      }
       usageRequestedModel = target.name === 'cli' ? cliRequestedModel : target.model;
       circuitState = circuits[target.name];
       // Native-only requests never consume Local capacity. Queued turns recheck the breaker
