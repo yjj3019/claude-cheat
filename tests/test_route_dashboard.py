@@ -2029,6 +2029,14 @@ class ConfigTests(unittest.TestCase):
                 self.assertEqual(str(caught.exception), "invalid_value")
         self.assertEqual(self.path.read_bytes(), before)
 
+    def test_local_context_window_is_a_bounded_positive_integer(self):
+        base = {"LOCAL_LLM_URL": "http://127.0.0.1:11434/v1/messages", "LOCAL_LLM_MODEL": "fixture"}
+        for good in ("", "  ", "32768", "128000", "1000000"):
+            dash._validate_local({**base, "LOCAL_LLM_CONTEXT_WINDOW": good})
+        for bad in ("abc", "-1", "0", "1.5", "128k", "99999999999", "1e5", "٣٢٠٠٠"):
+            with self.assertRaisesRegex(ValueError, "invalid_local_context_window"):
+                dash._validate_local({**base, "LOCAL_LLM_CONTEXT_WINDOW": bad})
+
     def test_local_validation_covers_url_mode_and_origin(self):
         base = {"LOCAL_LLM_URL": "http://127.0.0.1:11434/v1/messages", "LOCAL_LLM_MODEL": "fixture"}
         dash._validate_local(base)

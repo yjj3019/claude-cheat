@@ -50,8 +50,11 @@ def sign(secret, body=BODY, *, timestamp=None):
 
 
 def hook(hook_id="ci-failure", **fields):
+    # Legacy (body-only) hook: most tests pin that contract; the timestamp-bound one has
+    # its own tests in test_webhook_registry.
     entry = {"id": hook_id, "secret": SECRET, "trigger": "nightly", "task": TASK,
-             "max_requests_per_minute": 10, "created_at": NOW.isoformat()}
+             "max_requests_per_minute": 10, "created_at": NOW.isoformat(),
+             "require_timestamp": False}
     entry.update(fields)
     return entry
 
@@ -106,7 +109,7 @@ class WebhookActionTest(unittest.TestCase):
         self.assertEqual("이슈 {{body.issue.title}} (#{{body.issue.number}})", row["template"])
         result = self.accept(body=json.dumps({"issue": {"title": "Loop hangs", "number": 42}}))
         self.assertTrue(result["ok"], result)
-        self.assertEqual("이슈 Loop hangs (#42)", result["entry"]["prompt"])
+        self.assertEqual("이슈 \u00abLoop hangs\u00bb (#\u00ab42\u00bb)", result["entry"]["prompt"])
 
     def test_an_unknown_placeholder_is_a_validation_error_not_a_render_time_surprise(self):
         entry = hook(template="{{secret}}")
@@ -289,6 +292,17 @@ class WebhookPageTest(unittest.TestCase):
         self.assertIn("action: 'update'", script)
         self.assertIn("entry: {enabled", script)
 
+    def test_the_page_shows_and_edits_replay_protection(self):
+        page, script = dash.WEBHOOKS_PAGE, dash.JS_WEBHOOKS
+        self.assertRegex(page, r'id="webhook-require-timestamp" checked')
+        self.assertIn("x-hub-signature-256", page, "the form must warn who cannot use it")
+        self.assertIn("require_timestamp: Boolean(", script)
+        self.assertIn("재전송 보호 꺼짐", script, "a legacy hook has to read as unprotected")
+        self.assertIn("재전송 보호 켜짐", script)
+        self.assertIn("toggleWebhookGuard", script)
+        self.assertIn("entry: {require_timestamp", script)
+        self.assertIn("webhook_replayed", script)
+
     def test_the_page_posts_only_to_the_webhook_api(self):
         script = dash.JS_WEBHOOKS
         self.assertIn("/api/webhooks", script)
@@ -452,7 +466,7 @@ class WebhookHTTPTest(unittest.TestCase):
         return dash.webhook_action({"action": "list"}, path=self.path, now=NOW)["hook_count"]
 
     # -- POST /hooks/<id> --------------------------------------------------
-    def test_a_missing_disabled_or_unknown_hook_is_a_404_code(self):
+    def test_a_missing_manifest_or_disabled_receiver_is_404_and_an_unknown_hook_is_401(self):
         status, raw, _ = self.post_hook("ci-failure")
         self.assertEqual(404, status, raw)
         self.assertEqual("manifest_missing", json.loads(raw)["code"])
@@ -466,12 +480,13 @@ class WebhookHTTPTest(unittest.TestCase):
 
         self.assertTrue(dash.webhook_action({"action": "enable", "enabled": True},
                                             path=self.path, now=NOW)["enabled"])
+        # An unknown id answers exactly like a bad signature, so ids cannot be enumerated.
         status, raw, _ = self.post_hook("ghost")
-        self.assertEqual(404, status, raw)
-        self.assertEqual("webhook_unknown_hook", json.loads(raw)["code"])
+        self.assertEqual(401, status, raw)
+        self.assertEqual("webhook_unauthorized", json.loads(raw)["code"])
         self.assertFalse(self.inbox.exists())
 
-    def test_a_disabled_hook_is_404_before_the_signature_is_checked(self):
+    def test_a_disabled_hook_is_refused_before_the_signature_is_checked(self):
         self.install()
         status, raw, _ = self.post_json({"action": "update", "id": "ci-failure",
                                          "entry": {"enabled": False}})
@@ -481,9 +496,13 @@ class WebhookHTTPTest(unittest.TestCase):
 
         status, raw, _ = self.post_hook("ci-failure", headers={
             registry.SIGNATURE_HEADER: sign(OTHER_SECRET)})
-        self.assertEqual(404, status, raw)
-        self.assertEqual("webhook_hook_disabled", json.loads(raw)["code"])
+        # Same reply as an unknown hook or a bad signature; the dashboard counter keeps
+        # the precise reason.
+        self.assertEqual(401, status, raw)
+        self.assertEqual("webhook_unauthorized", json.loads(raw)["code"])
         self.assertFalse(self.inbox.exists())
+        row = dash.webhook_view(path=self.path, now=NOW)["hooks"][0]
+        self.assertEqual("webhook_hook_disabled", row["last_refused_code"])
 
         status, raw, _ = self.post_json({"action": "update", "id": "ci-failure",
                                          "entry": {"enabled": True}})
@@ -492,6 +511,43 @@ class WebhookHTTPTest(unittest.TestCase):
         self.assertEqual(202, status, raw)
         self.assertTrue(json.loads(raw)["ok"])
         self.assertEqual(1, len(scheduler.read_inbox(self.inbox)))
+
+    def test_unknown_stopped_and_badly_signed_hooks_cannot_be_told_apart(self):
+        self.install()
+        self.install_second = dash.webhook_action(
+            {"action": "add", "entry": hook("stopped", enabled=False)}, path=self.path, now=NOW)
+        wrong = {registry.SIGNATURE_HEADER: sign(OTHER_SECRET)}
+        replies = {name: self.post_hook(hook_id, headers=dict(wrong))
+                   for name, hook_id in (("unknown", "ghost"), ("stopped", "stopped"),
+                                         ("bad-signature", "ci-failure"))}
+        statuses = {name: reply[0] for name, reply in replies.items()}
+        self.assertEqual({"unknown": 401, "stopped": 401, "bad-signature": 401}, statuses)
+        self.assertEqual(1, len({reply[1] for reply in replies.values()}), replies)
+        self.assertEqual("webhook_unauthorized", json.loads(replies["unknown"][1])["code"])
+        # A disabled receiver is not hook-specific, so it keeps its own answer.
+        dash.webhook_action({"action": "enable", "enabled": False}, path=self.path, now=NOW)
+        status, raw, _ = self.post_hook("ghost", headers=dict(wrong))
+        self.assertEqual((404, "webhook_disabled"), (status, json.loads(raw)["code"]))
+
+    def test_a_timestamp_bound_hook_accepts_once_and_refuses_the_replay_with_401(self):
+        self.install(require_timestamp=True)
+        clock = [NOW]
+        stamp = int(NOW.timestamp())
+        signed = hmac.new(SECRET.encode(), f"{stamp}.{BODY}".encode(), hashlib.sha256).hexdigest()
+        headers = {registry.SIGNATURE_HEADER: f"t={stamp},sha256={signed}"}
+        with self.freeze(clock):
+            first = self.post_hook("ci-failure", headers=dict(headers))
+            clock[0] = NOW + timedelta(seconds=20)
+            replay = self.post_hook("ci-failure", headers=dict(headers))
+            replayed = dash.webhook_view(path=self.path, now=clock[0])["hooks"][0]
+            body_only = self.post_hook("ci-failure", headers={
+                registry.SIGNATURE_HEADER: sign(SECRET, timestamp=int(clock[0].timestamp()))})
+        self.assertEqual(202, first[0], first[1])
+        self.assertEqual(401, replay[0], replay[1])
+        self.assertEqual(401, body_only[0], body_only[1])
+        self.assertEqual("webhook_unauthorized", json.loads(replay[1])["code"])
+        self.assertEqual(1, len(scheduler.read_inbox(self.inbox)))
+        self.assertEqual("webhook_replayed", replayed["last_refused_code"])
 
     def test_a_signed_request_queues_the_task(self):
         self.install()
@@ -531,16 +587,18 @@ class WebhookHTTPTest(unittest.TestCase):
         self.assertEqual("webhook_unauthorized", json.loads(raw)["code"])
         self.assertFalse(self.inbox.exists())
 
-    def test_a_stale_timestamp_is_400_and_queues_nothing(self):
+    def test_a_stale_timestamp_is_401_and_queues_nothing(self):
         self.install()
         too_old = NOW.timestamp() - (registry.DEFAULT_TOLERANCE_SECONDS + 60)
         clock = [NOW]
         with self.freeze(clock):
             status, raw, _ = self.post_hook("ci-failure", headers={
                 registry.SIGNATURE_HEADER: sign(SECRET, timestamp=too_old)})
-        self.assertEqual(400, status, raw)
-        self.assertEqual("webhook_stale", json.loads(raw)["code"])
+        self.assertEqual(401, status, raw)
+        self.assertEqual("webhook_unauthorized", json.loads(raw)["code"])
         self.assertFalse(self.inbox.exists())
+        row = dash.webhook_view(path=self.path, now=NOW)["hooks"][0]
+        self.assertEqual("webhook_stale", row["last_refused_code"])
 
     def test_an_origin_header_is_refused_even_when_signed(self):
         self.install()
@@ -604,9 +662,9 @@ class WebhookHTTPTest(unittest.TestCase):
         expected = {
             "manifest_missing": (404, "code", "manifest_missing"),
             "webhook_disabled": (404, "code", "webhook_disabled"),
-            "webhook_unknown_hook": (404, "code", "webhook_unknown_hook"),
+            "webhook_unknown_hook": (401, "code", "webhook_unauthorized"),
             "webhook_unauthorized": (401, "code", "webhook_unauthorized"),
-            "webhook_stale": (400, "code", "webhook_stale"),
+            "webhook_stale": (401, "code", "webhook_unauthorized"),
             "origin_rejected": (403, "error", "origin_rejected"),
         }
         for name, (status, raw, content_type) in refusals:

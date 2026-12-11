@@ -405,6 +405,66 @@ class SpawnTest(unittest.TestCase):
         self.assertEqual(entry["error"], "command_not_found")
 
 
+@unittest.skipUnless(os.name == "nt", "cmd.exe batch shims exist only on Windows")
+class BatchShimSpawnTest(unittest.TestCase):
+    """A .cmd connector must run with its arguments intact, with or without spaces in its path."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+
+    def shim(self, *parts):
+        folder = Path(self.directory.name, *parts)
+        folder.mkdir(parents=True, exist_ok=True)
+        script = folder / "fake.cmd"
+        script.write_bytes(b'@echo off\r\n(echo [%~1]& echo [%~2]) > "%~dp0out.txt"\r\n')
+        return script
+
+    def spawn_through_client(self, script, args):
+        server = mcp.normalize_server({"name": "shim", "command": str(script), "args": args})
+        client = mcp.Client(server)
+        client.start()
+        try:
+            client.process.wait(timeout=20)
+        finally:
+            client.close()
+        out = script.parent / "out.txt"
+        return out.read_text(encoding="utf-8").split() if out.exists() else None
+
+    def test_a_path_with_spaces_runs_and_keeps_its_arguments(self):
+        script = self.shim("Program Files", "nodejs")
+        self.assertEqual(self.spawn_through_client(script, ["-y", "server"]), ["[-y]", "[server]"])
+
+    def test_a_path_without_spaces_still_runs(self):
+        script = self.shim("plain")
+        self.assertEqual(self.spawn_through_client(script, ["-y", "server"]), ["[-y]", "[server]"])
+
+    def test_an_argument_with_a_space_survives(self):
+        script = self.shim("Program Files", "nodejs")
+        out = self.spawn_through_client(script, ["a b", "c"])
+        self.assertEqual(out, ["[a", "b]", "[c]"])
+
+    def test_session_config_never_hands_a_quote_to_a_list_spawner(self):
+        # Claude Code starts command/args itself; any list spawner escapes an embedded quote
+        # as \", which cmd.exe cannot read. So no argument may carry one.
+        for parts in (("plain",), ("Program Files", "nodejs")):
+            script = self.shim(*parts)
+            server = mcp.normalize_server({"name": "shim", "command": str(script), "args": ["-y", "server"]})
+            entry = mcp.session_config([server], base_env=dict(os.environ))["mcpServers"].get("shim")
+            if entry is None:
+                continue  # skipped because the path cannot be spelled without a quote
+            self.assertFalse(any('"' in part for part in entry["args"]), entry)
+            subprocess.run([entry["command"], *entry["args"]], check=True, timeout=20,
+                           env=entry["env"], creationflags=subprocess.CREATE_NO_WINDOW)
+            self.assertEqual((script.parent / "out.txt").read_text().split(), ["[-y]", "[server]"])
+
+    def test_unsafe_arguments_are_still_refused(self):
+        script = self.shim("Program Files", "nodejs")
+        with self.assertRaises(mcp.ManifestError) as caught:
+            mcp.resolve_command({"command": str(script), "args": ["a&calc"]})
+        self.assertEqual(caught.exception.code, "command_quoting_unsupported")
+
+
 class ClientTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

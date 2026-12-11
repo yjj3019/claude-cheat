@@ -1169,8 +1169,12 @@ def _routed_session(provider: str = "openrouter", local_only: bool = False, loca
         proxy_env["ROUTE_LOG_PATH"] = str(ROOT / ".route.log")
         proxy_env["ROUTE_METRICS_PATH"] = str(ROOT / ".proxy-metrics.json")
         # Opt-in frame passthrough (OpenClaude.ps1 -Stream); the proxy reads it at startup.
-        if provider == "openrouter" and os.environ.get("ROUTE_STREAM_PASSTHROUGH"):
+        if provider in {"openrouter", "local"} and os.environ.get("ROUTE_STREAM_PASSTHROUGH"):
             proxy_env["ROUTE_STREAM_PASSTHROUGH"] = os.environ["ROUTE_STREAM_PASSTHROUGH"]
+        # The same switch lets a local-only/compat session stream: the proxy validates frame by
+        # frame and bounds silence between chunks instead of the whole generation.
+        if provider == "local" and os.environ.get("ROUTE_STREAM_PASSTHROUGH"):
+            proxy_env["ROUTE_LOCAL_STREAM"] = "1"
         # Opt-in Local admission tuning (Agent Teams / slow local servers). Only well-formed
         # ASCII-digit values inside the documented bounds are forwarded so a typo cannot
         # fail the proxy at startup (the proxy itself rejects out-of-range values); a
@@ -1362,7 +1366,42 @@ def check_connection(provider: str, config: dict | None = None) -> int:
         return 1
 
 
-def local_cli_command(claude: str, compat: bool = False) -> list:
+CONTEXT_WINDOW_FLOOR = 80000  # Claude Code 2.1.341 honored 80000 and ignored 70000 in measurement.
+
+
+def declared_context_window(value=None, inherited=False):
+    """The compaction window to hand Claude Code, or None. Anything unusable is reported, never fatal.
+
+    ``inherited`` says the session keeps the user's own CLAUDE_CODE_* variables (compatibility
+    mode); only then does their value win. A Local-only session strips them, so nothing else
+    could apply and ours is sent.
+    """
+    if inherited and "CLAUDE_CODE_AUTO_COMPACT_WINDOW" in os.environ:
+        return None
+    raw = (value if value is not None else os.environ.get("LOCAL_LLM_CONTEXT_WINDOW") or "").strip()
+    if not raw:
+        return None
+    if not (raw.isascii() and raw.isdigit() and 1 <= int(raw) <= 10_000_000):
+        print("Ignoring LOCAL_LLM_CONTEXT_WINDOW: use a whole number of tokens between 1 and 10000000.", file=sys.stderr)
+        return None
+    if int(raw) < CONTEXT_WINDOW_FLOOR:
+        print(f"LOCAL_LLM_CONTEXT_WINDOW is below {CONTEXT_WINDOW_FLOOR}, which Claude Code ignores. "
+              "A context overflow is translated so Claude Code compacts after the error instead.", file=sys.stderr)
+        return None
+    return str(int(raw))
+
+
+def stored_context_window():
+    """The Local window from the environment, else the saved settings (like the other Local settings)."""
+    if os.environ.get("LOCAL_LLM_CONTEXT_WINDOW", "").strip():
+        return os.environ["LOCAL_LLM_CONTEXT_WINDOW"]
+    try:
+        return settings("local").get("LOCAL_LLM_CONTEXT_WINDOW")
+    except (OSError, ValueError):
+        return None
+
+
+def local_cli_command(claude: str, compat: bool = False, context_window=None) -> list:
     try:
         version = subprocess.run([claude, "--version"], capture_output=True, text=True, timeout=10, check=True,
                           encoding="utf-8", errors="replace", creationflags=_NO_WINDOW)
@@ -1381,6 +1420,9 @@ def local_cli_command(claude: str, compat: bool = False) -> list:
     settings = {"alwaysThinkingEnabled": False, "disableAllHooks": True, "autoMemoryEnabled": False,
                 "apiKeyHelper": "", "env": {
         "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(max(8192, int(output_tokens)))}}
+    window = declared_context_window(context_window, inherited=compat)
+    if window:
+        settings["env"]["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = window
     if compat:
         for name in ("alwaysThinkingEnabled", "disableAllHooks", "autoMemoryEnabled"):
             settings.pop(name)
@@ -1471,37 +1513,75 @@ def apply_session_skills(command, *, path=None, roots=None):
     return updated
 
 
-def apply_session_triggers(command, *, path=None):
-    """Hand the pending proactive tasks to a session, then mark them delivered.
+def prepare_session_triggers(command, *, path=None):
+    """Extend the session prompt with the pending proactive tasks, without consuming them.
 
-    A trigger records a task while nobody is watching; this is where the task reaches an
-    agent. Delivery is one-way and idempotent: the inbox row is stamped, the session prompt
-    is extended, and any failure prints one line and leaves the session contained.
+    Returns ``(command, handoff)``. ``handoff`` is None when nothing was added; otherwise pass
+    it to ``commit_session_triggers`` immediately before the CLI is launched and to
+    ``release_session_triggers`` if the launch fails. A trigger records a task while nobody is
+    watching; this is where the task reaches an agent, and it is stamped only once the
+    session is really about to start, so a proxy or CLI that fails to come up leaves the task
+    pending for the next session.
     """
     if "--append-system-prompt" not in command:
-        return command
+        return command, None
+    index = list(command).index("--append-system-prompt") + 1
+    if index >= len(command):
+        return command, None
     try:
         import scheduler
     except (ImportError, OSError, ValueError) as error:
         print(f"Triggers skipped: {getattr(error, 'code', 'unavailable')}", file=sys.stderr)
-        return command
+        return command, None
     try:
         inbox = scheduler.inbox_path(path)
         outstanding = scheduler.pending(path=inbox)
         if not outstanding:
-            return command
+            return command, None
         text = scheduler.session_text(outstanding)
-        # Delivery is stamped only after the prompt is built, so a session that fails to
-        # start leaves the task pending instead of consuming it silently.
-        scheduler.deliver(outstanding, inbox)
     except (scheduler.SchedulerError, OSError, ValueError) as error:
         print(f"Triggers skipped: {getattr(error, 'code', 'unavailable')}", file=sys.stderr)
-        return command
+        return command, None
     updated = list(command)
-    index = updated.index("--append-system-prompt") + 1
-    if index >= len(updated):
-        return command
     updated[index] = f"{updated[index]}\n\n{text}"
+    return updated, {"inbox": inbox, "tasks": outstanding}
+
+
+def commit_session_triggers(handoff):
+    """Stamp the handed tasks as delivered; returns the stamp (or None) for a later release.
+
+    ``deliver`` re-reads the queue under its lock and stamps only the tasks shown to this
+    session, so a task queued in the meantime stays pending for the next one.
+    """
+    if not handoff:
+        return None
+    import scheduler
+    stamp = time.time()
+    try:
+        scheduler.deliver(handoff["tasks"], handoff["inbox"], now=stamp)
+    except (scheduler.SchedulerError, OSError, ValueError) as error:
+        print(f"Triggers not marked delivered: {getattr(error, 'code', 'unavailable')}",
+              file=sys.stderr)
+        return None
+    return stamp
+
+
+def release_session_triggers(handoff, stamp):
+    """Put the tasks back in the queue after the session failed to start."""
+    if not handoff or stamp is None:
+        return
+    import scheduler
+    try:
+        scheduler.undeliver([task["id"] for task in handoff["tasks"]], handoff["inbox"],
+                            stamp=stamp)
+    except (scheduler.SchedulerError, OSError, ValueError):
+        pass
+
+
+def apply_session_triggers(command, *, path=None):
+    """Prepare and immediately commit: the one-step form for a caller that launches at once."""
+    updated, handoff = prepare_session_triggers(command, path=path)
+    commit_session_triggers(handoff)
     return updated
 
 
@@ -1861,14 +1941,16 @@ def launch(provider: str = "auto", local_only: bool = False, local_compat: bool 
               "Local compatibility mode: client integrations enabled. No Plan fallback." if local_compat else
               "Local CLI mode: built-in file/shell tools; native integrations disabled. No Plan fallback.")
         try:
-            command = local_cli_command(claude, compat=True) if compat else local_cli_command(claude)
+            window = stored_context_window() if provider == "local" and not openrouter_compat else None
+            command = (local_cli_command(claude, compat=True, context_window=window) if compat
+                       else local_cli_command(claude, context_window=window))
         except LocalStartupError as exc:
             if openrouter_compat:
                 raise OpenRouterStartupError(exc.code) from None
             raise
         command = apply_session_mcp(command)
         command = apply_session_skills(command)
-        command = apply_session_triggers(command)
+        command, trigger_handoff = prepare_session_triggers(command)
         if openrouter_compat:
             prompt_index = command.index("--append-system-prompt") + 1
             command[prompt_index] = command[prompt_index].replace("Local session", "OpenRouter session")
@@ -1896,10 +1978,13 @@ def launch(provider: str = "auto", local_only: bool = False, local_compat: bool 
                          "LOCAL_LLM_ALLOW_REMOTE", "LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL", "SONNET_PROVIDER", PRO_SESSION_GATE):
                 settings["env"][name] = ""
             command[settings_index] = json.dumps(settings)
+            # The tasks are stamped delivered only now, with the proxy up and the command final.
+            trigger_stamp = commit_session_triggers(trigger_handoff)
             try:
                 exit_code = run_cli(_resolved_cli(command) + print_args + native_args, env, print_prompt)
                 return exit_code
             except OSError:
+                release_session_triggers(trigger_handoff, trigger_stamp)
                 raise startup_error("local_cli_start_failed") from None
     print(f"Sonnet replacement: {provider}. Opus/Haiku/Fable keep Claude Plan OAuth.")
     print("Provider failures return an error without Plan fallback; native-only requests may still use Plan.")

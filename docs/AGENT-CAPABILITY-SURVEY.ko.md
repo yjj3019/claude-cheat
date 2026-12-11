@@ -51,6 +51,30 @@
 뿐입니다(`activateProactive`/`pauseProactive`/`setContextBlocked`). 스케줄러는 없습니다. 이름에
 끌려 기능이 있다고 가정하면 안 된다는 사례로 남깁니다.
 
+#### 2.1.1 프록시 선로 관점의 재분석 (2026-12, `bd27cfb` 기준, shallow)
+
+2.1절은 스킬 로딩만 다뤘습니다. 이번에는 "Local·OpenRouter·CLI로 Claude Code를 쓸 때 성능·지능·호환"
+관점에서 `runtimeMetadata.ts`, `autoCompact.ts`, `reactiveCompact.ts`, `withRetry.ts`,
+`smartModelRouting.ts`, `xmlToolCallParsing.ts`, `doomLoop.ts`, `thinkTagSanitizer.ts`,
+`promptCacheBreakDetection.ts`를 전체 정독했습니다. `compact.ts`, `utils/context.ts`,
+`openaiContextWindows.ts`, `rawToolCallParsing.ts`, `streamConversion.ts`는 미열람입니다.
+openclaude는 루프를 직접 소유하므로 **동작은 참고용**이고, 이 프록시에서 구현 가능한 것은 선로 위의 일뿐입니다.
+
+| openclaude의 것 | 판정 | 반영 |
+| --- | --- | --- |
+| 컨텍스트 초과 분류(`openaiErrorClassification.ts`) | 가져옴 | `contextOverflowOf`: Anthropic 표준 문구로 번역, 5xx/422 포함, 재시도·회로 제외 |
+| `<tool_call>`·`<function=>` 텍스트 호출(`xmlToolCallParsing.ts`) | 감지만 | 1회 재생성 후 422. 텍스트를 도구 호출로 바꾸지 않음(거절 우선) |
+| 선행 think 처리(`thinkTagSanitizer.ts`) | 감지에만 | 닫힌 선두 블록만 떼고 판단. 본문 제거는 응답 변형이라 하지 않음 |
+| 반복 호출 `doomLoop.ts` | 신호만 | 결과까지 같을 때만 계수(openclaude에 없는 폴링 오탐 방어). 차단은 입력 변형이라 하지 않음 |
+| 스트리밍(`streamingOptimizer.ts`) | 가져옴 | `-Stream`을 Local 전용·호환 세션까지 확장 |
+| 한도 소진 문구의 즉시 종결(`withRetry.ts`) | 가져옴 | OpenRouter 429·403·400 본문의 분명한 잔액 소진 문구만 402처럼 처리(재시도·대기 없음). 인증 문구가 우선이고 "quota exhausted"처럼 분당 한도일 수 있는 표현은 재시도 유지 |
+| 프롬프트 캐시 깨짐 원인 분류(`promptCacheBreakDetection.ts`) | 관측만 | `laneObserver.mjs`: 세션 ID와 시스템 프롬프트 앞 두 블록의 해시로 대화 줄을 나눠 `cache_break`(원인 분류)와 `context_regression`(절단 의심)을 센다. 서브에이전트 분리와 `context_regression`의 오탐 여부는 실서버로 미확인 |
+| 난이도별 모델 라우팅(`smartModelRouting.ts`) | **측정만 가능** | 전환은 "자동 전환 없음"과 충돌. 판정 키워드가 영어 전용이라 한국어 사용에 부적합 |
+| 컨텍스트 창 선언·한도 표(`runtimeMetadata.ts`) | 가져옴(범위 한정) | `local.context_window` → `CLAUDE_CODE_AUTO_COMPACT_WINDOW`. 2.1.341 실측: 80000은 반영, 70000은 무시(75000 부근은 미측정). `local_cli_command`가 만든 실제 명령으로도 120000에서 압축 확인 |
+| max_tokens 자동 축소(402·overflow), 529 후 fallback 모델, 무인 무한 재시도, `model_context_window_exceeded` 합성 | **채택 안 함** | 출력 예산 불변, 자동 전환 없음, 재시도 예산, 응답 조작 금지와 충돌 |
+
+참고: 이 스냅샷의 `reactiveCompact.ts`는 스텁이라 openclaude로는 "prompt is too long"의 압축 반응을 알 수 없습니다. Claude Code 2.1.341은 직접 실측했습니다. 표준 형식의 초과 오류를 받으면 대화를 줄여 스스로 재시도하고 세션이 이어지며, 이전 형식(`api_error`)에서는 같은 요청을 반복하다 오류로 끝났습니다.
+
 ### 2.2 `skill-myway` — 검증 규율을 가져왔다
 
 - `scripts/validate_repo.py:485` `check_skills`: 이름이 디렉터리와 같아야 하고(501),

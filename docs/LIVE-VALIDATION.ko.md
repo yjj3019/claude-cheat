@@ -504,6 +504,20 @@ Windows ConPTY의 실제 Claude Code 2.1.304와 운영 실행 함수·프록시�
 
 `f5b4da7`에서 같은 실서버·실제 TTY 검증을 새 합성 Local 대화로 다시 실행했습니다. 같은 폴더의 재개, 원래 작업 표식 보존, 상대 경로와 여섯 도구 작업이 다시 통과했습니다. 실제 도구 결과 14개가 모두 성공했고, Local 성공 라우팅은 최초 대화 5건·같은 폴더 재개 4건·다른 폴더 시도 0건이었습니다. 다른 폴더에서는 직접 지정과 전체 프로젝트 선택 모두 CLI가 거절했으며, 재개된 상태의 추론 성공으로 집계하지 않았습니다. 해당 시도 전후 두 작업 폴더의 파일 보존, Plan 전환 0건, upstream 실패 0건, 실행 3회의 정상 종료와 리스너 닫힘을 확인했습니다. 증거 검증기도 통과했고, 개인 환경 값과 원시 이력은 공개하지 않았습니다. 이번 실서버 재검증에서는 전체 공개 회귀 테스트를 다시 실행하지 않았습니다.
 
+## 컨텍스트 창 선언·캐시 관측 검증 (2026-12-11)
+
+Claude Code 2.1.341과 가짜 Anthropic 서버(루프백)로 측정했습니다. 실제 Local 서버로는 아직 확인하지 않았습니다.
+
+| 항목 | 방법 | 결과 |
+| --- | --- | --- |
+| 창 선언 반영 | `local_cli_command`가 만든 실제 명령으로 8턴 재개, 사용량 110000 보고 | 120000에서 압축 패턴이 나타남(메시지 수가 줄었다 다시 늘어남) |
+| 창 선언 하한 | 환경 변수를 직접 지정, 사용량은 창 − 5000 | 80000·90000은 반영, 60000·70000은 무시. 70000~80000 사이는 미측정 |
+| 사용량 미보고 | 큰 대화(약 300KB)에 사용량 0 또는 생략 | 클라이언트가 스스로 추정해 압축함 |
+| 초과 오류 복구 | 표준 형식 초과 오류를 한 번만 반환 | 대화를 줄여 재시도하고 정상 답으로 끝남. `api_error` 형식은 같은 요청을 반복하다 실패 |
+| 시스템 프롬프트 모양 | 요청 본문의 `system` 배열 | 첫 블록은 `x-anthropic-billing-header…` 메타데이터, 이어서 정체성 블록과 본문 블록. 관측기는 첫 블록을 제외하고 줄을 나눔 |
+
+확인하지 못한 것: ① 서브에이전트가 실제로 다른 정체성 블록을 쓰는지, ② 캐시 적중 시 서버가 `input_tokens`에 캐시된 토큰을 빼고 보고하는지(그렇다면 `context_regression`이 오탐을 낼 수 있음), ③ Ollama·llama.cpp가 `cache_read_input_tokens`를 보고하는지. 이 값들은 카운터와 로그일 뿐 요청·응답을 바꾸지 않습니다.
+
 ## English
 
 A fresh live-server/TTY rerun at `f5b4da7` reproduced the same result: same-folder resume retained the original marker and relative workspace base, and all fourteen actual tool results succeeded. Successful Local routes were five for the initial conversation, four after same-folder resume and zero for the other-folder attempt. Both direct lookup and all-project selection from the other folder were refused by the CLI; cross-folder inference was not counted as passed. Both workspaces were preserved during that attempt, upstream failures and Plan routes remained zero, and all three starts exited normally with closed listeners. The evidence checker passed. Private values and raw history remain unpublished; the complete public regression suite was not rerun for this live-only check.

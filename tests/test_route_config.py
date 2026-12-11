@@ -341,6 +341,10 @@ class StoreTests(unittest.TestCase):
         store = make_store(self.tmp, **{"openclaude.config.yaml": 'local:\n  url: ""\n  model: "m"\n  models_url: ""\n'})
         self.assertEqual(store.read_provider("local"), {"LOCAL_LLM_MODEL": "m"})
 
+    def test_local_context_window_round_trips(self):
+        store = make_store(self.tmp, **{"openclaude.config.yaml": 'local:\n  model: "m"\n  context_window: "128000"\n'})
+        self.assertEqual(store.read_provider("local")["LOCAL_LLM_CONTEXT_WINDOW"], "128000")
+
     def test_the_shipped_example_is_valid_and_configures_nothing(self):
         example = Path(__file__).resolve().parents[1] / "openclaude.config.example.yaml"
         doc = cfg.parse(example.read_text(encoding="utf-8"))

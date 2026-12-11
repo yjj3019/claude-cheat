@@ -23,7 +23,7 @@
 
 <section class="card" aria-labelledby="webhook-add-title">
   <header class="card-h"><div><h2 id="webhook-add-title">훅 추가</h2>
-  <p class="sub">비밀 값은 저장 후 다시 보여주지 않습니다. 보낼 때 <code>sha256=</code> 접두사를 붙인 HMAC-SHA256 hex를 <code>x-openclaude-signature</code> 헤더에 넣으세요.</p></div></header>
+  <p class="sub">비밀 값은 저장 후 다시 보여주지 않습니다. 재전송 보호를 켠 훅(기본)은 <code>t=&lt;유닉스 초&gt;</code>를 함께 보내고 <code>"&lt;t&gt;.&lt;본문&gt;"</code>에 대한 HMAC-SHA256 hex를 <code>x-openclaude-signature: t=&lt;t&gt;,sha256=&lt;hex&gt;</code> 로 보내세요. 같은 서명은 허용 시간 안에서 한 번만 받습니다.</p></div></header>
   <div class="card-b">
     <div class="field"><label for="webhook-id">훅 ID (소문자 슬러그)</label>
       <input class="input" id="webhook-id" maxlength="64" placeholder="ci-failure" autocomplete="off" spellcheck="false"></div>
@@ -40,6 +40,8 @@
         <code>{{received_at}}</code>입니다. 본문 전체나 헤더는 넣을 수 없고, 없는 값은 빈 문자열이 됩니다.</p></div>
     <div class="field"><label for="webhook-rpm">분당 최대 요청 (1~120)</label>
       <input class="input" id="webhook-rpm" inputmode="numeric" placeholder="10"></div>
+    <div class="field"><label><input type="checkbox" id="webhook-require-timestamp" checked> 재전송 보호 (타임스탬프 필수)</label>
+      <p class="hint">켜면 서명이 시각까지 덮어, 가로챈 요청을 다시 보내도 거절합니다. 본문만 서명하는 발신자(예: GitHub의 <code>x-hub-signature-256</code>)는 이 훅에 쓸 수 없으니 끄세요. 끄면 재전송 보호가 없습니다.</p></div>
     <div class="connector-actions">
       <button class="btn btn-primary" type="button" onclick="addWebhookHook()">훅 추가</button>
       <span class="hint" id="webhook-add-status" role="status" aria-live="polite"></span>

@@ -225,6 +225,105 @@ class LocalCliModeTests(LocalTestCase):
                 proxy.terminate.assert_called_once()
                 proxy.stdin.close.assert_called_once()
 
+    def test_stream_passthrough_reaches_a_local_proxy_only_when_requested(self):
+        self.configure(LOCAL_LLM_API_KEY="private-local-key")
+        for requested in (None, "1"):
+            with self.subTest(requested=requested):
+                proxy = mock.Mock()
+                proxy.stdout.readline.return_value = '{"port":12345}'
+                with mock.patch.dict(os.environ, {"ROUTE_STREAM_PASSTHROUGH": requested} if requested else {}), \
+                        mock.patch.object(route.Path, "home", return_value=self.root), \
+                        mock.patch.object(route.shutil, "which", return_value="synthetic-cli"), \
+                        mock.patch.object(route.subprocess, "Popen", return_value=proxy) as spawn:
+                    if requested is None:
+                        os.environ.pop("ROUTE_STREAM_PASSTHROUGH", None)
+                    with route.routed_session("local", local_only=True):
+                        self.assertEqual(spawn.call_args.kwargs["env"].get("ROUTE_STREAM_PASSTHROUGH"), requested)
+                        # -Stream also lets a local-only/compat session stream its replies.
+                        self.assertEqual(spawn.call_args.kwargs["env"].get("ROUTE_LOCAL_STREAM"), requested)
+
+    def context_window_env(self, compat, declared=None, user=None):
+        values = {}
+        if declared is not None:
+            values["LOCAL_LLM_CONTEXT_WINDOW"] = declared
+        if user is not None:
+            values["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = user
+        stderr = io.StringIO()
+        with mock.patch.dict(os.environ, values), mock.patch.object(route.subprocess, "run", return_value=mock.Mock(stdout="2.1.341")), \
+                contextlib.redirect_stderr(stderr):
+            command = route.local_cli_command("synthetic-cli", compat=compat)
+        return json.loads(command[command.index("--settings") + 1])["env"], stderr.getvalue()
+
+    @staticmethod
+    def pinned_session_env():
+        return {"ANTHROPIC_BASE_URL": "http://127.0.0.1:12345", "ANTHROPIC_AUTH_TOKEN": "synthetic-nonce",
+                "ANTHROPIC_CUSTOM_HEADERS": "X-Local-Route-Token: synthetic-nonce",
+                "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-5-5", "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-5",
+                "ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-haiku-5-5", "ANTHROPIC_DEFAULT_FABLE_MODEL": "claude-fable-5-1",
+                "ANTHROPIC_SMALL_FAST_MODEL": "claude-haiku-5-5", "CLAUDE_CODE_SUBAGENT_MODEL": "claude-sonnet-5-5"}
+
+    def launched_settings(self, saved=None, env=None, compat=False):
+        """The --settings env of a launched Local-only session; the saved config lives in a temp root."""
+        if saved is not None:
+            (self.root / "openclaude.config.yaml").write_text(f'local:\n  context_window: "{saved}"\n', encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch.dict(os.environ, env or {}), \
+                mock.patch.object(route.shutil, "which", return_value="synthetic-cli"), \
+                mock.patch.object(route.subprocess, "run", return_value=mock.Mock(stdout="2.1.341")), \
+                mock.patch.object(route, "routed_session", return_value=contextlib.nullcontext(self.pinned_session_env())), \
+                mock.patch.object(route.subprocess, "call", return_value=0) as child:
+            self.assertEqual(route.launch("local", local_only=True, local_compat=compat), 0)
+        command = child.call_args.args[0]
+        return json.loads(command[command.index("--settings") + 1])["env"]
+
+    def test_a_saved_window_reaches_the_launched_session(self):
+        for compat in (False, True):
+            with self.subTest(compat=compat):
+                self.assertEqual(self.launched_settings(saved="128000", compat=compat)["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "128000")
+
+    def test_the_environment_beats_the_saved_window_like_the_other_local_settings(self):
+        env = self.launched_settings(saved="128000", env={"LOCAL_LLM_CONTEXT_WINDOW": "200000"})
+        self.assertEqual(env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "200000")
+
+    def test_a_users_window_wins_only_where_the_session_inherits_it(self):
+        # Compatibility sessions keep the user's CLAUDE_CODE_* choice, so theirs applies and ours is not sent.
+        self.assertNotIn("CLAUDE_CODE_AUTO_COMPACT_WINDOW", self.launched_settings(
+            saved="128000", env={"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "150000"}, compat=True))
+        # Local-only sessions strip every CLAUDE_CODE_* variable, so the saved window is the only one that can apply.
+        self.assertEqual(self.launched_settings(saved="128000", env={"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "150000"})
+                         ["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "128000")
+
+    def test_without_saved_settings_the_launch_adds_nothing(self):
+        self.assertNotIn("CLAUDE_CODE_AUTO_COMPACT_WINDOW", self.launched_settings())
+
+    def test_a_declared_context_window_sets_the_compaction_window_for_local_sessions(self):
+        for compat in (False, True):
+            with self.subTest(compat=compat):
+                env, _ = self.context_window_env(compat, declared="128000")
+                self.assertEqual(env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "128000")
+                self.assertEqual(env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"], "8192")
+
+    def test_without_a_declaration_nothing_is_added(self):
+        env, _ = self.context_window_env(False)
+        self.assertNotIn("CLAUDE_CODE_AUTO_COMPACT_WINDOW", env)
+
+    def test_the_users_own_compaction_window_wins_where_it_is_inherited(self):
+        env, _ = self.context_window_env(True, declared="128000", user="150000")
+        self.assertNotIn("CLAUDE_CODE_AUTO_COMPACT_WINDOW", env)
+        env, _ = self.context_window_env(False, declared="128000", user="150000")
+        self.assertEqual(env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "128000", "a Local-only session never sees the user's variable")
+
+    def test_a_window_below_the_client_floor_is_not_sent_and_says_why(self):
+        env, note = self.context_window_env(False, declared="32768")
+        self.assertNotIn("CLAUDE_CODE_AUTO_COMPACT_WINDOW", env)
+        self.assertIn("80000", note)
+
+    def test_an_invalid_declaration_is_ignored_without_blocking_the_session(self):
+        for bad in ("abc", "0", "-5", "99999999999"):
+            with self.subTest(bad=bad):
+                env, note = self.context_window_env(False, declared=bad)
+                self.assertNotIn("CLAUDE_CODE_AUTO_COMPACT_WINDOW", env)
+                self.assertIn("LOCAL_LLM_CONTEXT_WINDOW", note)
+
     def test_compat_invalid_combinations_fail_before_startup(self):
         for args in (["--local-compat"], ["--provider", "local", "--local-compat", "--local-mode"],
                      ["--provider", "local", "--local-compat", "--check-local"],

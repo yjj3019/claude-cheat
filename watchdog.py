@@ -274,6 +274,9 @@ def _perform(config):
         # thing that says a queue entry exists.
         queued = sum(1 for row in rows if row.get("task_id"))
         codes.extend(row.get("reason") for row in rows if row.get("reason"))
+        # A trigger that could not be read is reported, and the others still fired.
+        codes.extend(row.get("reason") for row in fired_document.get("errors") or []
+                     if row.get("reason"))
 
         step = "queue_read"
         tasks = scheduler.pending(path=target_inbox)
@@ -299,6 +302,10 @@ def _perform(config):
         for row in rows:
             # The plan's own cap is authoritative; this guard only enforces it literally.
             if executed >= planned["allowed"]:
+                break
+            if config.stop_event is not None and config.stop_event.is_set():
+                # stop() was called while an earlier task ran: finish no further paid work.
+                codes.append("stopping")
                 break
             if not row.get("allowed"):
                 continue
@@ -448,9 +455,12 @@ def stop(*, timeout=DEFAULT_STOP_TIMEOUT):
     except Exception:
         raise WatchdogError(STOP_TIMEOUT) from None
     # The stop event is already set, so a worker that is still winding down cannot begin
-    # another iteration. The registration is cleared either way: keeping it would make every
-    # later start answer ``already_failed`` for a loop that will never tick again, and one
-    # wedged stop would poison the rest of the process.
+    # another iteration, and ``_perform`` checks it before every task, so a worker that is
+    # still inside a paid run finishes that one run and starts nothing else. The registration
+    # is cleared either way: keeping it would make every later start answer
+    # ``already_failed`` for a loop that will never tick again, and one wedged stop would
+    # poison the rest of the process. Two runs cannot overlap on one task (the run row owns
+    # the task id) and the daily budget is durable, so a late worker cannot double-spend.
     stuck = _alive(worker)
     with _STATE.lock:
         if _STATE.thread is worker:

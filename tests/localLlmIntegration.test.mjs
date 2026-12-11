@@ -117,6 +117,299 @@ for (const validJson of [true, false]) {
   });
 }
 
+// Claude Code recognises Anthropic's own wording ("prompt is too long: N tokens > M maximum")
+// and an invalid_request_error type; a generic api_error is shown as an opaque failure.
+const OVERFLOWS = [
+  ['OpenAI style', 400, "This model's maximum context length is 8192 tokens. However, you requested 9000 tokens PRIVATE_MARKER", 9000, 8192],
+  ['llama.cpp style', 400, 'request (9000 tokens) exceeds the available context size (8192 tokens) PRIVATE_MARKER', 9000, 8192],
+  ['Anthropic style', 400, 'prompt is too long: 250000 tokens > 200000 maximum PRIVATE_MARKER', 250000, 200000],
+  ['no numbers', 400, 'Context length exceeded PRIVATE_MARKER', null, null],
+  ['413 status', 413, 'payload too large: prompt is too long PRIVATE_MARKER', null, null],
+];
+for (const [name, status, text, tokens, limit] of OVERFLOWS) {
+  test(`Local context overflow (${name}) is reported in Anthropic's wording`, async t => {
+    const f=await fixture(t,(_req,res)=>{
+      res.writeHead(status,{'content-type':'application/json'});
+      res.end(JSON.stringify({error:{message:text}}));
+    });
+    const response=await f.request();
+    const raw=await response.text();
+    const parsed=JSON.parse(raw);
+    assert.equal(response.status,400);
+    assert.equal(parsed.error.type,'invalid_request_error');
+    assert.match(parsed.error.message,/^prompt is too long/);
+    assert.match(parsed.error.message,/local_context_limit/);
+    if (tokens !== null) assert.ok(parsed.error.message.startsWith(`prompt is too long: ${tokens} tokens > ${limit} maximum`));
+    assert.doesNotMatch(raw,/PRIVATE_MARKER/);
+    assert.equal(f.localCalls.length,1);
+    assert.equal(f.proCalls.length,0);
+  });
+}
+
+// When the server names the input and the reserved output separately, the message says how much
+// room the output actually had, so the reservation (CLAUDE_CODE_MAX_OUTPUT_TOKENS) can be judged.
+for (const [text, hint] of [
+  ['input length and `max_tokens` exceed context limit: 7000 + 2000 > 8192 PRIVATE_MARKER', /room for output: 1192 tokens.*CLAUDE_CODE_MAX_OUTPUT_TOKENS/i],
+  ['input length and `max_tokens` exceed context limit: 9000 + 2000 > 8192 PRIVATE_MARKER', null],
+  ['prompt is too long: 9000 tokens > 8192 maximum PRIVATE_MARKER', null],
+]) {
+  test(`Local overflow output-room hint: ${text.slice(-40)}`, async t => {
+    const f = await fixture(t, (_req, res) => {
+      res.writeHead(400, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: text } }));
+    });
+    const message = JSON.parse(await (await f.request()).text()).error.message;
+    if (hint) assert.match(message, hint); else assert.doesNotMatch(message, /room for output/i);
+    assert.doesNotMatch(message, /PRIVATE_MARKER/);
+  });
+}
+
+// Some servers report the overflow with a 5xx or 422. That is a property of the request, not
+// an outage: it must be translated once, not retried, and must not open the circuit.
+for (const [status, text, tokens, limit] of [
+  [500, 'maximum context length is 8192 tokens, however you requested 9000 tokens PRIVATE_MARKER', 9000, 8192],
+  [502, 'upstream: request too large PRIVATE_MARKER', null, null],
+  [422, 'prompt is too long: 9000 tokens > 8192 maximum PRIVATE_MARKER', 9000, 8192],
+  [400, 'input length and `max_tokens` exceed context limit: 7000 + 2000 > 8192 PRIVATE_MARKER', 9000, 8192],
+  [413, 'payload too large PRIVATE_MARKER', null, null],
+]) {
+  test(`Local overflow reported as ${status} is translated once and does not open the circuit`, async t => {
+    let calls = 0;
+    const f = await fixture(t, (_req, res) => {
+      calls++;
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: text } }));
+    });
+    const first = await f.request();
+    const raw = await first.text();
+    assert.equal(first.status, 400);
+    assert.equal(JSON.parse(raw).error.type, 'invalid_request_error');
+    assert.match(JSON.parse(raw).error.message, /^prompt is too long/);
+    if (tokens !== null) assert.ok(JSON.parse(raw).error.message.startsWith(`prompt is too long: ${tokens} tokens > ${limit} maximum`));
+    assert.doesNotMatch(raw, /PRIVATE_MARKER/);
+    assert.equal(calls, 1, 'an overflow is not retried');
+    const second = await f.request();
+    await second.text();
+    assert.equal(calls, 2, 'the next request still reaches Local: the circuit stayed closed');
+    assert.equal(f.proCalls.length, 0);
+  });
+}
+
+test('An unrelated Local 400 keeps its generic error type', async t => {
+  const f=await fixture(t,(_req,res)=>{
+    res.writeHead(400,{'content-type':'application/json'});
+    res.end(JSON.stringify({error:{message:'unknown parameter foo'}}));
+  });
+  const response=await f.request();
+  const parsed=await response.json();
+  assert.equal(response.status,400);
+  assert.equal(parsed.error.type,'api_error');
+  assert.doesNotMatch(parsed.error.message,/prompt is too long/);
+});
+
+// Small local models often return a tool call that is right in spirit but wrong in form:
+// a name in the wrong case, or a number/boolean sent as a string. The proxy repairs only
+// those two things, and only from the request's own tool definitions.
+const REPAIR_TOOLS = [{ name: 'Bash', input_schema: { type: 'object', properties: {
+  command: { type: 'string' }, timeout: { type: 'integer' }, ratio: { type: 'number' },
+  background: { type: 'boolean' }, paths: { type: 'array' }, either: { anyOf: [{ type: 'integer' }, { type: 'string' }] },
+  label: { type: 'string' } } } }];
+const BROKEN = { command: 'ls', timeout: '5', ratio: '0.5', background: 'True', paths: '["a","b"]', either: '7', label: '12' };
+const REPAIRED = { command: 'ls', timeout: 5, ratio: 0.5, background: true, paths: ['a', 'b'], either: '7', label: '12' };
+
+test('Local tool call is repaired in a JSON reply (name case and string scalars)', async t => {
+  const call = name => [{ type: 'tool_use', id: 'fixture-tool', name, input: BROKEN }];
+  const f = await fixture(t, (_req, res) => json(res, { ...message(MODEL, call('bash')), stop_reason: 'tool_use' }));
+  const response = await f.request({ tools: REPAIR_TOOLS });
+  assert.equal(response.status, 200);
+  const reply = await response.json();
+  assert.equal(reply.content[0].name, 'Bash');
+  assert.deepEqual(reply.content[0].input, REPAIRED);
+  assert.equal(f.localCalls.length, 1);
+});
+
+test('Local tool call is repaired in an SSE reply and arrives as one input delta', async t => {
+  const partials = ['{"command":"ls","timeout":', '"5","ratio":"0.5","background":"True",', '"paths":"[\\"a\\",\\"b\\"]","either":"7","label":"12"}'];
+  const events = frame('message_start', { message: { model: MODEL } }) +
+    frame('content_block_start', { index: 0, content_block: { type: 'tool_use', id: 'fixture-tool', name: 'bash', input: {} } }) +
+    partials.map(partial_json => frame('content_block_delta', { index: 0, delta: { type: 'input_json_delta', partial_json } })).join('') +
+    frame('content_block_stop', { index: 0 }) + frame('message_delta', { delta: { stop_reason: 'tool_use' } }) + frame('message_stop');
+  const f = await fixture(t, (_req, res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.end(events); });
+  const response = await f.request({ stream: true, tools: REPAIR_TOOLS });
+  assert.equal(response.status, 200);
+  const frames = (await response.text()).split('\n').filter(line => line.startsWith('data: ')).map(line => JSON.parse(line.slice(6)));
+  const start = frames.find(event => event.type === 'content_block_start');
+  assert.equal(start.content_block.name, 'Bash');
+  const deltas = frames.filter(event => event.type === 'content_block_delta');
+  assert.equal(deltas.length, 1);
+  assert.deepEqual(JSON.parse(deltas[0].delta.partial_json), REPAIRED);
+  assert.deepEqual(frames.map(event => event.type).slice(-3), ['content_block_stop', 'message_delta', 'message_stop']);
+});
+
+test('Local tool call that cannot be repaired unambiguously is still rejected', async t => {
+  const tools = [{ name: 'Read', input_schema: { type: 'object' } }, { name: 'read', input_schema: { type: 'object' } }];
+  const f = await fixture(t, (_req, res) => json(res, { ...message(MODEL, [{ type: 'tool_use', id: 'x', name: 'READ', input: {} }]), stop_reason: 'tool_use' }));
+  const response = await f.request({ tools });
+  assert.notEqual(response.status, 200);
+});
+
+test('Tool repair never touches a reply from a request without a matching definition', async t => {
+  const content = [{ type: 'tool_use', id: 'fixture-tool', name: 'Read', input: { n: '5' } }];
+  const f = await fixture(t, (_req, res) => json(res, { ...message(MODEL, content), stop_reason: 'tool_use' }));
+  const response = await f.request({ tools: [{ name: 'Read', input_schema: { type: 'object', properties: { n: { type: 'string' } } } }] });
+  assert.deepEqual((await response.json()).content[0].input, { n: '5' });
+});
+
+// A weak model sometimes writes its tool call as plain text. The client would show it as
+// an answer and stall, so a reply that is only a call-shaped text gets one fresh attempt.
+const TEXT_CALLS = [
+  '<tool_call>{"name":"Read","arguments":{"path":"a.txt"}}</tool_call>',
+  '<function=Read><parameter=path>a.txt</parameter></function>',
+  '{"name":"Read","arguments":{"path":"a.txt"}}',
+  '```json\n{"name":"read","parameters":{"path":"a.txt"}}\n```',
+];
+const READ_TOOLS = [{ name: 'Read', input_schema: { type: 'object', properties: { path: { type: 'string' } } } }];
+for (const localOnly of [false, true]) {
+  for (const leaked of TEXT_CALLS) {
+    test(`a text-only tool call is regenerated once (localOnly=${localOnly}): ${leaked.slice(0, 18)}`, async t => {
+      const replies = [message(MODEL, [{ type: 'text', text: leaked }]),
+        { ...message(MODEL, [{ type: 'tool_use', id: 'fixed', name: 'Read', input: { path: 'a.txt' } }]), stop_reason: 'tool_use' }];
+      const f = await fixture(t, (_req, res) => json(res, replies.shift()), { localOnly });
+      const response = await f.request({ tools: READ_TOOLS });
+      assert.equal(response.status, 200);
+      assert.equal((await response.json()).content[0].type, 'tool_use');
+      assert.equal(f.localCalls.length, 2);
+      assert.match(JSON.stringify(f.localCalls[1].body.system), /plain text|exact callable tool name/i);
+      assert.equal(f.proCalls.length, 0);
+    });
+  }
+}
+
+// Reasoning models often write their thinking inline before the call. The leading block is
+// not part of the answer, so it must not hide a call-shaped text from the check.
+for (const leaked of [
+  '<think>I should read the file first.</think>\n<tool_call>{"name":"Read","arguments":{"path":"a.txt"}}</tool_call>',
+  '<thinking attr="x">plan</thinking>\n\n{"name":"Read","arguments":{"path":"a.txt"}}',
+]) {
+  test(`a call written after inline thinking is regenerated once: ${leaked.slice(0, 22)}`, async t => {
+    const replies = [message(MODEL, [{ type: 'text', text: leaked }]),
+      { ...message(MODEL, [{ type: 'tool_use', id: 'fixed', name: 'Read', input: { path: 'a.txt' } }]), stop_reason: 'tool_use' }];
+    const f = await fixture(t, (_req, res) => json(res, replies.shift()));
+    const response = await f.request({ tools: READ_TOOLS });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).content[0].type, 'tool_use');
+    assert.equal(f.localCalls.length, 2);
+  });
+}
+
+for (const [name, text] of [
+  ['thinking followed by prose', '<think>consider</think>\nThe tool_call format is documented in the README.'],
+  ['a think example in the middle of prose', 'Wrap reasoning like <think>x</think> and then <tool_call> tags are used by some models.'],
+  ['thinking that never closes', '<think>still thinking about <tool_call>{"name":"Read","arguments":{}}</tool_call>'],
+]) {
+  test(`inline thinking does not turn an answer into a leaked call: ${name}`, async t => {
+    const f = await fixture(t, (_req, res) => json(res, message(MODEL, [{ type: 'text', text }])));
+    const response = await f.request({ tools: READ_TOOLS });
+    assert.equal(response.status, 200);
+    assert.equal(f.localCalls.length, 1);
+  });
+}
+
+test('a second text-only tool call is rejected, not delivered as an answer', async t => {
+  const f = await fixture(t, (_req, res) => json(res, message(MODEL, [{ type: 'text', text: '<tool_call>{"name":"Read"}</tool_call>' }])));
+  const response = await f.request({ tools: READ_TOOLS });
+  assert.equal(response.status, 422);
+  assert.match(await response.text(), /local_text_tool_call/);
+  assert.equal(f.localCalls.length, 2);
+});
+
+for (const [name, text, tools] of [
+  ['prose that mentions a call', 'Use <tool_call> tags like so: it is an example sentence.', READ_TOOLS],
+  ['JSON naming a tool the request does not declare', '{"name":"Teleport","arguments":{}}', READ_TOOLS],
+  ['a call-shaped text when no tool is declared', '<tool_call>{"name":"Read"}</tool_call>', undefined],
+]) {
+  test(`not treated as a leaked call: ${name}`, async t => {
+    const f = await fixture(t, (_req, res) => json(res, message(MODEL, [{ type: 'text', text }])));
+    const response = await f.request(tools ? { tools } : {});
+    assert.equal(response.status, 200);
+    assert.equal(f.localCalls.length, 1);
+  });
+}
+
+// A model stuck in a loop repeats the same call. The proxy only observes it: a counter and
+// a log line without arguments, so the dashboard can show it. Nothing is changed or blocked.
+const toolTurn = (id, name, input, result = 'same result') => [
+  { role: 'assistant', content: [{ type: 'tool_use', id, name, input }] },
+  { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: result }] },
+];
+const repeatedCount = async f => (await (await fetch(new URL('/api/metrics', f.proxyUrl),
+  { headers: { 'x-local-route-token': 'loopback-nonce' } })).json()).efficiency.repeated_tool_calls;
+
+for (const [name, history, expected] of [
+  ['three identical calls in a row', [...toolTurn('a', 'Read', { path: 'x', n: 1 }), ...toolTurn('b', 'Read', { n: 1, path: 'x' }), ...toolTurn('c', 'Read', { path: 'x', n: 1 })], 1],
+  ['identical calls whose results keep changing (polling)', [...toolTurn('a', 'Bash', { command: 'status' }, 'running 1'), ...toolTurn('b', 'Bash', { command: 'status' }, 'running 2'), ...toolTurn('c', 'Bash', { command: 'status' }, 'done')], 0],
+  ['null and missing arguments are the same call', [...toolTurn('a', 'Read', { path: 'x', limit: null }), ...toolTurn('b', 'Read', { path: 'x' }), ...toolTurn('c', 'Read', { limit: null, path: 'x' })], 1],
+  ['two identical calls', [...toolTurn('a', 'Read', { path: 'x' }), ...toolTurn('b', 'Read', { path: 'x' })], 0],
+  ['same tool with different input', [...toolTurn('a', 'Read', { path: 'x' }), ...toolTurn('b', 'Read', { path: 'y' }), ...toolTurn('c', 'Read', { path: 'z' })], 0],
+  ['identical calls interrupted by another', [...toolTurn('a', 'Read', { p: 1 }), ...toolTurn('b', 'Read', { p: 1 }), ...toolTurn('c', 'Grep', { p: 1 }), ...toolTurn('d', 'Read', { p: 1 })], 0],
+]) {
+  test(`repeated tool call signal: ${name}`, async t => {
+    const f = await fixture(t, (_req, res) => json(res, message()));
+    const tools = [{ name: 'Read', input_schema: { type: 'object' } }, { name: 'Grep', input_schema: { type: 'object' } }, { name: 'Bash', input_schema: { type: 'object' } }];
+    const response = await f.request({ tools, messages: [{ role: 'user', content: 'go' }, ...history, { role: 'user', content: 'continue' }].reduce((all, item) =>
+      all.length && all[all.length - 1].role === 'user' && item.role === 'user'
+        ? [...all.slice(0, -1), { role: 'user', content: [...(Array.isArray(all.at(-1).content) ? all.at(-1).content : [{ type: 'text', text: all.at(-1).content }]), ...(Array.isArray(item.content) ? item.content : [{ type: 'text', text: item.content }])] }]
+        : [...all, item], []) });
+    assert.equal(response.status, 200);
+    assert.equal(await repeatedCount(f), expected);
+  });
+}
+
+// A cache that suddenly stops helping, or a server that quietly drops the start of the prompt,
+// look like "the model got slower/worse". The proxy only observes both from the usage the server
+// reports: counters and a fixed cause, never prompt text, and nothing in the answer changes.
+const SESSION_A = '0f3b1c2e-4d5a-4b6c-8d7e-9f0a1b2c3d4e';
+const turns = count => Array.from({ length: count }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `PRIVATE_TURN_${i}` }));
+const reportedUsage = (input, read) => ({ input_tokens: input, output_tokens: 3, cache_read_input_tokens: read, cache_creation_input_tokens: 0 });
+const observed = async f => (await (await fetch(new URL('/api/metrics', f.proxyUrl),
+  { headers: { 'x-local-route-token': 'loopback-nonce' } })).json()).efficiency;
+
+test('a falling cache read is counted with its cause and without prompt text', async t => {
+  const log = t.mock.method(console, 'error', () => {});
+  const usages = [reportedUsage(100, 9000), reportedUsage(8100, 1000)];
+  const f = await fixture(t, (_req, res) => json(res, { ...message(), usage: usages.shift() }));
+  const tools = [{ name: 'Read', input_schema: { type: 'object' } }];
+  assert.equal((await f.request({ tools, messages: turns(3) }, undefined, undefined, SESSION_A)).status, 200);
+  assert.equal((await f.request({ tools: [...tools, { name: 'Bash', input_schema: { type: 'object' } }], messages: turns(5) },
+    undefined, undefined, SESSION_A)).status, 200);
+  const efficiency = await observed(f);
+  assert.equal(efficiency.cache_breaks, 1);
+  const lines = log.mock.calls.map(call => String(call.arguments[0]));
+  const event = lines.map(line => { try { return JSON.parse(line); } catch { return null; } }).find(item => item?.event === 'cache_break');
+  assert.equal(event.cause, 'tools_changed');
+  assert.equal(event.provider, 'local');
+  assert.ok(lines.every(line => !line.includes('PRIVATE_TURN')));
+});
+
+test('fewer prompt tokens for a longer conversation is counted as suspected truncation', async t => {
+  const usages = [reportedUsage(30000, null), reportedUsage(12000, null)];
+  const f = await fixture(t, (_req, res) => json(res, { ...message(), usage: usages.shift() }));
+  await (await f.request({ messages: turns(3) }, undefined, undefined, SESSION_A)).text();
+  const answer = await f.request({ messages: turns(5) }, undefined, undefined, SESSION_A);
+  assert.equal(answer.status, 200);
+  assert.equal((await answer.json()).content[0].text, 'local fixture answer', 'the answer is untouched');
+  assert.equal((await observed(f)).context_regressions, 1);
+});
+
+test('without a session id or usage there is nothing to observe', async t => {
+  const f = await fixture(t, (_req, res) => json(res, { ...message(), usage: reportedUsage(30000, 9000) }));
+  await (await f.request({ messages: turns(3) })).text();
+  await (await f.request({ messages: turns(5) })).text();
+  const efficiency = await observed(f);
+  assert.equal(efficiency.cache_breaks, 0);
+  assert.equal(efficiency.context_regressions, 0);
+});
+
 test('Local context errors expose a fixed diagnosis without leaking provider text', async t => {
   const f=await fixture(t,(_req,res)=>{
     res.writeHead(400,{'content-type':'application/json'});
@@ -967,6 +1260,124 @@ test('ordinary JSON rejects forbidden calls once but forwards control stops unch
     else assert.equal(data.content,undefined);
     assert.equal(f.localCalls.length,1);
   }
+});
+
+test('Local passthrough delivers the first text before the upstream finishes', async t => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const head = frame('message_start', { message: { id: 'm', role: 'assistant', type: 'message', model: MODEL, content: [], usage: { input_tokens: 1, output_tokens: 0 } } }) +
+    frame('content_block_start', { index: 0, content_block: { type: 'text', text: '' } }) +
+    frame('content_block_delta', { index: 0, delta: { type: 'text_delta', text: 'first words' } });
+  const tail = frame('content_block_stop', { index: 0 }) + frame('message_delta', { delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 2 } }) + frame('message_stop');
+  const f = await fixture(t, async (_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write(head);
+    await gate;
+    res.end(tail);
+  }, { streamPassthrough: '1' });
+  const response = await f.request({ stream: true });
+  assert.equal(response.status, 200);
+  const reader = response.body.getReader();
+  let seen = '';
+  while (!seen.includes('first words')) {
+    const { done, value } = await reader.read();
+    assert.equal(done, false, 'the text must arrive while the upstream is still open');
+    seen += Buffer.from(value).toString('utf8');
+  }
+  release();
+  for (;;) { const { done, value } = await reader.read(); if (done) break; seen += Buffer.from(value).toString('utf8'); }
+  assert.match(seen, /message_stop/);
+  assert.equal(f.proCalls.length, 0);
+});
+
+// ROUTE_LOCAL_STREAM=1 lets a local-only/compat session stream too; without it those
+// sessions validate the whole reply before sending anything.
+const sseHead = (extra = {}) => frame('message_start', { message: { id: 'm', role: 'assistant', type: 'message', model: MODEL, content: [], usage: { input_tokens: 1, output_tokens: 0 } , ...extra } }) +
+  frame('content_block_start', { index: 0, content_block: { type: 'text', text: '' } });
+const sseText = text => frame('content_block_delta', { index: 0, delta: { type: 'text_delta', text } });
+const sseTail = frame('content_block_stop', { index: 0 }) + frame('message_delta', { delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 2 } }) + frame('message_stop');
+
+async function firstTextWhileOpen(response, marker, release) {
+  const reader = response.body.getReader();
+  let seen = '';
+  const started = Date.now();
+  while (!seen.includes(marker)) {
+    const next = await Promise.race([reader.read(), new Promise(resolve => setTimeout(() => resolve('late'), 800))]);
+    if (next === 'late') { release(); await reader.cancel().catch(() => {}); return null; }
+    if (next.done) break;
+    seen += Buffer.from(next.value).toString('utf8');
+  }
+  release();
+  for (;;) { const { done, value } = await reader.read(); if (done) break; seen += Buffer.from(value).toString('utf8'); }
+  return seen;
+}
+
+for (const [label, option, expectEarly] of [['opted in', '1', true], ['default', undefined, false]]) {
+  test(`local-only session ${label}: first text ${expectEarly ? 'arrives before' : 'waits for'} the end of generation`, async t => {
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const f = await fixture(t, async (_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write(sseHead() + sseText('first words'));
+      await gate;
+      res.end(sseTail);
+    }, { localOnly: true, localStream: option, attemptTimeoutMs: 3000 });
+    // The default session turns the same upstream into a JSON request; the fake answers with
+    // SSE only when asked to stream, so give it a JSON body in that case.
+    const response = await f.request({ stream: true });
+    if (expectEarly) {
+      assert.equal(response.status, 200);
+      const seen = await firstTextWhileOpen(response, 'first words', release);
+      assert.ok(seen, 'text must arrive while the upstream is still open');
+      assert.match(seen, /message_stop/);
+    } else {
+      release();
+      assert.equal(f.localCalls[0].body.stream, false, 'default local-only keeps requesting a whole reply');
+      await response.text().catch(() => {});
+    }
+  });
+}
+
+test('streaming local-only: a live generation outlives the per-attempt total limit', async t => {
+  const f = await fixture(t, async (_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write(sseHead());
+    for (let i = 0; i < 6; i++) { res.write(sseText(`w${i} `)); await new Promise(resolve => setTimeout(resolve, 200)); }
+    res.end(sseTail);
+  }, { localOnly: true, localStream: '1', attemptTimeoutMs: 500 });
+  const response = await f.request({ stream: true });
+  assert.equal(response.status, 200);
+  const text = await response.text();
+  for (let i = 0; i < 6; i++) assert.match(text, new RegExp(`w${i}`));
+  assert.match(text, /message_stop/);
+});
+
+test('streaming local-only: silence between chunks still times out', async t => {
+  const f = await fixture(t, async (_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write(sseHead() + sseText('hello'));
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    res.end(sseTail);
+  }, { localOnly: true, localStream: '1', attemptTimeoutMs: 400 });
+  const response = await f.request({ stream: true });
+  const text = await response.text().catch(() => '');
+  assert.doesNotMatch(text, /message_stop/);
+});
+
+test('streaming local-only: a wrong model id falls back to one JSON attempt', async t => {
+  let calls = 0;
+  const f = await fixture(t, (req, res, request) => {
+    calls++;
+    if (request.body.stream === true) {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      return res.end(sseHead({ model: 'other-model' }).replace(MODEL, 'other-model') + sseText('x') + sseTail);
+    }
+    json(res, { ...message(), id: 'm', role: 'assistant', usage: { input_tokens: 1, output_tokens: 2 } });
+  }, { localOnly: true, localStream: '1', attemptTimeoutMs: 3000 });
+  const response = await f.request({ stream: true });
+  assert.equal(response.status, 200);
+  assert.match(await response.text(), /local fixture answer/);
+  assert.equal(calls, 2);
 });
 
 test('constrained SSE checks the whole reply before delivery and retains reported cache usage', async t=>{

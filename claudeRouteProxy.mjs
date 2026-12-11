@@ -8,6 +8,7 @@ import { appendFile, appendFileSync, readFileSync, rename, renameSync, statSync,
 import { monitorEventLoopDelay, PerformanceObserver } from 'node:perf_hooks';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { acquireShared, endpointKey, sharedStatus } from './localAdmission.mjs';
+import { createLaneObserver } from './laneObserver.mjs';
 
 // Monitoring: event-loop delay samples separate the proxy's own work from upstream latency.
 // The histogram's timer is unref'ed, so it never keeps the process alive.
@@ -849,6 +850,169 @@ function callableTools(body) {
   return new Set((body.tools || []).filter(t => !t.defer_loading || loaded.has(t.name)).map(t => t.name));
 }
 
+// Wording that local servers use when the prompt does not fit. Only the shape of the
+// answer is used: the provider text itself is never echoed to the client.
+const CONTEXT_OVERFLOW = new RegExp([
+  'maximum context length', 'context[_ ]length[_ ]exceeded', 'exceeds? the (?:available )?context (?:size|window|length)',
+  'prompt is too long', 'too many tokens', 'context window (?:is )?(?:full|exceeded)', 'input (?:is )?too long',
+  'request too large', 'payload too large', 'exceed(?:s)? context limit',
+].join('|'), 'i');
+// A server that reports an overflow with a 5xx or 422 still describes the request, not an outage.
+const OVERFLOW_STATUSES = new Set([400, 413, 422, 500, 502]);
+// A spent quota or balance never recovers by waiting, so retrying it only wastes time. Only
+// OpenRouter is read for this, and wording about credentials always wins so a bad key is not
+// reported as a spent quota. Wording that could also describe a per-minute limit (a bare
+// "quota exhausted") stays a retryable rate limit. The body is matched, never forwarded.
+const QUOTA_STATUSES = new Set([400, 403, 429]);
+const ERROR_BODY_DEADLINE_MS = 1500;
+const QUOTA_EXHAUSTED = /insufficient[_ ]quota|exceeded your current quota|insufficient (?:credits?|funds|balance)|out of credits?|credit balance (?:is )?too low|key limit exceeded|(?:total|spend|billing) limit (?:exceeded|reached)|billing hard limit/i;
+const QUOTA_AUTH_WORDING = /invalid[_ ](?:api[_ ])?key|incorrect api key|unauthori[sz]ed|authentication|no auth credentials|user not found/i;
+function quotaExhaustedOf(status, text) {
+  return QUOTA_STATUSES.has(status) && typeof text === 'string' && QUOTA_EXHAUSTED.test(text) && !QUOTA_AUTH_WORDING.test(text);
+}
+function contextOverflowOf(status, text) {
+  if (!OVERFLOW_STATUSES.has(status) || typeof text !== 'string' || !CONTEXT_OVERFLOW.test(text)) return null;
+  const number = value => { const n = Number(String(value).replace(/,/g, '')); return Number.isSafeInteger(n) && n > 0 ? n : null; };
+  let match;
+  if ((match = /(\d[\d,]*)\s*\+\s*(\d[\d,]*)\s*>\s*(\d[\d,]*)/.exec(text))) {
+    const input = number(match[1]), output = number(match[2]);
+    return { tokens: input !== null && output !== null ? input + output : null, limit: number(match[3]), input };
+  }
+  if ((match = /(\d[\d,]*)\s*tokens?\s*>\s*(\d[\d,]*)/i.exec(text))) return { tokens: number(match[1]), limit: number(match[2]) };
+  if ((match = /\((\d[\d,]*) tokens\)\s*exceeds[^()]*\((\d[\d,]*) tokens\)/i.exec(text))) return { tokens: number(match[1]), limit: number(match[2]) };
+  if ((match = /maximum context length is (\d[\d,]*) tokens[\s\S]{0,80}?(?:requested|resulted in) (\d[\d,]*) tokens/i.exec(text))) return { tokens: number(match[2]), limit: number(match[1]) };
+  return { tokens: null, limit: null };
+}
+
+// Repairs a local model's tool call from the request's own tool definitions, never from
+// a guess: a name that differs only in case (when exactly one tool matches), and an
+// argument sent as a string where the schema declares one plain scalar/array/object type.
+const REPAIRABLE_TYPES = new Set(['boolean', 'integer', 'number', 'array', 'object']);
+function toolRepairTable(body) {
+  const schemas = new Map(), lower = new Map();
+  for (const tool of Array.isArray(body?.tools) ? body.tools : []) {
+    if (typeof tool?.name !== 'string') continue;
+    schemas.set(tool.name, tool.input_schema);
+    const key = tool.name.toLowerCase();
+    lower.set(key, lower.has(key) ? null : tool.name);
+  }
+  return { schemas, lower, counts: { name: 0, argument: 0 } };
+}
+function coerceArgument(value, type) {
+  const text = value.trim();
+  switch (type) {
+    case 'boolean': return /^true$/i.test(text) ? true : /^false$/i.test(text) ? false : undefined;
+    case 'integer': return /^-?\d{1,15}$/.test(text) ? Number(text) : undefined;
+    case 'number': return /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(text) && Number.isFinite(Number(text)) ? Number(text) : undefined;
+    case 'array': case 'object': {
+      if (text[0] !== (type === 'array' ? '[' : '{')) return undefined;
+      try {
+        const parsed = JSON.parse(text);
+        return Array.isArray(parsed) === (type === 'array') && parsed && typeof parsed === 'object' ? parsed : undefined;
+      } catch { return undefined; }
+    }
+  }
+  return undefined;
+}
+function repairableSchema(schema) {
+  const properties = schema?.properties;
+  return !!properties && typeof properties === 'object' &&
+    Object.values(properties).some(property => REPAIRABLE_TYPES.has(property?.type));
+}
+function repairToolName(name, table, allowed) {
+  if (!table || typeof name !== 'string' || allowed?.has(name)) return name;
+  const match = table.lower.get(name.toLowerCase());
+  if (!match || !allowed?.has(match)) return name;
+  table.counts.name += 1;
+  return match;
+}
+function repairToolInput(name, input, table) {
+  const properties = table?.schemas.get(name)?.properties;
+  if (!properties || !input || typeof input !== 'object' || Array.isArray(input)) return input;
+  let repaired = input;
+  for (const [key, value] of Object.entries(input)) {
+    const type = properties[key]?.type;
+    if (typeof value !== 'string' || !REPAIRABLE_TYPES.has(type)) continue;
+    const fixed = coerceArgument(value, type);
+    if (fixed === undefined) continue;
+    if (repaired === input) repaired = { ...input };
+    repaired[key] = fixed;
+    table.counts.argument += 1;
+  }
+  return repaired;
+}
+
+// A reply that is nothing but a tool call written as text (a weak model that did not use
+// the structured call). The tag forms are unmistakable; the JSON form must also name a
+// declared tool, so an example the user asked for is not mistaken for a call.
+function looksLikeTextToolCall(text, allowed) {
+  if (typeof text !== 'string' || text.length > 20000) return false;
+  let body = text.trim();
+  // Reasoning written inline before the call is not part of the answer. Only a closed block
+  // at the very start is set aside; one that never closes hides nothing it could be judged by.
+  const lead = /^<(think|thinking|reasoning|thought|reasoning_scratchpad)(?:\s[^>]*)?>/i.exec(body);
+  if (lead) {
+    const close = new RegExp(`</${lead[1]}\\s*>`, 'i').exec(body.slice(lead[0].length));
+    if (!close) return false;
+    body = body.slice(lead[0].length + close.index + close[0].length).trim();
+  }
+  if (/^<tool_call>/i.test(body) || /^<function=[\w.-]+>/i.test(body) || /^<function_calls>/i.test(body)) return true;
+  const fence = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(body);
+  if (fence) body = fence[1];
+  if (body[0] !== '{') return false;
+  try {
+    const call = JSON.parse(body);
+    if (!call || typeof call !== 'object' || Array.isArray(call) || typeof call.name !== 'string') return false;
+    const keys = Object.keys(call);
+    if (!keys.every(key => ['name', 'arguments', 'parameters', 'input', 'id', 'type'].includes(key))) return false;
+    if (!keys.some(key => ['arguments', 'parameters', 'input'].includes(key))) return false;
+    return [...(allowed || [])].some(name => name.toLowerCase() === call.name.toLowerCase());
+  } catch { return false; }
+}
+function textOnlyToolCall(content, allowed, repair) {
+  if (!repair?.textCalls || !allowed?.size || !Array.isArray(content)) return false;
+  if (content.some(block => block.type === 'tool_use')) return false;
+  const texts = content.filter(block => block.type === 'text' && block.text.trim());
+  return texts.length === 1 && looksLikeTextToolCall(texts[0].text, allowed);
+}
+
+// How many times the newest tool call was already made, identically, back to back. Only the
+// shape is used (tool name plus its arguments with sorted keys); arguments are never logged.
+const REPEAT_SIGNAL_MIN = 3;
+function canonicalJson(value) {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  // An explicit null and an omitted argument are the same call.
+  if (value && typeof value === 'object') return `{${Object.keys(value).filter(key => value[key] !== null).sort().map(key => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(',')}}`;
+  return JSON.stringify(value) ?? 'null';
+}
+// A call counts as repeated only when its result is the same too: polling a status the
+// same way while its answer changes is progress, not a loop.
+function trailingRepeatedToolCall(messages) {
+  if (!Array.isArray(messages)) return null;
+  const results = new Map();
+  for (const message of messages) {
+    if (message?.role !== 'user' || !Array.isArray(message.content)) continue;
+    for (const block of message.content) {
+      if (block?.type === 'tool_result' && typeof block.tool_use_id === 'string') results.set(block.tool_use_id, canonicalJson(block.content ?? null));
+    }
+  }
+  const calls = [];
+  for (let i = messages.length - 1; i >= 0 && calls.length < 40; i--) {
+    const message = messages[i];
+    if (message?.role !== 'assistant' || !Array.isArray(message.content)) continue;
+    for (let j = message.content.length - 1; j >= 0 && calls.length < 40; j--) {
+      const block = message.content[j];
+      if (block?.type === 'tool_use' && typeof block.name === 'string') {
+        calls.push({ name: block.name, signature: block.name + '\0' + canonicalJson(block.input) + '\0' + (results.get(block.id) ?? '') });
+      }
+    }
+  }
+  if (!calls.length) return null;
+  let count = 1;
+  while (count < calls.length && calls[count].signature === calls[0].signature) count++;
+  return { count, name: calls[0].name };
+}
+
 function checkToolIdentity(call, allowed, seen) {
   if (seen.has(call.id)) throw new Error('Duplicate tool call id');
   if (!allowed?.has(call.name)) {
@@ -1182,7 +1346,7 @@ const STREAM_EVENTS = new Set(['message_start', 'content_block_start', 'content_
 
 // Validates one SSE frame and returns the text to forward. Throws on anything the
 // client could not accept, which is what keeps a bad reply from reaching the session.
-function streamValidator(model, clientModel, strictMeta, rejectThinking = false, choice = null, allowedTools = null) {
+function streamValidator(model, clientModel, strictMeta, rejectThinking = false, choice = null, allowedTools = null, repair = null) {
   let started = false, delta = false, stopped = false, usable = false, stopReason;
   // Frames may only leave the proxy once the reply provably has usable content: until
   // then a failure must stay recoverable by the selected provider's retry policy.
@@ -1202,6 +1366,7 @@ function streamValidator(model, clientModel, strictMeta, rejectThinking = false,
   let measuredInput = null, measuredOutput = null;
   const chosenCalls = [];
   const seenIds = new Set();
+  let leakedText = '';
   const thinking = block => ['thinking', 'redacted_thinking'].includes(block?.type);
   // One pass over the frame's lines replaces three split(/\r?\n/) arrays per frame: the
   // joined `data:` payload and the event name the previous code built twice.
@@ -1242,6 +1407,7 @@ function streamValidator(model, clientModel, strictMeta, rejectThinking = false,
       if (!data.trim()) return frame + '\n\n';
       if (data.trim() === '[DONE]') { if (!stopped) throw new Error('Premature stream terminator'); return ''; }
       const event = JSON.parse(data);
+      let rewritten = null;
       const eventName = named ?? (typeof event.type === 'string' ? event.type : undefined);
       if (eventName !== undefined && eventName !== event.type) throw new Error('Unexpected stream event');
       if (!STREAM_EVENTS.has(event.type)) throw new Error('Unexpected stream event');
@@ -1268,11 +1434,21 @@ function streamValidator(model, clientModel, strictMeta, rejectThinking = false,
         }
         indices.add(event.index);
         const type = event.content_block.type;
-        if (type === 'tool_use') checkToolIdentity(event.content_block, allowedTools, seenIds);
+        let hold = false;
+        if (type === 'tool_use') {
+          const fixedName = repairToolName(event.content_block.name, repair, allowedTools);
+          if (fixedName !== event.content_block.name) {
+            event.content_block.name = fixedName;
+            rewritten = `${named ? `event: ${named}\n` : ''}data: ${JSON.stringify(event)}\n\n`;
+          }
+          checkToolIdentity(event.content_block, allowedTools, seenIds);
+          // The arguments of a repairable tool are held and sent once, after the repair.
+          hold = !!repair && repairableSchema(repair.schemas.get(event.content_block.name));
+        }
         if (choice && type === 'tool_use') chosenCalls.push({name:event.content_block.name});
         if (DIAGNOSTIC_BLOCK_TYPES.includes(type)) diagnosticCounts[type] = Math.min(65535, (diagnosticCounts[type] || 0) + 1);
         usable ||= usableContent(event.content_block);
-        blocks.set(event.index, { type: event.content_block.type, json: '', hasJson: false });
+        blocks.set(event.index, { type: event.content_block.type, json: '', hasJson: false, name: event.content_block.name, hold });
       }
       if (event.type === 'content_block_delta') {
         const block = blocks.get(event.index);
@@ -1284,10 +1460,12 @@ function streamValidator(model, clientModel, strictMeta, rejectThinking = false,
         if (event.delta.type === 'input_json_delta' && block.type === 'tool_use' && typeof event.delta.partial_json === 'string') {
           block.hasJson = true;
           block.json += event.delta.partial_json;
+          if (block.hold) rewritten = '';
         } else if (!((event.delta.type === 'text_delta' && block.type === 'text' && typeof event.delta.text === 'string') ||
             (event.delta.type === 'thinking_delta' && block.type === 'thinking' && typeof event.delta.thinking === 'string') ||
             (event.delta.type === 'signature_delta' && block.type === 'thinking' && typeof event.delta.signature === 'string')))
           throw new Error('Invalid content delta');
+        if (event.delta.type === 'text_delta' && repair?.textCalls && leakedText.length <= 20000) leakedText += event.delta.text;
         if (event.delta.type === 'text_delta' && event.delta.text.trim().length > 0) { usable = true; publishable = true; }
       }
       if (event.type === 'content_block_stop') {
@@ -1298,6 +1476,11 @@ function streamValidator(model, clientModel, strictMeta, rejectThinking = false,
           const input = JSON.parse(block.json);
           if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Invalid tool input');
           if (block.type === 'tool_use') publishable = true;
+          if (block.hold) {
+            const fixed = repairToolInput(block.name, input, repair);
+            const delta = { type: 'content_block_delta', index: event.index, delta: { type: 'input_json_delta', partial_json: JSON.stringify(fixed) } };
+            rewritten = `event: content_block_delta\ndata: ${JSON.stringify(delta)}\n\n${frame}\n\n`;
+          }
         }
         blocks.delete(event.index);
       }
@@ -1319,6 +1502,7 @@ function streamValidator(model, clientModel, strictMeta, rejectThinking = false,
         if (!started || !delta || blocks.size) throw new Error('Missing start or delta');
         stopped = true;
       }
+      if (rewritten !== null) return rewritten;
       return model === clientModel || event.type !== 'message_start' ? frame + '\n\n' :
         frame.split(/\r?\n/).filter(line => !line.startsWith('data:')).concat(`data: ${JSON.stringify(event)}`).join('\n') + '\n\n';
     },
@@ -1328,11 +1512,12 @@ function streamValidator(model, clientModel, strictMeta, rejectThinking = false,
       if (!usable && !CONTROL_STOPS.has(stopReason)) throw emptyResponseError(
         'stream_without_usable_content', 'sse', stopReason, diagnosticCounts, diagnosticUsage);
       if (rejectThinking && sawThinking) throw new Error('Thinking response in ordinary mode');
+      if (repair?.textCalls && allowedTools?.size && !diagnosticCounts.tool_use && looksLikeTextToolCall(leakedText, allowedTools)) throw new Error('Text tool call');
     },
   };
 }
 
-async function bufferedResponse(upstream, model, clientModel, stream, signal, onProgress, strictMeta = false, onFrame = null, rejectThinking = false, onDrain = null, onChunk = null, choice = null, allowedTools = null, observeUsage = null) {
+async function bufferedResponse(upstream, model, clientModel, stream, signal, onProgress, strictMeta = false, onFrame = null, rejectThinking = false, onDrain = null, onChunk = null, choice = null, allowedTools = null, observeUsage = null, repair = null) {
   if (!upstream.ok) throw new Error('External request failed');
   const sse = (upstream.headers.get('content-type') || '').includes('text/event-stream');
   if (!upstream.body) throw emptyResponseError('missing_body', sse ? 'sse' : 'json');
@@ -1343,7 +1528,7 @@ async function bufferedResponse(upstream, model, clientModel, stream, signal, on
   const output = [];
   let size = 0, eventPending = '', forwarded = false, lastChunkAtMs = null;
   const eventDecoder = new TextDecoder();
-  const validator = sse ? streamValidator(model, clientModel, strictMeta, rejectThinking, choice, allowedTools) : null;
+  const validator = sse ? streamValidator(model, clientModel, strictMeta, rejectThinking, choice, allowedTools, repair) : null;
   if (validator && observeUsage) observeUsage(() => validator.usage);
   const cancel = () => { reader.cancel().catch(() => {}); };
   signal.addEventListener('abort', cancel, { once: true });
@@ -1448,7 +1633,13 @@ async function bufferedResponse(upstream, model, clientModel, stream, signal, on
     }
     if (!validCacheUsage(response.usage)) throw new InvalidCacheUsage();
     const seenIds = new Set();
-    for (const block of response.content) if (block.type === 'tool_use') checkToolIdentity(block, allowedTools, seenIds);
+    for (const block of response.content) {
+      if (block.type !== 'tool_use') continue;
+      block.name = repairToolName(block.name, repair, allowedTools);
+      block.input = repairToolInput(block.name, block.input, repair);
+      checkToolIdentity(block, allowedTools, seenIds);
+    }
+    if (textOnlyToolCall(response.content, allowedTools, repair)) throw new Error('Text tool call');
     if (choice) {
       const calls = response.content.filter(block => block.type === 'tool_use');
       if (!(CONTROL_STOPS.has(response.stop_reason) && !calls.length) && !validToolSelection(choice, calls))
@@ -1635,7 +1826,7 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
   // Skill usage evidence: which installed skill a session actually read or invoked. Names
   // only - never a path, a prompt or an output - and bounded, because this rides the request.
   skillEventsPath = process.env.ROUTE_SKILL_EVENTS_PATH,
-  streamPassthrough = process.env.ROUTE_STREAM_PASSTHROUGH,
+  streamPassthrough = process.env.ROUTE_STREAM_PASSTHROUGH, localStream = process.env.ROUTE_LOCAL_STREAM,
   // Idle, not total: a client may send for minutes as long as it keeps sending. 0 disables it.
   requestIdleTimeoutMs = Number.isFinite(Number(process.env.ROUTE_REQUEST_IDLE_TIMEOUT_MS))
     ? Number(process.env.ROUTE_REQUEST_IDLE_TIMEOUT_MS) : 30000,
@@ -1963,8 +2154,9 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
   const planBlockers = Object.create(null);
   const planBlockerDetails = Object.create(null);
   const efficiency = { logical_messages: 0, upstream_calls: 0, repeat_calls: 0, measured_calls: 0,
-    observed_input: 0, observed_output: 0, cache_read: 0, cache_write: 0, repeat_tokens: 0, first_call_success: 0, eligible_after_plan: 0, first_local_returns: 0, local_returns: 0, instance_followups: 0 };
+    observed_input: 0, observed_output: 0, cache_read: 0, cache_write: 0, repeat_tokens: 0, repeated_tool_calls: 0, cache_breaks: 0, context_regressions: 0, first_call_success: 0, eligible_after_plan: 0, first_local_returns: 0, local_returns: 0, instance_followups: 0 };
   const pendingReturns = new Map();
+  const laneObserver = createLaneObserver();
   let unknownPlan = false;
   let preferLocalJsonUntil = 0;
   const attemptCounts = { external: 0, plan: 0 };
@@ -2191,14 +2383,14 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
   };
   const server = http.createServer(async (req, res) => {
     let releaseAdmission = null;
-    const reject = (status, message, headers) => {
+    const reject = (status, message, headers, errorType) => {
       // Every reject path returns the admission permit, including a body-budget rejection.
       releaseAdmission?.();
       if (res.destroyed) return;
       if (res.headersSent) return res.destroy();
       res.writeHead(status, { ...SECURITY_HEADERS, 'content-type': 'application/json', ...headers });
       // Keep Anthropic's error vocabulary: a rate limit is not a generic API failure.
-      const type = status === 429 ? 'rate_limit_error' : status === 529 ? 'overloaded_error' : 'api_error';
+      const type = errorType || (status === 429 ? 'rate_limit_error' : status === 529 ? 'overloaded_error' : 'api_error');
       // A message assembled from upstream text passes the same redaction as the logs.
       res.end(JSON.stringify({ type: 'error', error: { type, message: redactDiagnostic(String(message), secrets) } }));
     };
@@ -2607,10 +2799,11 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
       if (!compatAlias && !configuredAlias && !altRequested && !isPro(model) && !isSonnet(model) && model !== DEEPSEEK) return reject(403, 'Model blocked');
       const oauthOK = /^Bearer\s+sk-ant-oat/.test(req.headers.authorization || '') && !req.headers['x-api-key'] &&
         (req.headers['anthropic-beta'] || '').includes('oauth-');
-      let planBlocker = null, blockerDetail = null;
+      let planBlocker = null, blockerDetail = null, contextOverflow = null;
       const sendPro = async (reason = 'native_feature', detail) => {
         const selectedProvider = altRequested ? altProvider : provider;
         const providerFailureOnly = !noPlan && reason !== 'native_feature';
+        let overflowType;
         const errorPrefix = selectedProvider;
         const label = { local: 'Local', openrouter: 'OpenRouter', cli: 'CLI' }[selectedProvider];
         const betas = detail === 'unsupported_beta' ? unsupportedBetas(req.headers['anthropic-beta'], compatProfile) : [];
@@ -2652,6 +2845,17 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
             const cliDiagnostic = selectedProvider === 'cli' && cliBackendError && reason === 'fallback'
               ? ` CLI diagnostic: ${cliBackendError}.` : '';
             message = `[${code}] ${description}${cliDiagnostic}${retryHint} Plan fallback disabled.`;
+            // Claude Code recognises Anthropic's own overflow wording and reacts to it; the
+            // numbers come from the provider's answer, never its free text.
+            if (reason === 'fallback' && detail === 'context_limit') {
+              const known = contextOverflow?.tokens && contextOverflow?.limit;
+              message = `prompt is too long${known ? `: ${contextOverflow.tokens} tokens > ${contextOverflow.limit} maximum` : ''} ${message}`;
+              // The input alone fits, so the reserved output is what overflowed: say how much room it had.
+              const room = known && contextOverflow.input && contextOverflow.limit > contextOverflow.input
+                ? contextOverflow.limit - contextOverflow.input : null;
+              if (room) message += ` Room for output: ${room} tokens (the reservation is CLAUDE_CODE_MAX_OUTPUT_TOKENS).`;
+              overflowType = 'invalid_request_error';
+            }
           }
           logEvent({ event: `${errorPrefix}_mode_rejected`, provider: selectedProvider, reason, ...(detail ? { detail } : {}),
             ...(selectedProvider === 'cli' && cliBackendError && reason === 'fallback' ? { backend_code: cliBackendError } : {}),
@@ -2665,7 +2869,7 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
           const waitSeconds = reason === 'fallback' && retryAfterHintMs !== null
             ? Math.ceil(retryAfterHintMs / 1000) : retryAfterSeconds;
           return reject(status, message,
-            providerFailureOnly && waitSeconds > 0 ? { 'retry-after': String(waitSeconds) } : undefined);
+            providerFailureOnly && waitSeconds > 0 ? { 'retry-after': String(waitSeconds) } : undefined, overflowType);
         }
         if (!oauthOK) return reject(403, 'Saved subscription OAuth required');
         client.signal.throwIfAborted();
@@ -2850,7 +3054,26 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
       }
       let retryingWrongStream = false;
       if (target.name === 'local' && body.stream === true && now() < preferLocalJsonUntil) forceJson = true;
+      // Opt-in: a Local-only/compat session may stream too. The reply is still validated frame
+      // by frame and nothing is sent before the first usable content; requests that need the
+      // whole body (a tool_choice, an inlined-tool schema check) keep the buffered path.
+      let localStreaming = false;
+      if (forceJson && localStream === '1' && noPlan && target.name === 'local' && !localRequestCompat &&
+          !openrouterRequestCompat && body.stream === true && !body.tool_choice && now() >= preferLocalJsonUntil) {
+        forceJson = false;
+        localStreaming = true;
+      }
+      const streamsLive = () => localStreaming && !forceJson;
       usageProvider = target.name;
+      if (!countTokens) {
+        const repeated = trailingRepeatedToolCall(body.messages);
+        if (repeated && repeated.count >= REPEAT_SIGNAL_MIN) {
+          efficiency.repeated_tool_calls++;
+          logEvent({ event: 'repeated_tool_call', provider: target.name, count: Math.min(repeated.count, 40),
+            tool_kind: ['Read', 'Write', 'Edit', 'Bash', 'ToolSearch', 'TodoWrite', 'Agent', 'Skill', 'Grep', 'Glob'].includes(repeated.name)
+              ? repeated.name : repeated.name.startsWith('mcp__') ? 'mcp' : 'other' });
+        }
+      }
       usageRequestedModel = target.name === 'cli' ? cliRequestedModel : target.model;
       circuitState = circuits[target.name];
       // Native-only requests never consume Local capacity. Queued turns recheck the breaker
@@ -2933,6 +3156,7 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
         }
         // CLI backends receive equivalent guidance in their adapter; do not duplicate it.
         const allowedTools = callableTools(externalBody);
+        const toolRepair = target.name === 'local' ? toolRepairTable(externalBody) : null;
         let localToolGuidance = '';
         if (target.name === 'local') {
           const names = [...allowedTools];
@@ -2969,10 +3193,10 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
         if ((compatProfile || localRequestCompat) && req.headers['anthropic-beta']) headers['anthropic-beta'] = req.headers['anthropic-beta'];
         const credential = target.key;
         if (credential) headers.authorization = `Bearer ${credential}`;
-        const attempts = noPlan || provider === 'cli' ? 1 : 4;
+        let attempts = noPlan || provider === 'cli' ? 1 : 4;
         // Permanent 4xx will not change on retry; request-level ones must not open the provider-wide circuit.
-        let correctedToolRequest = false;
-        let requestRejected = false, outputBudgetExhausted = false, retryBudgetLeft = retryBudgetMs, localContextLimit = false;
+        let correctedToolRequest = false, correctedTextCall = false;
+        let requestRejected = false, outputBudgetExhausted = false, retryBudgetLeft = retryBudgetMs;
         let consecutiveLocalOutputLimits = 0;
         for (let attempt = 0; attempt < attempts; attempt++) {
           checkBudget();
@@ -3004,12 +3228,12 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
             controller.abort('attempt_timeout');
           };
           const arm = () => {
-            const wait = target.name === 'local' && !noPlan && !receivedBody ? localFirstByteTimeoutMs : attemptTimeoutMs;
+            const wait = target.name === 'local' && (!noPlan || streamsLive()) && !receivedBody ? localFirstByteTimeoutMs : attemptTimeoutMs;
             clearTimeout(timer);
             timer = setTimeout(() => timeout('deadline'), wait);
           };
           arm();
-          const ceiling = noPlan ? undefined : setTimeout(() => timeout('ceiling'), attemptCeilingMs);
+          const ceiling = noPlan && !streamsLive() ? undefined : setTimeout(() => timeout('ceiling'), attemptCeilingMs);
           let readAttemptUsage;
           let usageFields = DIAGNOSTIC_USAGE_FIELDS;
           let status, retryAfterMs = 0, congested = false;
@@ -3063,6 +3287,7 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
                 if (hint !== null) retryAfterHintMs = hint;
                 // Only a rate-limit answer changes the retry delay, as before; other failures
                 // keep their fixed delay even when the provider sends a Retry-After.
+                const rateLimitBefore = lastRateLimit;
                 if ([429, 503, 529].includes(status)) {
                   if (hint !== null) retryAfterMs = hint;
                   // Fence the exposed observation: a stale request must not overwrite the
@@ -3071,16 +3296,36 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
                     lastRateLimit = { status, retryAfterMs: hint, at: new Date().toISOString() };
                   }
                 }
-                if (target.name === 'local' && status === 400 && response.body) {
-                  const diagnostic = await readBoundedBody(response.body, MAX_ERROR_BODY, controller.signal);
-                  if (!diagnostic.truncated) {
-                    try {
-                      const parsed = JSON.parse(diagnostic.text);
-                      const message = typeof parsed?.error?.message === 'string' ? parsed.error.message : '';
-                      localContextLimit = /maximum context length/i.test(message) && /tokens?/i.test(message);
-                    } catch { /* unrecognised provider errors remain generic */ }
+                // The error body is read once, for the two checks that need its wording. Its own short
+                // deadline means a body that never arrives cannot turn a plain 429 into a timeout.
+                let errorText = null;
+                const readsOverflow = target.name !== 'cli' && OVERFLOW_STATUSES.has(status);
+                const readsQuota = target.name === 'openrouter' && QUOTA_STATUSES.has(status);
+                if ((readsOverflow || readsQuota) && response.body) {
+                  try {
+                    const diagnostic = await readBoundedBody(response.body, MAX_ERROR_BODY,
+                      AbortSignal.any([controller.signal, AbortSignal.timeout(ERROR_BODY_DEADLINE_MS)]));
+                    if (!diagnostic.truncated) {
+                      errorText = diagnostic.text;
+                      try {
+                        const parsed = JSON.parse(diagnostic.text);
+                        errorText = [parsed?.error?.message, parsed?.error?.code, parsed?.message]
+                          .filter(value => typeof value === 'string').join(' ');
+                      } catch { /* a plain-text error body is matched as is */ }
+                    }
+                  } catch (error) {
+                    controller.signal.throwIfAborted(); // the attempt itself ended; anything else is just an unread body
                   }
                 } else await response.body?.cancel();
+                if (readsOverflow) contextOverflow = contextOverflowOf(status, errorText);
+                if (readsQuota && quotaExhaustedOf(status, errorText)) {
+                  logEvent({ event: 'quota_exhausted', provider: target.name, status });
+                  // Billing failure: no retry and no wait, and not a rate limit, exactly like a 402.
+                  status = 402;
+                  retryAfterHintMs = null;
+                  retryAfterMs = 0;
+                  lastRateLimit = rateLimitBefore;
+                }
                 throw new Error('External request failed');
               }
               // Ordinary-mode streams are forwarded frame by frame; anything that needs a
@@ -3100,7 +3345,9 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
                 res.once('close', done);
               });
               const passthroughEnabled = streamPassthrough === true || streamPassthrough === '1' || streamPassthrough === '2';
-              const streaming = passthroughEnabled && !forceJson && body.stream === true && !body.tool_choice;
+              const streaming = (passthroughEnabled || localStreaming) && !forceJson && body.stream === true && !body.tool_choice;
+              // Frames already sent cannot be regenerated, so a streamed reply is not checked for leaked calls.
+              if (toolRepair) toolRepair.textCalls = !streaming;
               const validated = await bufferedResponse(response, externalModel, model, forceJson ? false : body.stream,
                 controller.signal, () => {
                   if (!receivedBody && !controller.signal.aborted) {
@@ -3108,7 +3355,7 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
                     recordTiming('externalFirstBody', performance.now() - attemptStarted);
                     phaseMs.externalFirstBody = Number((performance.now() - attemptStarted).toFixed(2));
                   }
-                  noteFirstByte(); if (!noPlan) arm();
+                  noteFirstByte(); if (!noPlan || streamsLive()) arm();
                 }, target.openrouter,
                 streaming ? onFrame : null, !compatProfile && !localOnly, streaming ? onDrain : null,
                 gap => {
@@ -3121,7 +3368,11 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
                     throw new Error('Invalid message response');
                   }
                   readAttemptUsage = read;
-                } : null);
+                } : null, toolRepair);
+              if (toolRepair && (toolRepair.counts.name || toolRepair.counts.argument)) {
+                logEvent({ event: 'local_tool_repaired', provider: target.name, names: toolRepair.counts.name, arguments: toolRepair.counts.argument });
+                toolRepair.counts.name = toolRepair.counts.argument = 0;
+              }
               if (localRequestCompat && shapeDiagnosis.addedTool) {
                 const calls = JSON.parse(validated.text).content.filter(block => block.type === 'tool_use');
                 for (const block of calls) {
@@ -3186,6 +3437,15 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
             recordCallUsage(target.name, { input_tokens: response.inputTokens, output_tokens: response.outputTokens,
               cache_read_input_tokens: response.cacheReadTokens, cache_creation_input_tokens: response.cacheCreationTokens });
             succeeded = true;
+            if (!countTokens && conversationKey && target.name !== 'cli') {
+              for (const found of laneObserver.observe({ session: conversationKey, system: body.system, tools: body.tools,
+                model: target.model, messages: Array.isArray(body.messages) ? body.messages.length : null,
+                usage: { input_tokens: response.inputTokens, cache_read_input_tokens: response.cacheReadTokens,
+                  cache_creation_input_tokens: response.cacheCreationTokens } })) {
+                efficiency[found.kind === 'cache_break' ? 'cache_breaks' : 'context_regressions']++;
+                logEvent({ event: found.kind, provider: target.name, ...found.fields });
+              }
+            }
             if (claimedGeneration === circuitState.generation) {
               if (circuitState.openUntil) logEvent({ event: 'circuit_recovered', provider: target.name });
               circuitState.openUntil = 0;
@@ -3219,7 +3479,7 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
               return reject(502, error.message);
             }
             const toolErrors = new Map([['Unsupported tool schema','unsupported_tool_schema'], ['Invalid tool input','invalid_tool_input'],
-              ['Duplicate tool call id','duplicate_tool_id'], ['Undeclared tool call','undeclared_tool'], ['Invalid tool selection','invalid_tool_selection']]);
+              ['Duplicate tool call id','duplicate_tool_id'], ['Undeclared tool call','undeclared_tool'], ['Invalid tool selection','invalid_tool_selection'], ['Text tool call','text_tool_call']]);
             const toolError = toolErrors.get(error?.message);
             if (toolError) requestRejected = true;
             // Headers on the wire means the client already has part of the answer: retrying
@@ -3267,11 +3527,11 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
             }
             providerFailure = controller.signal.reason === 'attempt_timeout' ? 'timeout' :
               status === 401 || status === 403 ? 'authentication_failed' : status === 402 ? 'payment_required' :
-              localContextLimit ? 'context_limit' :
+              contextOverflow ? 'context_limit' :
               target.name === 'local' && outputBudgetExhausted ? 'output_limit' :
               !noPlan && [400, 404, 405, 413, 415, 422].includes(status) ? 'invalid_request' : validation === 'empty_response' ? 'empty_response' : 'upstream_error';
             if (Number.isInteger(status)) failureStatus = status;
-            failureClass = toolError ? 'request' : failureClassOf(status, controller.signal.reason === 'attempt_timeout');
+            failureClass = toolError || contextOverflow ? 'request' : failureClassOf(status, controller.signal.reason === 'attempt_timeout');
             congested = target.name === 'local' &&
               ([429, 503, 529].includes(status) || controller.signal.reason === 'attempt_timeout');
             logEvent({ event: 'external_attempt_failed', provider: target.name, attempt: attempt + 1,
@@ -3295,7 +3555,8 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
             // endpoint reports the requested id. Retry once in JSON before publishing
             // anything, and keep the normal exact-model validation on the retry.
             if (target.name === 'local' && validation === 'wrong_model' && !forceJson &&
-                body.stream === true && attempt + 1 < attempts) {
+                body.stream === true && (attempt + 1 < attempts || localStreaming)) {
+              attempts = Math.max(attempts, attempt + 2);
               retryingWrongStream = true;
               forceJson = true;
               externalBody.stream = false;
@@ -3314,11 +3575,26 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
                 return reject(422, '[local_undeclared_tool] Local model requested a tool unavailable in this request.');
               }
             }
+            if (toolError === 'text_tool_call') {
+              const auto = !body.tool_choice || body.tool_choice.type === 'auto';
+              if (auto && !correctedTextCall && provider !== 'cli') {
+                correctedTextCall = true;
+                // A session without retries still gets this one fresh generation.
+                attempts = Math.max(attempts, attempt + 2);
+                requestRejected = false;
+                externalBody.system = withHostToolAccessGuidance(externalBody.system,
+                  'The previous generation wrote a tool call as plain text. Generate a fresh response. Call a tool only through the structured tool-call mechanism with an exact callable tool name, or answer in plain text.');
+                externalPayload = JSON.stringify(externalBody);
+                logEvent({ event: 'local_text_tool_call_retry', provider: 'local' });
+              } else {
+                return reject(422, '[local_text_tool_call] Local model wrote a tool call as plain text instead of calling the tool.');
+              }
+            }
             controller.abort('attempt_failed');
             // This attempt is discarded, so its first byte is not the response's.
             firstByteMs = null;
             // 404 is request-level too: a renamed model must not open the provider circuit.
-            if (error?.message === 'Invalid tool selection' || [400, 404, 413, 422].includes(status) || error?.message === 'Thinking response in ordinary mode') requestRejected = true;
+            if (error?.message === 'Invalid tool selection' || contextOverflow || [400, 404, 413, 422].includes(status) || error?.message === 'Thinking response in ordinary mode') requestRejected = true;
             // A second empty generation at the same caller-supplied limit is enough.
             if (consecutiveLocalOutputLimits >= 2 || requestRejected || [401, 402, 403, 404, 405, 415].includes(status)) break;
           } finally {

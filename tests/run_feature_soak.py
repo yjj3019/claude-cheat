@@ -55,6 +55,7 @@ FEATURES = {
             "tests/localAdmission.test.mjs", "tests/localCompat.test.mjs",
             "tests/localLlmIntegration.test.mjs", "tests/localUrlSafety.test.mjs",
             "tests/sharedAdmission.test.mjs", "tests/dualProvider.test.mjs",
+            "tests/laneObserver.test.mjs",
         ],
     },
     "openrouter-gateway": {
@@ -137,7 +138,7 @@ FEATURES = {
         "python": [
             "tests.test_suite_runner", "tests.test_release_consistency",
             "tests.test_user_requirements", "tests.test_audit_regressions",
-            "tests.test_atomic_replace",
+            "tests.test_atomic_replace", "tests.test_owner_only_acl",
         ],
     },
     "agent-connectors": {
@@ -177,6 +178,7 @@ FEATURES = {
         "note": "the interval loop that turns due slots into fires and runs queued tasks",
         "python": [
             "tests.test_watchdog", "tests.test_watchdog_dashboard",
+            "tests.test_review_regressions",
         ],
     },
 }

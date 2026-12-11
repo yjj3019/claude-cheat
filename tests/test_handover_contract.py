@@ -522,7 +522,7 @@ class DetachedCliTests(unittest.TestCase):
 
     def make_fixture(self, provider):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        for name in ("claudeRouteProxy.mjs", "localAdmission.mjs"):
+        for name in ("claudeRouteProxy.mjs", "localAdmission.mjs", "laneObserver.mjs"):
             shutil.copyfile(advisor.ROOT / name, directory / name)
         # Replace only the external CLI and subscription login. Both Python processes,
         # the proxy, its authenticated bridge and session files use the production code.

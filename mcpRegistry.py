@@ -244,7 +244,7 @@ def exclusive(path=None):
 # Spawning: resolve the command, build a clean environment
 
 
-def resolve_command(server, *, env=None, which=shutil.which):
+def resolve_command(server, *, env=None, which=None):
     """The argv prefix for a server, or ManifestError when it cannot be started."""
     command = server["command"]
     environment = os.environ if env is None else env
@@ -257,7 +257,7 @@ def resolve_command(server, *, env=None, which=shutil.which):
             raise ManifestError("command_not_found")
         executable = str(path)
     else:
-        found = which(expanded, path=environment.get("PATH"))
+        found = (which or shutil.which)(expanded, path=environment.get("PATH"))
         if not found:
             raise ManifestError("command_not_found")
         executable = found
@@ -268,8 +268,44 @@ def resolve_command(server, *, env=None, which=shutil.which):
             raise ManifestError("command_quoting_unsupported")
         interpreter = environment.get("COMSPEC") or os.environ.get("COMSPEC") or "cmd.exe"
         line = subprocess.list2cmdline([executable, *server.get("args", [])])
-        return [interpreter, "/d", "/s", "/c", line]
+        shim = _CmdShimArgv([interpreter, "/d", "/s", "/c", line])
+        shim.executable = executable
+        return shim
     return [executable, *server.get("args", [])]
+
+
+class _CmdShimArgv(list):
+    """``[cmd.exe, /d, /s, /c, line]`` where ``line`` is already quoted for cmd.exe.
+
+    Handing this list to a list-based spawner is wrong when ``line`` contains quotes:
+    ``list2cmdline`` (Popen) and libuv (Node) both escape them as ``\\"``, which cmd.exe
+    does not understand, so a path such as ``C:\\Program Files\\nodejs\\npx.cmd`` fails.
+    Use ``popen_command`` for Popen and ``session_config`` for other programs.
+    """
+
+
+def popen_command(argv):
+    """What to pass to Popen for an ``resolve_command`` result.
+
+    A cmd shim goes as one verbatim string, ``cmd /d /s /c "<line>"``; /s strips exactly
+    the outer pair, leaving the inner quotes cmd.exe needs for a path with spaces.
+    """
+    if isinstance(argv, _CmdShimArgv):
+        return subprocess.list2cmdline([argv[0]]) + ' /d /s /c "' + argv[4] + '"'
+    return argv
+
+
+def _short_path(path):
+    """The 8.3 spelling of an existing Windows path (no spaces), or the path unchanged."""
+    if os.name != "nt":
+        return path
+    try:
+        import ctypes
+        buffer = ctypes.create_unicode_buffer(32768)
+        length = ctypes.windll.kernel32.GetShortPathNameW(path, buffer, len(buffer))
+    except (ImportError, AttributeError, OSError):
+        return path
+    return buffer.value if 0 < length < len(buffer) else path
 
 
 def build_env(server, *, base=None):
@@ -335,7 +371,7 @@ class Client:
         if os.name == "nt":
             options["creationflags"] = subprocess.CREATE_NO_WINDOW
         try:
-            self.process = self.spawn(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            self.process = self.spawn(popen_command(argv), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                       stderr=subprocess.PIPE, cwd=self.cwd, env=environment,
                                       close_fds=True, **options)
         except (OSError, ValueError) as error:
@@ -760,6 +796,15 @@ def session_config(servers, *, base_env=None):
         if not server.get("enabled", True):
             continue
         argv = resolve_command(server)
+        if isinstance(argv, _CmdShimArgv) and '"' in argv[4]:
+            # The consumer spawns command/args itself and would escape the quotes. Spell the
+            # script path without spaces if possible; otherwise leave this connector out.
+            line = subprocess.list2cmdline([_short_path(argv.executable), *server.get("args", [])])
+            if '"' in line:
+                print(f"MCP connector skipped: {server['name']}: command_quoting_unsupported",
+                      file=sys.stderr)
+                continue
+            argv = [*argv[:4], line]
         config["mcpServers"][server["name"]] = {
             "command": argv[0], "args": argv[1:], "env": build_env(server, base=base_env)}
     return config
