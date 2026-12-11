@@ -55,6 +55,7 @@ FEATURES = {
             "tests/localAdmission.test.mjs", "tests/localCompat.test.mjs",
             "tests/localLlmIntegration.test.mjs", "tests/localUrlSafety.test.mjs",
             "tests/sharedAdmission.test.mjs", "tests/dualProvider.test.mjs",
+            "tests/laneObserver.test.mjs",
         ],
     },
     "openrouter-gateway": {

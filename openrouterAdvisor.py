@@ -1366,7 +1366,42 @@ def check_connection(provider: str, config: dict | None = None) -> int:
         return 1
 
 
-def local_cli_command(claude: str, compat: bool = False) -> list:
+CONTEXT_WINDOW_FLOOR = 80000  # Claude Code 2.1.341 honored 80000 and ignored 70000 in measurement.
+
+
+def declared_context_window(value=None, inherited=False):
+    """The compaction window to hand Claude Code, or None. Anything unusable is reported, never fatal.
+
+    ``inherited`` says the session keeps the user's own CLAUDE_CODE_* variables (compatibility
+    mode); only then does their value win. A Local-only session strips them, so nothing else
+    could apply and ours is sent.
+    """
+    if inherited and "CLAUDE_CODE_AUTO_COMPACT_WINDOW" in os.environ:
+        return None
+    raw = (value if value is not None else os.environ.get("LOCAL_LLM_CONTEXT_WINDOW") or "").strip()
+    if not raw:
+        return None
+    if not (raw.isascii() and raw.isdigit() and 1 <= int(raw) <= 10_000_000):
+        print("Ignoring LOCAL_LLM_CONTEXT_WINDOW: use a whole number of tokens between 1 and 10000000.", file=sys.stderr)
+        return None
+    if int(raw) < CONTEXT_WINDOW_FLOOR:
+        print(f"LOCAL_LLM_CONTEXT_WINDOW is below {CONTEXT_WINDOW_FLOOR}, which Claude Code ignores. "
+              "A context overflow is translated so Claude Code compacts after the error instead.", file=sys.stderr)
+        return None
+    return str(int(raw))
+
+
+def stored_context_window():
+    """The Local window from the environment, else the saved settings (like the other Local settings)."""
+    if os.environ.get("LOCAL_LLM_CONTEXT_WINDOW", "").strip():
+        return os.environ["LOCAL_LLM_CONTEXT_WINDOW"]
+    try:
+        return settings("local").get("LOCAL_LLM_CONTEXT_WINDOW")
+    except (OSError, ValueError):
+        return None
+
+
+def local_cli_command(claude: str, compat: bool = False, context_window=None) -> list:
     try:
         version = subprocess.run([claude, "--version"], capture_output=True, text=True, timeout=10, check=True,
                           encoding="utf-8", errors="replace", creationflags=_NO_WINDOW)
@@ -1385,6 +1420,9 @@ def local_cli_command(claude: str, compat: bool = False) -> list:
     settings = {"alwaysThinkingEnabled": False, "disableAllHooks": True, "autoMemoryEnabled": False,
                 "apiKeyHelper": "", "env": {
         "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(max(8192, int(output_tokens)))}}
+    window = declared_context_window(context_window, inherited=compat)
+    if window:
+        settings["env"]["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = window
     if compat:
         for name in ("alwaysThinkingEnabled", "disableAllHooks", "autoMemoryEnabled"):
             settings.pop(name)
@@ -1903,7 +1941,9 @@ def launch(provider: str = "auto", local_only: bool = False, local_compat: bool 
               "Local compatibility mode: client integrations enabled. No Plan fallback." if local_compat else
               "Local CLI mode: built-in file/shell tools; native integrations disabled. No Plan fallback.")
         try:
-            command = local_cli_command(claude, compat=True) if compat else local_cli_command(claude)
+            window = stored_context_window() if provider == "local" and not openrouter_compat else None
+            command = (local_cli_command(claude, compat=True, context_window=window) if compat
+                       else local_cli_command(claude, context_window=window))
         except LocalStartupError as exc:
             if openrouter_compat:
                 raise OpenRouterStartupError(exc.code) from None

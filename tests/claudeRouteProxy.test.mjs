@@ -1981,6 +1981,72 @@ test('HTTP 429 Retry-After lengthens the retry delay (bounded)', async t => {
   assert.ok(stamps[1] - stamps[0] >= 130, `gap ${stamps[1] - stamps[0]}ms should honor Retry-After`);
 });
 
+const quotaBody = message => JSON.stringify({ error: { message, code: 429 } });
+const externalCalls = calls => calls.filter(call => call.url === externalURL).length;
+
+for (const [status, message] of [[429, 'You exceeded your current quota, please check your plan and billing details.'],
+  [429, 'Insufficient credits. Add more using https://openrouter.ai/settings/credits'],
+  [403, 'Key limit exceeded (total limit). Manage it using https://openrouter.ai/settings/keys'],
+  [400, 'insufficient_quota: your credit balance is too low']]) {
+  test(`OpenRouter ${status} that says the quota is used up is not retried: ${message.slice(0, 24)}`, async t => {
+    const { calls, request } = await fixture(t, url => url === proURL ? jsonResponse(url, {}) : new Response(quotaBody(message),
+      { status, headers: { 'retry-after': '30', 'content-type': 'application/json' } }), { retryDelayMs: 0 });
+    await (await request(requestBody(SONNET), { headers: proHeaders })).text();
+    assert.equal(externalCalls(calls), 1);
+  });
+}
+
+test('a rate limit that merely mentions limits is still retried as before', async t => {
+  const { calls, request } = await fixture(t, url => url === proURL ? jsonResponse(url, {}) : new Response(
+    quotaBody('Rate limit exceeded: retry shortly'), { status: 429 }), { retryDelayMs: 0 });
+  await (await request(requestBody(SONNET), { headers: proHeaders })).text();
+  assert.equal(externalCalls(calls), 4);
+});
+
+test('a bare "quota exhausted" could be a per-minute limit, so it is still retried', async t => {
+  const { calls, request } = await fixture(t, url => url === proURL ? jsonResponse(url, {}) : new Response(
+    quotaBody('quota exhausted'), { status: 429 }), { retryDelayMs: 0 });
+  await (await request(requestBody(SONNET), { headers: proHeaders })).text();
+  assert.equal(externalCalls(calls), 4);
+});
+
+test('authentication wording wins over quota wording, so it never reads as a spent quota', async t => {
+  const { calls, request } = await fixture(t, url => url === proURL ? jsonResponse(url, {}) : new Response(
+    quotaBody('Invalid API key. Your quota could not be checked.'), { status: 429 }), { retryDelayMs: 0 });
+  await (await request(requestBody(SONNET), { headers: proHeaders })).text();
+  assert.equal(externalCalls(calls), 4);
+});
+
+test('the quota body is matched, never forwarded or logged, and an oversized one is not a quota signal', async t => {
+  const log = t.mock.method(console, 'error', () => {});
+  const secret = 'sk-or-v1-0123456789abcdef0123456789abcdef';
+  const hits = [];
+  const { calls, request } = await fixture(t, url => url === proURL ? new Response('raw pro', { status: 429 }) : new Response(
+    quotaBody(`Insufficient credits PRIVATE_MARKER ${secret}`), { status: 429 }), { retryDelayMs: 0 });
+  const response = await request(requestBody(SONNET), { headers: proHeaders });
+  const text = await response.text();
+  assert.equal(externalCalls(calls), 1, 'recognised as a spent quota');
+  assert.doesNotMatch(text, /PRIVATE_MARKER|sk-or-v1/);
+  for (const call of log.mock.calls) hits.push(String(call.arguments[0]));
+  assert.ok(hits.some(line => line.includes('quota_exhausted')));
+  assert.ok(hits.every(line => !line.includes('PRIVATE_MARKER') && !line.includes(secret)));
+});
+
+test('a quota message buried past the read limit is not trusted', async t => {
+  const { calls, request } = await fixture(t, url => url === proURL ? jsonResponse(url, {}) : new Response(
+    ' '.repeat(70 * 1024) + quotaBody('Insufficient credits'), { status: 429 }), { retryDelayMs: 0 });
+  await (await request(requestBody(SONNET), { headers: proHeaders })).text();
+  assert.equal(externalCalls(calls), 4, 'unknown wording keeps the previous retry behaviour');
+});
+
+test('a Local server that reports a spent quota keeps its own 429 handling', async t => {
+  const { calls, request } = await fixture(t, () => new Response(quotaBody('insufficient_quota'), { status: 429 }), {
+    provider: 'local', localOnly: true, localUrl: 'http://127.0.0.1:11434/v1/messages', localModel: 'fixture-local' });
+  const response = await request(requestBody(SONNET), { headers: proHeaders });
+  assert.doesNotMatch(await response.text(), /payment_required/);
+  assert.equal(calls.length, 1);
+});
+
 test('Local-only HTTP 402 reports a billing-specific code without retry', async t => {
   const { calls, request } = await fixture(t, () => new Response('pay', { status: 402 }), { provider: 'local', localOnly: true,
     localUrl: 'http://127.0.0.1:11434/v1/messages', localModel: 'fixture-local' });

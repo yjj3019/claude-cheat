@@ -129,6 +129,33 @@ for (const [kind, failure, code] of [
     assert.ok(s.calls.every(call => call.url === URL));
   });
 }
+// A spent quota is a billing failure, not a rate limit: no wait hint and no retry, and the
+// provider's own text never reaches the client or the log.
+test('OpenRouter 429 saying the credits are gone is reported as payment_required without a wait or retry', async t => {
+  const log = t.mock.method(console, 'error', () => {});
+  const s = await session(t, () => new Response(JSON.stringify({ error: { message: 'Insufficient credits PRIVATE_MARKER sk-or-synthetic-key' } }),
+    { status: 429, headers: { 'retry-after': '30', 'content-type': 'application/json' } }), { cooldownMs: 1000 });
+  const r = await s.send(); const body = await r.text();
+  assert.equal(r.status, 400); assert.match(body, /openrouter_payment_required/);
+  assert.equal(r.headers.get('retry-after'), null, 'waiting does not restore credits');
+  assert.doesNotMatch(body, /PRIVATE_MARKER|sk-or-synthetic-key/);
+  assert.equal(s.calls.length, 1);
+  const lines = log.mock.calls.map(call => String(call.arguments[0]));
+  assert.ok(lines.some(line => line.includes('quota_exhausted')));
+  assert.ok(lines.every(line => !line.includes('PRIVATE_MARKER') && !line.includes('sk-or-synthetic-key')));
+});
+
+test('OpenRouter 429 whose body never arrives is still a rate limit, not a timeout', async t => {
+  const stalled = new ReadableStream({ start() {} });
+  const s = await session(t, () => new Response(stalled, { status: 429, headers: { 'retry-after': '30' } }), { attemptTimeoutMs: 8000 });
+  const started = Date.now();
+  const r = await s.send(); const body = await r.text();
+  assert.doesNotMatch(body, /openrouter_timeout/);
+  assert.match(body, /openrouter_upstream_error/);
+  assert.ok(Date.now() - started < 5000, 'the body read has its own short deadline');
+  assert.equal(s.calls.length, 1);
+});
+
 test('client cancellation stops a pending OpenRouter request without retry or Plan', async t => {
   let enter, upstreamSignal; const entered = new Promise(resolve => { enter = resolve; });
   const s = await session(t, (_url, request) => { upstreamSignal = request.signal; enter(); return new Promise(() => {}); });

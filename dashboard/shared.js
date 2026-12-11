@@ -67,7 +67,8 @@ const PROVIDERS = {
     ['LOCAL_LLM_MODEL','모델 ID','text','설치된 모델 ID','서버에 실제로 있는 모델 이름. 옆 목록 버튼이 저장 전 입력한 주소·키로 검색합니다','필수'],
     ['LOCAL_LLM_ALLOW_REMOTE','원격 HTTPS 허용','switch','','루프백이 아닌 HTTPS 서버를 허용합니다','선택'],
     ['LOCAL_LLM_HTTP_URL','내부 HTTP 예외','text','http://host/v1/messages','사내 서버용 예외 주소 (선택). 저장된 주소는 일부만 표시됩니다','선택'],
-    ['LOCAL_LLM_MODELS_URL','모델 목록 URL','text','기본: /v1/models','모델 확인에 사용할 같은 출처 주소 (선택). 저장된 주소는 일부만 표시됩니다','선택']]},
+    ['LOCAL_LLM_MODELS_URL','모델 목록 URL','text','기본: /v1/models','모델 확인에 사용할 같은 출처 주소 (선택). 저장된 주소는 일부만 표시됩니다','선택'],
+    ['LOCAL_LLM_CONTEXT_WINDOW','컨텍스트 창(토큰)','text','비워 두면 기본값','서버가 실제로 올린 컨텍스트 크기. 80000 이상일 때만 Claude Code가 더 일찍 압축합니다 (Local 전용·호환 세션, 선택)','선택']]},
   cli: {title:'CLI 모델 백엔드', file:'openclaude.config.yaml › cli', fields:[
     ['CLI_KIND','CLI 종류','select','','Claude Code가 호출할 모델 백엔드. 설치·버전 지원 여부를 확인하세요','필수',['codex','grok','claude']],
     ['CLI_MODEL','모델','text','비워 두면 CLI 기본값','CLI에 넘길 모델 이름 (선택)','선택'],
@@ -82,6 +83,7 @@ const ERROR_TEXT = {
   missing_anthropic_auth_token:'API 키가 필요합니다', missing_openrouter_model:'모델 ID가 필요합니다',
   missing_local_llm_url:'Messages URL이 필요합니다', missing_local_llm_model:'모델 ID가 필요합니다',
   invalid_local_url:'Local URL 규칙 위반 (http(s), /v1/messages, 루프백 또는 허용된 HTTPS)',
+  invalid_local_context_window:'컨텍스트 창은 1~10000000 사이의 정수로 입력하세요',
   invalid_local_model:'모델 ID가 비어 있거나 잘못되었습니다', invalid_local_key:'서버 키에 제어 문자가 있습니다',
   invalid_allow_remote:'원격 허용 값은 true/false여야 합니다', invalid_models_url:'모델 목록 URL이 올바르지 않습니다',
   invalid_configuration:'설정이 올바르지 않습니다', invalid_clear:'지울 수 없는 항목입니다', invalid_cli_kind:'지원하지 않는 CLI 종류입니다', invalid_cli_model:'모델 이름 형식이 올바르지 않습니다', invalid_cli_binary:'실행 파일 경로가 올바르지 않습니다 (절대 경로, 존재하는 파일, 이름이 CLI 종류와 같아야 합니다)', invalid_cli_timeout:'제한 시간은 10~120초여야 합니다', missing_cli_kind:'CLI 종류가 필요합니다', config_invalid:'설정 파일을 읽거나 옮길 수 없습니다. 파일 형식을 확인하세요', write_failed:'파일을 쓰지 못했습니다',

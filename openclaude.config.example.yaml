@@ -40,6 +40,11 @@ local:
   # Optional exact HTTP Messages URL exception. HTTP sends prompts and credentials
   # unencrypted; prefer HTTPS.
   http_url: ""
+  # Optional: the context size in tokens that your server really loads. Claude Code compacts
+  # the conversation earlier when this is set, so a smaller model does not overflow. Used only
+  # by Local-only and compatibility sessions. Claude Code ignored values of 70000 and below in measurement (2.1.341); leave
+  # it empty for smaller windows and rely on the overflow translation instead.
+  context_window: ""
 
 cli:
   # CLI model backend; original Claude Code remains the host for tools, MCP and plugins.

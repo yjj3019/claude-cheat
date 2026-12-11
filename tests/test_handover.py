@@ -55,7 +55,7 @@ with advisor.routed_session("openrouter"):
 class HandoverTests(unittest.TestCase):
     def test_takeover_rebinds_the_same_port_with_the_same_token(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        for filename in ("claudeRouteProxy.mjs", "localAdmission.mjs"):
+        for filename in ("claudeRouteProxy.mjs", "localAdmission.mjs", "laneObserver.mjs"):
             shutil.copyfile(ROOT / filename, root / filename)
         wrapper = root / "launch.py"
         wrapper.write_text(WRAPPER, encoding="utf-8")

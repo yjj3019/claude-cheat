@@ -146,6 +146,24 @@ for (const [name, status, text, tokens, limit] of OVERFLOWS) {
   });
 }
 
+// When the server names the input and the reserved output separately, the message says how much
+// room the output actually had, so the reservation (CLAUDE_CODE_MAX_OUTPUT_TOKENS) can be judged.
+for (const [text, hint] of [
+  ['input length and `max_tokens` exceed context limit: 7000 + 2000 > 8192 PRIVATE_MARKER', /room for output: 1192 tokens.*CLAUDE_CODE_MAX_OUTPUT_TOKENS/i],
+  ['input length and `max_tokens` exceed context limit: 9000 + 2000 > 8192 PRIVATE_MARKER', null],
+  ['prompt is too long: 9000 tokens > 8192 maximum PRIVATE_MARKER', null],
+]) {
+  test(`Local overflow output-room hint: ${text.slice(-40)}`, async t => {
+    const f = await fixture(t, (_req, res) => {
+      res.writeHead(400, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: text } }));
+    });
+    const message = JSON.parse(await (await f.request()).text()).error.message;
+    if (hint) assert.match(message, hint); else assert.doesNotMatch(message, /room for output/i);
+    assert.doesNotMatch(message, /PRIVATE_MARKER/);
+  });
+}
+
 // Some servers report the overflow with a 5xx or 422. That is a property of the request, not
 // an outage: it must be translated once, not retried, and must not open the circuit.
 for (const [status, text, tokens, limit] of [
@@ -346,6 +364,51 @@ for (const [name, history, expected] of [
     assert.equal(await repeatedCount(f), expected);
   });
 }
+
+// A cache that suddenly stops helping, or a server that quietly drops the start of the prompt,
+// look like "the model got slower/worse". The proxy only observes both from the usage the server
+// reports: counters and a fixed cause, never prompt text, and nothing in the answer changes.
+const SESSION_A = '0f3b1c2e-4d5a-4b6c-8d7e-9f0a1b2c3d4e';
+const turns = count => Array.from({ length: count }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `PRIVATE_TURN_${i}` }));
+const reportedUsage = (input, read) => ({ input_tokens: input, output_tokens: 3, cache_read_input_tokens: read, cache_creation_input_tokens: 0 });
+const observed = async f => (await (await fetch(new URL('/api/metrics', f.proxyUrl),
+  { headers: { 'x-local-route-token': 'loopback-nonce' } })).json()).efficiency;
+
+test('a falling cache read is counted with its cause and without prompt text', async t => {
+  const log = t.mock.method(console, 'error', () => {});
+  const usages = [reportedUsage(100, 9000), reportedUsage(8100, 1000)];
+  const f = await fixture(t, (_req, res) => json(res, { ...message(), usage: usages.shift() }));
+  const tools = [{ name: 'Read', input_schema: { type: 'object' } }];
+  assert.equal((await f.request({ tools, messages: turns(3) }, undefined, undefined, SESSION_A)).status, 200);
+  assert.equal((await f.request({ tools: [...tools, { name: 'Bash', input_schema: { type: 'object' } }], messages: turns(5) },
+    undefined, undefined, SESSION_A)).status, 200);
+  const efficiency = await observed(f);
+  assert.equal(efficiency.cache_breaks, 1);
+  const lines = log.mock.calls.map(call => String(call.arguments[0]));
+  const event = lines.map(line => { try { return JSON.parse(line); } catch { return null; } }).find(item => item?.event === 'cache_break');
+  assert.equal(event.cause, 'tools_changed');
+  assert.equal(event.provider, 'local');
+  assert.ok(lines.every(line => !line.includes('PRIVATE_TURN')));
+});
+
+test('fewer prompt tokens for a longer conversation is counted as suspected truncation', async t => {
+  const usages = [reportedUsage(30000, null), reportedUsage(12000, null)];
+  const f = await fixture(t, (_req, res) => json(res, { ...message(), usage: usages.shift() }));
+  await (await f.request({ messages: turns(3) }, undefined, undefined, SESSION_A)).text();
+  const answer = await f.request({ messages: turns(5) }, undefined, undefined, SESSION_A);
+  assert.equal(answer.status, 200);
+  assert.equal((await answer.json()).content[0].text, 'local fixture answer', 'the answer is untouched');
+  assert.equal((await observed(f)).context_regressions, 1);
+});
+
+test('without a session id or usage there is nothing to observe', async t => {
+  const f = await fixture(t, (_req, res) => json(res, { ...message(), usage: reportedUsage(30000, 9000) }));
+  await (await f.request({ messages: turns(3) })).text();
+  await (await f.request({ messages: turns(5) })).text();
+  const efficiency = await observed(f);
+  assert.equal(efficiency.cache_breaks, 0);
+  assert.equal(efficiency.context_regressions, 0);
+});
 
 test('Local context errors expose a fixed diagnosis without leaking provider text', async t => {
   const f=await fixture(t,(_req,res)=>{

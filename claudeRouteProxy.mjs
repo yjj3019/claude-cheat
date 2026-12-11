@@ -8,6 +8,7 @@ import { appendFile, appendFileSync, readFileSync, rename, renameSync, statSync,
 import { monitorEventLoopDelay, PerformanceObserver } from 'node:perf_hooks';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { acquireShared, endpointKey, sharedStatus } from './localAdmission.mjs';
+import { createLaneObserver } from './laneObserver.mjs';
 
 // Monitoring: event-loop delay samples separate the proxy's own work from upstream latency.
 // The histogram's timer is unref'ed, so it never keeps the process alive.
@@ -858,13 +859,24 @@ const CONTEXT_OVERFLOW = new RegExp([
 ].join('|'), 'i');
 // A server that reports an overflow with a 5xx or 422 still describes the request, not an outage.
 const OVERFLOW_STATUSES = new Set([400, 413, 422, 500, 502]);
+// A spent quota or balance never recovers by waiting, so retrying it only wastes time. Only
+// OpenRouter is read for this, and wording about credentials always wins so a bad key is not
+// reported as a spent quota. Wording that could also describe a per-minute limit (a bare
+// "quota exhausted") stays a retryable rate limit. The body is matched, never forwarded.
+const QUOTA_STATUSES = new Set([400, 403, 429]);
+const ERROR_BODY_DEADLINE_MS = 1500;
+const QUOTA_EXHAUSTED = /insufficient[_ ]quota|exceeded your current quota|insufficient (?:credits?|funds|balance)|out of credits?|credit balance (?:is )?too low|key limit exceeded|(?:total|spend|billing) limit (?:exceeded|reached)|billing hard limit/i;
+const QUOTA_AUTH_WORDING = /invalid[_ ](?:api[_ ])?key|incorrect api key|unauthori[sz]ed|authentication|no auth credentials|user not found/i;
+function quotaExhaustedOf(status, text) {
+  return QUOTA_STATUSES.has(status) && typeof text === 'string' && QUOTA_EXHAUSTED.test(text) && !QUOTA_AUTH_WORDING.test(text);
+}
 function contextOverflowOf(status, text) {
   if (!OVERFLOW_STATUSES.has(status) || typeof text !== 'string' || !CONTEXT_OVERFLOW.test(text)) return null;
   const number = value => { const n = Number(String(value).replace(/,/g, '')); return Number.isSafeInteger(n) && n > 0 ? n : null; };
   let match;
   if ((match = /(\d[\d,]*)\s*\+\s*(\d[\d,]*)\s*>\s*(\d[\d,]*)/.exec(text))) {
     const input = number(match[1]), output = number(match[2]);
-    return { tokens: input !== null && output !== null ? input + output : null, limit: number(match[3]) };
+    return { tokens: input !== null && output !== null ? input + output : null, limit: number(match[3]), input };
   }
   if ((match = /(\d[\d,]*)\s*tokens?\s*>\s*(\d[\d,]*)/i.exec(text))) return { tokens: number(match[1]), limit: number(match[2]) };
   if ((match = /\((\d[\d,]*) tokens\)\s*exceeds[^()]*\((\d[\d,]*) tokens\)/i.exec(text))) return { tokens: number(match[1]), limit: number(match[2]) };
@@ -2142,8 +2154,9 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
   const planBlockers = Object.create(null);
   const planBlockerDetails = Object.create(null);
   const efficiency = { logical_messages: 0, upstream_calls: 0, repeat_calls: 0, measured_calls: 0,
-    observed_input: 0, observed_output: 0, cache_read: 0, cache_write: 0, repeat_tokens: 0, repeated_tool_calls: 0, first_call_success: 0, eligible_after_plan: 0, first_local_returns: 0, local_returns: 0, instance_followups: 0 };
+    observed_input: 0, observed_output: 0, cache_read: 0, cache_write: 0, repeat_tokens: 0, repeated_tool_calls: 0, cache_breaks: 0, context_regressions: 0, first_call_success: 0, eligible_after_plan: 0, first_local_returns: 0, local_returns: 0, instance_followups: 0 };
   const pendingReturns = new Map();
+  const laneObserver = createLaneObserver();
   let unknownPlan = false;
   let preferLocalJsonUntil = 0;
   const attemptCounts = { external: 0, plan: 0 };
@@ -2837,6 +2850,10 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
             if (reason === 'fallback' && detail === 'context_limit') {
               const known = contextOverflow?.tokens && contextOverflow?.limit;
               message = `prompt is too long${known ? `: ${contextOverflow.tokens} tokens > ${contextOverflow.limit} maximum` : ''} ${message}`;
+              // The input alone fits, so the reserved output is what overflowed: say how much room it had.
+              const room = known && contextOverflow.input && contextOverflow.limit > contextOverflow.input
+                ? contextOverflow.limit - contextOverflow.input : null;
+              if (room) message += ` Room for output: ${room} tokens (the reservation is CLAUDE_CODE_MAX_OUTPUT_TOKENS).`;
               overflowType = 'invalid_request_error';
             }
           }
@@ -3270,6 +3287,7 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
                 if (hint !== null) retryAfterHintMs = hint;
                 // Only a rate-limit answer changes the retry delay, as before; other failures
                 // keep their fixed delay even when the provider sends a Retry-After.
+                const rateLimitBefore = lastRateLimit;
                 if ([429, 503, 529].includes(status)) {
                   if (hint !== null) retryAfterMs = hint;
                   // Fence the exposed observation: a stale request must not overwrite the
@@ -3278,18 +3296,36 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
                     lastRateLimit = { status, retryAfterMs: hint, at: new Date().toISOString() };
                   }
                 }
-                if (target.name !== 'cli' && OVERFLOW_STATUSES.has(status) && response.body) {
-                  const diagnostic = await readBoundedBody(response.body, MAX_ERROR_BODY, controller.signal);
-                  if (!diagnostic.truncated) {
-                    let message = diagnostic.text;
-                    try {
-                      const parsed = JSON.parse(diagnostic.text);
-                      message = [parsed?.error?.message, parsed?.error?.code, parsed?.message]
-                        .filter(value => typeof value === 'string').join(' ');
-                    } catch { /* a plain-text error body is matched as is */ }
-                    contextOverflow = contextOverflowOf(status, message);
+                // The error body is read once, for the two checks that need its wording. Its own short
+                // deadline means a body that never arrives cannot turn a plain 429 into a timeout.
+                let errorText = null;
+                const readsOverflow = target.name !== 'cli' && OVERFLOW_STATUSES.has(status);
+                const readsQuota = target.name === 'openrouter' && QUOTA_STATUSES.has(status);
+                if ((readsOverflow || readsQuota) && response.body) {
+                  try {
+                    const diagnostic = await readBoundedBody(response.body, MAX_ERROR_BODY,
+                      AbortSignal.any([controller.signal, AbortSignal.timeout(ERROR_BODY_DEADLINE_MS)]));
+                    if (!diagnostic.truncated) {
+                      errorText = diagnostic.text;
+                      try {
+                        const parsed = JSON.parse(diagnostic.text);
+                        errorText = [parsed?.error?.message, parsed?.error?.code, parsed?.message]
+                          .filter(value => typeof value === 'string').join(' ');
+                      } catch { /* a plain-text error body is matched as is */ }
+                    }
+                  } catch (error) {
+                    controller.signal.throwIfAborted(); // the attempt itself ended; anything else is just an unread body
                   }
                 } else await response.body?.cancel();
+                if (readsOverflow) contextOverflow = contextOverflowOf(status, errorText);
+                if (readsQuota && quotaExhaustedOf(status, errorText)) {
+                  logEvent({ event: 'quota_exhausted', provider: target.name, status });
+                  // Billing failure: no retry and no wait, and not a rate limit, exactly like a 402.
+                  status = 402;
+                  retryAfterHintMs = null;
+                  retryAfterMs = 0;
+                  lastRateLimit = rateLimitBefore;
+                }
                 throw new Error('External request failed');
               }
               // Ordinary-mode streams are forwarded frame by frame; anything that needs a
@@ -3401,6 +3437,15 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
             recordCallUsage(target.name, { input_tokens: response.inputTokens, output_tokens: response.outputTokens,
               cache_read_input_tokens: response.cacheReadTokens, cache_creation_input_tokens: response.cacheCreationTokens });
             succeeded = true;
+            if (!countTokens && conversationKey && target.name !== 'cli') {
+              for (const found of laneObserver.observe({ session: conversationKey, system: body.system, tools: body.tools,
+                model: target.model, messages: Array.isArray(body.messages) ? body.messages.length : null,
+                usage: { input_tokens: response.inputTokens, cache_read_input_tokens: response.cacheReadTokens,
+                  cache_creation_input_tokens: response.cacheCreationTokens } })) {
+                efficiency[found.kind === 'cache_break' ? 'cache_breaks' : 'context_regressions']++;
+                logEvent({ event: found.kind, provider: target.name, ...found.fields });
+              }
+            }
             if (claimedGeneration === circuitState.generation) {
               if (circuitState.openUntil) logEvent({ event: 'circuit_recovered', provider: target.name });
               circuitState.openUntil = 0;

@@ -104,10 +104,11 @@ CONFIG_FILES = {
               # Server addresses can carry credentials (user:pass@, ?token=), so they are masked like keys.
               "secret": {"LOCAL_LLM_API_KEY", "LOCAL_LLM_URL", "LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL"},
               # An empty masked value means "keep"; these optional ones can be cleared explicitly.
-              "clearable": {"LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL"},
+              "clearable": {"LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL", "LOCAL_LLM_CONTEXT_WINDOW"},
               "required": ("LOCAL_LLM_URL", "LOCAL_LLM_MODEL"),
               "fields": ("LOCAL_LLM_URL", "LOCAL_LLM_API_KEY", "LOCAL_LLM_MODEL",
-                         "LOCAL_LLM_ALLOW_REMOTE", "LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL")},
+                         "LOCAL_LLM_ALLOW_REMOTE", "LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL",
+                         "LOCAL_LLM_CONTEXT_WINDOW")},
     # Model backends called by the unchanged Claude Code host.
     "cli": {"path": routeConfig.CONFIG_PATH, "secret": set(),
             "required": ("CLI_KIND",),
@@ -2627,6 +2628,9 @@ def _validate_local(values):
     key = values.get("LOCAL_LLM_API_KEY") or ""
     if any(ord(char) < 32 or ord(char) == 127 for char in key):
         raise ValueError("invalid_local_key")
+    window = (values.get("LOCAL_LLM_CONTEXT_WINDOW") or "").strip()
+    if window and not (window.isascii() and window.isdigit() and 1 <= int(window) <= 10_000_000):
+        raise ValueError("invalid_local_context_window")
     models_url = (values.get("LOCAL_LLM_MODELS_URL") or "").strip()
     if models_url:
         if any(ord(char) < 33 or ord(char) == 127 for char in models_url):
