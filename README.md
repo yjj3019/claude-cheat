@@ -621,7 +621,7 @@ Local 응답은 JSON으로 받아 설정한 모델을 검증한 뒤 CLI용 SSE�
 | `ROUTE_LOCAL_CONCURRENCY` | `2` | 1–64 | 로컬 서버에 병렬로 실행할 턴 수 |
 | `ROUTE_LOCAL_QUEUE_LIMIT` | `8` | 0–256 | 포화 시 대기할 최대 턴 수 |
 | `ROUTE_LOCAL_QUEUE_WAIT_MS` | `60000` | 0–600000 | 대기열 턴의 최대 대기 시간(ms) |
-| `ROUTE_LOCAL_ATTEMPT_TIMEOUT_MS` | `120000` | 30000–900000 | local-only·compat 세션의 전체 요청 제한(일반 모드는 무응답 30초 윈도우 유지) |
+| `ROUTE_LOCAL_ATTEMPT_TIMEOUT_MS` | `120000` (스트리밍 없이 받는 응답은 `300000`) | 30000–900000 | local-only·compat 세션의 전체 요청 제한(일반 모드는 무응답 30초 윈도우 유지). 프록시가 스트리밍을 끄고 받는 Local 응답은 생성 전체를 이 값만큼 기다리며, 시간 초과 시 같은 요청을 다시 보내지 않습니다. 일반 모드는 요청당 300초 상한이 별도로 적용됩니다 |
 
 ```powershell
 $env:ROUTE_LOCAL_CONCURRENCY = "4"

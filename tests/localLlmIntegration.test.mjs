@@ -1402,3 +1402,36 @@ test('constrained SSE checks the whole reply before delivery and retains reporte
     assert.equal(f.localCalls.length,1);
   }
 });
+
+// A request with a deferred tool makes the proxy ask Local for a whole (non-streamed) reply.
+const forcedJson = { stream: true, tools: [{ name: 'mcp__fixture__echo', defer_loading: true, input_schema: { type: 'object' } }] };
+
+test('a reply the proxy refused to stream gets the whole-generation wait, not the first-byte wait', async t => {
+  const f = await fixture(t, async (_req, res) => {
+    await new Promise(resolve => setTimeout(resolve, 400));
+    json(res, { id: 'msg_slow', role: 'assistant', usage: { input_tokens: 1, output_tokens: 1 }, ...message(MODEL) });
+  }, { attemptTimeoutMs: 100, localFirstByteTimeoutMs: 100, localBufferedTimeoutMs: 3000 });
+  const response = await f.request(forcedJson);
+  assert.equal(response.status, 200);
+  await response.text();
+  assert.equal(f.localCalls[0].body.stream, false);
+  assert.equal(f.proCalls.length, 0);
+});
+
+test('a timed out non-streamed Local generation is not sent again', async t => {
+  const f = await fixture(t, () => {}, { attemptTimeoutMs: 100, localBufferedTimeoutMs: 200 });
+  const response = await f.request(forcedJson);
+  await response.text();
+  assert.equal(f.localCalls.length, 1);
+});
+
+for (const localOnly of [true, false]) {
+  test(`Local HTTP 404 says the Messages API is missing (localOnly=${localOnly})`, async t => {
+    const f = await fixture(t, async (_req, res) => { res.writeHead(404); res.end('private-upstream-body'); }, { localOnly });
+    const response = await f.request({ stream: false });
+    const text = await response.text();
+    assert.match(text, /HTTP 404/);
+    assert.match(text, /\/v1\/messages/);
+    assert.doesNotMatch(text, /private-upstream-body/);
+  });
+}
