@@ -19,6 +19,8 @@ SESSION_LOG.md
 *.un~
 .claude/.verification/
 .proxy-metrics.json
+.ca-bundle-*.pem
+*.pem.*.tmp
 *.log.*
 .session-handoff.json
 ..session-handoff.json.lock

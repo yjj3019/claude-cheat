@@ -68,7 +68,8 @@ const PROVIDERS = {
     ['LOCAL_LLM_ALLOW_REMOTE','원격 HTTPS 허용','switch','','루프백이 아닌 HTTPS 서버를 허용합니다','선택'],
     ['LOCAL_LLM_HTTP_URL','내부 HTTP 예외','text','http://host/v1/messages','사내 서버용 예외 주소 (선택). 저장된 주소는 일부만 표시됩니다','선택'],
     ['LOCAL_LLM_MODELS_URL','모델 목록 URL','text','기본: /v1/models','모델 확인에 사용할 같은 출처 주소 (선택). 저장된 주소는 일부만 표시됩니다','선택'],
-    ['LOCAL_LLM_CONTEXT_WINDOW','컨텍스트 창(토큰)','text','비워 두면 기본값','서버가 실제로 올린 컨텍스트 크기. 80000 이상일 때만 Claude Code가 더 일찍 압축합니다 (Local 전용·호환 세션, 선택)','선택']]},
+    ['LOCAL_LLM_CONTEXT_WINDOW','컨텍스트 창(토큰)','text','비워 두면 기본값','서버가 실제로 올린 컨텍스트 크기. 80000 이상일 때만 Claude Code가 더 일찍 압축합니다 (Local 전용·호환 세션, 선택)','선택'],
+    ['LOCAL_LLM_CA_FILE','사설 CA 인증서(PEM)','text','비워 두면 기본 신뢰 목록','https 서버가 사설 CA나 자체 서명 인증서를 쓸 때 그 PEM 파일의 절대 경로. 검증은 유지하고 신뢰 목록에 더합니다 (선택)','선택']]},
   cli: {title:'CLI 모델 백엔드', file:'openclaude.config.yaml › cli', fields:[
     ['CLI_KIND','CLI 종류','select','','Claude Code가 호출할 모델 백엔드. 설치·버전 지원 여부를 확인하세요','필수',['codex','grok','claude']],
     ['CLI_MODEL','모델','text','비워 두면 CLI 기본값','CLI에 넘길 모델 이름 (선택)','선택'],
@@ -84,6 +85,8 @@ const ERROR_TEXT = {
   missing_local_llm_url:'Messages URL이 필요합니다', missing_local_llm_model:'모델 ID가 필요합니다',
   invalid_local_url:'Local URL 규칙 위반 (http(s), /v1/messages, 루프백 또는 허용된 HTTPS)',
   invalid_local_context_window:'컨텍스트 창은 1~10000000 사이의 정수로 입력하세요',
+  invalid_local_ca_file:'CA 인증서는 읽을 수 있는 PEM 파일의 절대 경로여야 합니다',
+  tls_untrusted:'서버 인증서를 신뢰할 수 없습니다. 사설 CA 인증서(PEM) 항목을 설정하세요',
   invalid_local_model:'모델 ID가 비어 있거나 잘못되었습니다', invalid_local_key:'서버 키에 제어 문자가 있습니다',
   invalid_allow_remote:'원격 허용 값은 true/false여야 합니다', invalid_models_url:'모델 목록 URL이 올바르지 않습니다',
   invalid_configuration:'설정이 올바르지 않습니다', invalid_clear:'지울 수 없는 항목입니다', invalid_cli_kind:'지원하지 않는 CLI 종류입니다', invalid_cli_model:'모델 이름 형식이 올바르지 않습니다', invalid_cli_binary:'실행 파일 경로가 올바르지 않습니다 (절대 경로, 존재하는 파일, 이름이 CLI 종류와 같아야 합니다)', invalid_cli_timeout:'제한 시간은 10~120초여야 합니다', missing_cli_kind:'CLI 종류가 필요합니다', config_invalid:'설정 파일을 읽거나 옮길 수 없습니다. 파일 형식을 확인하세요', write_failed:'파일을 쓰지 못했습니다',
@@ -96,7 +99,7 @@ const ERROR_TEXT = {
 const TEST_TEXT = {
   ready:'연결과 추론이 정상입니다', model_found:'모델을 찾았습니다', model_not_found:'설정한 모델이 목록에 없습니다',
   wrong_model:'다른 모델이 응답했습니다', empty_reply:'응답 본문이 비어 있습니다', http_error:'HTTP 오류',
-  connection_failed:'연결 실패', invalid_response:'응답 형식 오류', configuration_missing:'설정이 먼저 필요합니다', detected:'설치되어 있습니다', not_found:'설치된 CLI를 찾지 못했습니다', unsupported_shim:'인식할 수 없는 실행 래퍼입니다. 실행 파일 경로를 직접 지정하세요', node_not_found:'Node.js를 찾지 못했습니다', binary_not_found:'지정한 실행 파일이 없습니다', binary_not_absolute:'절대 경로가 아닙니다', binary_name_mismatch:'파일 이름이 CLI 종류와 다릅니다', version_failed:'버전을 확인하지 못했습니다', spawn_failed:'CLI를 시작하지 못했습니다', timeout:'시간 초과 — 방화벽·프록시가 CLI의 외부 통신을 막고 있을 수 있습니다', unsupported_flag:'이 버전의 CLI가 옵션을 거부했습니다 (버전을 확인하세요)', not_logged_in:'로그인이 필요해 보입니다 (CLI에서 먼저 로그인하세요)', nonzero_exit:'CLI가 오류로 종료했습니다', unexpected_reply:'응답이 예상과 다릅니다', busy:'다른 연결 테스트가 실행 중입니다', invalid_model:'모델 이름 형식이 올바르지 않습니다', invalid_kind:'지원하지 않는 CLI 종류입니다', cli_module_missing:'CLI 모듈을 찾지 못했습니다',
+  connection_failed:'연결 실패', tls_untrusted:'서버 인증서를 신뢰할 수 없습니다. Local 설정의 사설 CA 인증서(PEM)를 확인하세요', invalid_response:'응답 형식 오류', configuration_missing:'설정이 먼저 필요합니다', detected:'설치되어 있습니다', not_found:'설치된 CLI를 찾지 못했습니다', unsupported_shim:'인식할 수 없는 실행 래퍼입니다. 실행 파일 경로를 직접 지정하세요', node_not_found:'Node.js를 찾지 못했습니다', binary_not_found:'지정한 실행 파일이 없습니다', binary_not_absolute:'절대 경로가 아닙니다', binary_name_mismatch:'파일 이름이 CLI 종류와 다릅니다', version_failed:'버전을 확인하지 못했습니다', spawn_failed:'CLI를 시작하지 못했습니다', timeout:'시간 초과 — 방화벽·프록시가 CLI의 외부 통신을 막고 있을 수 있습니다', unsupported_flag:'이 버전의 CLI가 옵션을 거부했습니다 (버전을 확인하세요)', not_logged_in:'로그인이 필요해 보입니다 (CLI에서 먼저 로그인하세요)', nonzero_exit:'CLI가 오류로 종료했습니다', unexpected_reply:'응답이 예상과 다릅니다', busy:'다른 연결 테스트가 실행 중입니다', invalid_model:'모델 이름 형식이 올바르지 않습니다', invalid_kind:'지원하지 않는 CLI 종류입니다', cli_module_missing:'CLI 모듈을 찾지 못했습니다',
   invalid_configuration:'저장된 설정이 올바르지 않습니다',
   backend_version_unverified:'CLI 버전이 검증 목록에 없어 실행할 수 없습니다 (다른 버전을 설치하거나 검증 후 사용하세요)',
   backend_protocol_error:'CLI 응답 형식이 예상과 다릅니다', backend_failed:'CLI 백엔드가 실패했습니다',
