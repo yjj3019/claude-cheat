@@ -232,6 +232,11 @@ class PrivateCaTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid_local_ca_file"):
             dash._validate_local(self.values(LOCAL_LLM_CA_FILE="relative.pem"))
 
+    def test_an_unsaved_model_search_can_use_the_typed_ca(self):
+        values = dash._local_search_values(self.origin + "/v1/messages", "typed-key", False, None, self.ca)
+        dash._validate_local(values)
+        self.assertTrue(dash.model_catalog("local", values=values, refresh=True)["ok"])
+
     def test_the_dashboard_connection_test_names_the_certificate_problem(self):
         with mock.patch.object(dash, "read_settings", return_value={}), \
                 contextlib.redirect_stderr(io.StringIO()):

@@ -1206,6 +1206,40 @@ test('CLI model picker passes the selected kind and discards a stale response', 
   assert.equal(page.sandbox.document.getElementById('picker-list').innerHTML, '');
 });
 
+test('the Local model picker uses the saved connection without asking for the key again', async () => {
+  // As the server sends it: the address is masked like the key, so both inputs stay empty.
+  const saved = { ...READY_LOCAL.fields, LOCAL_LLM_URL: { value: '', set: true, preview: 'https://llm…', secret: true },
+    LOCAL_LLM_API_KEY: { value: '', set: true, preview: 'sk-…1', secret: true } };
+  const page = await settingsPage({ config: { openrouter: READY_OPENROUTER, local: { ...READY_LOCAL, fields: saved } } });
+  const run = code => vm.runInContext(code, page.sandbox);
+  const field = name => page.sandbox.document.getElementById(`cfg-local-${name}`);
+  field('LOCAL_LLM_URL').value = '';
+  const calls = [];
+  page.sandbox.fetch = async (url, options) => {
+    calls.push([url, options?.body ?? null]);
+    return { ok: true, json: async () => ({ ok: true, models: [{ id: 'm1', name: 'm1' }] }) };
+  };
+  await page.sandbox.openModelPicker('local');
+  assert.deepEqual(calls, [['/api/models?provider=local&refresh=1', null]]);
+  assert.match(page.sandbox.document.getElementById('picker-list').innerHTML, /m1/);
+
+  // A changed address must never be paired with the stored key: nothing is sent.
+  calls.length = 0;
+  field('LOCAL_LLM_URL').value = 'https://other.example/v1/messages';
+  run(`DIRTY.add('local:LOCAL_LLM_URL')`);
+  await page.sandbox.openModelPicker('local');
+  assert.deepEqual(calls, []);
+  assert.match(page.sandbox.document.getElementById('picker-note').textContent, /API 키를 다시 입력/);
+
+  // A typed key searches the typed address, with the CA file the user typed.
+  field('LOCAL_LLM_API_KEY').value = 'typed-key';
+  field('LOCAL_LLM_CA_FILE').value = 'C:/certs/ca.pem';
+  await page.sandbox.openModelPicker('local');
+  assert.equal(calls[0][0], '/api/models-search');
+  const body = JSON.parse(calls[0][1]);
+  assert.deepEqual([body.url, body.key, body.ca_file], ['https://other.example/v1/messages', 'typed-key', 'C:/certs/ca.pem']);
+});
+
 test('an unconfigured CLI card is never preselected over the routing services', async () => {
   const page = await settingsPage({ config: { openrouter: READY_OPENROUTER, local: READY_LOCAL } });
   assert.deepEqual(visible(page.nodes), ['openrouter']);

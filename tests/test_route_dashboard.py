@@ -5462,6 +5462,83 @@ class AttentionQueueTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             dash.attention_action("000000000000", "snooze", minutes=0)
 
+class AttentionOccurrenceTests(unittest.TestCase):
+    """created_at dates the current occurrence, and a person's decision belongs to it."""
+
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(mock.patch.object(dash, "ATTENTION_FILE", root / "attention.json"))
+        self.start = dash.datetime(2026, 11, 16, 9, 0, tzinfo=dash.timezone.utc)
+        self.later = self.start + dash.timedelta(days=26)
+        self.alert = {"level": "warn", "title": "테스트 반복 실패", "detail": "d", "code": "session_repeated_failures"}
+        self.shared = {"level": "warn", "title": "테스트 잔액", "detail": "d", "code": "low_credit"}
+        self.first = {"instance_id": "session-a", "project": "alpha"}
+        self.second = {"instance_id": "session-b", "project": "beta"}
+
+    def shot(self, alerts, session, now):
+        return dash.attention_snapshot(alerts, session, now=now)
+
+    def test_a_cleared_alert_that_returns_is_a_new_occurrence(self):
+        self.shot([self.shared], self.first, self.start)
+        self.shot([], self.first, self.start + dash.timedelta(minutes=1))
+        item = self.shot([self.shared], self.first, self.later)["items"][0]
+        self.assertEqual(item["age_seconds"], 0)
+        self.assertIsNone(item["resolved_at"])
+
+    def test_a_manually_resolved_alert_returns_dated_after_its_mute(self):
+        item_id = self.shot([self.shared], self.first, self.start)["items"][0]["id"]
+        dash.attention_action(item_id, "resolve", now=self.start)
+        self.assertEqual(self.shot([self.shared], self.first, self.start + dash.timedelta(seconds=1))["counts"]["open"], 0)
+        self.assertEqual(self.shot([self.shared], self.first, self.later)["items"][0]["age_seconds"], 0)
+
+    def test_the_same_session_keeps_its_age_and_acknowledgement(self):
+        item_id = self.shot([self.alert], self.first, self.start)["items"][0]["id"]
+        dash.attention_action(item_id, "ack", now=self.start)
+        item = self.shot([self.alert], self.first, self.start + dash.timedelta(hours=1))["acknowledged"][0]
+        self.assertEqual(item["age_seconds"], 3600)
+
+    def test_another_session_is_not_hidden_by_an_earlier_decision(self):
+        for action, minutes in (("ack", None), ("snooze", 1440), ("resolve", None)):
+            with self.subTest(action=action):
+                dash.ATTENTION_FILE.unlink(missing_ok=True)
+                item_id = self.shot([self.alert], self.first, self.start)["items"][0]["id"]
+                dash.attention_action(item_id, action, minutes=minutes, now=self.start)
+                item = self.shot([self.alert], self.second, self.start + dash.timedelta(minutes=5))["items"][0]
+                self.assertEqual((item["age_seconds"], item["project"], item["instance_id"]), (0, "beta", "session-b"))
+                self.assertIsNone(item["acknowledged_at"])
+                self.assertIsNone(item["snooze_until"])
+
+    def test_per_session_admission_counters_start_over_too(self):
+        for code in ("request_admission_concurrency", "request_admission_bytes"):
+            with self.subTest(code=code):
+                alert = {"level": "warn", "title": code, "detail": "d", "code": code}
+                self.shot([alert], self.first, self.start)
+                items = self.shot([alert], self.second, self.later)["items"]
+                self.assertEqual([item["age_seconds"] for item in items if item["code"] == code], [0])
+
+    def test_switching_between_known_sessions_does_not_renag(self):
+        item_id = self.shot([self.alert], self.first, self.start)["items"][0]["id"]
+        self.shot([self.alert], self.second, self.start)
+        dash.attention_action(item_id, "ack", now=self.start)
+        for session in (self.first, self.second, self.first):
+            self.assertEqual(self.shot([self.alert], session, self.start)["counts"]["acknowledged"], 1)
+
+    def test_a_shared_alert_ignores_which_session_is_displayed(self):
+        item_id = self.shot([self.shared], self.first, self.start)["items"][0]["id"]
+        dash.attention_action(item_id, "ack", now=self.start)
+        item = self.shot([self.shared], self.second, self.later)["acknowledged"][0]
+        self.assertEqual(item["age_seconds"], 26 * 86400)
+
+    def test_a_stored_session_alert_without_history_is_redated_once(self):
+        item_id = dash.attention_id(self.alert)
+        dash.ATTENTION_FILE.write_text(json.dumps({"schema": 1, "items": {item_id: {
+            "id": item_id, "state": "open", "created_at": self.start.isoformat(),
+            "instance_id": "session-a"}}}), encoding="utf-8")
+        self.assertEqual(self.shot([self.alert], self.first, self.later)["items"][0]["age_seconds"], 0)
+        again = self.shot([self.alert], self.first, self.later + dash.timedelta(minutes=2))["items"][0]
+        self.assertEqual(again["age_seconds"], 120)
+
+
 class VersionCacheTests(unittest.TestCase):
     def test_expired_version_cache_refreshes_in_background(self):
         # Exercise the real cache and worker, with controlled Git completion rather

@@ -2812,7 +2812,7 @@ def _posted_test_values(provider, values):
             if name in allowed and isinstance(value, str)}
 
 
-def _local_search_values(url, key, allow_remote, http_url=None):
+def _local_search_values(url, key, allow_remote, http_url=None, ca_file=None):
     """Probe values for an unsaved Local model list, built only from posted fields.
 
     /api/test deliberately keeps addresses and stored secrets saved-only: combining a posted
@@ -2844,7 +2844,8 @@ def _local_search_values(url, key, allow_remote, http_url=None):
     return {"LOCAL_LLM_URL": url, "LOCAL_LLM_API_KEY": key,
             "LOCAL_LLM_ALLOW_REMOTE": "true" if allow_remote else "false",
             "LOCAL_LLM_MODEL": "model-search-probe",
-            "LOCAL_LLM_HTTP_URL": http_url, "LOCAL_LLM_MODELS_URL": ""}
+            "LOCAL_LLM_HTTP_URL": http_url, "LOCAL_LLM_MODELS_URL": "",
+            "LOCAL_LLM_CA_FILE": ca_file.strip() if isinstance(ca_file, str) else ""}
 
 
 def save_config(provider, values, clear=()):
@@ -3543,6 +3544,22 @@ def _attention_public(item, now):
             "project": item.get("project"), "instance_id": item.get("instance_id"), "age_seconds": age}
 
 
+ATTENTION_SESSION_HISTORY = 20
+ATTENTION_SESSION_CODES = ("session_", "request_admission_")
+
+
+def _attention_new_occurrence(item, session_scoped, instance_id, now):
+    """Whether a stored item now reports something its age and decisions do not describe."""
+    if item.get("state") == "resolved":
+        muted = _attention_time(item.get("muted_until"))
+        if muted is None or muted <= now:
+            return True
+    # A session alert also starts over for a session it has not covered yet. Covered sessions
+    # are remembered so that switching between them does not ask again, and an item stored
+    # before that list existed cannot be dated, so it starts over once.
+    return bool(session_scoped and instance_id and instance_id not in (item.get("instances") or []))
+
+
 def _attention_reconcile(state, alerts, session, now):
     items = state.setdefault("items", {})
     if not isinstance(items, dict):
@@ -3554,16 +3571,17 @@ def _attention_reconcile(state, alerts, session, now):
             continue
         item_id = attention_id(alert)
         item = items.get(item_id)
-        if not isinstance(item, dict):
+        session_scoped = str(alert.get("code") or "").startswith(ATTENTION_SESSION_CODES)
+        instance_id = session.get("instance_id")
+        if not isinstance(item, dict) or _attention_new_occurrence(item, session_scoped, instance_id, now):
+            covered = item.get("instances") if isinstance(item, dict) else None
             item = {"id": item_id, "created_at": _attention_iso(now), "state": "open"}
+            if covered:
+                item["instances"] = covered
+        if session_scoped and instance_id and instance_id not in item.get("instances", []):
+            item["instances"] = [*item.get("instances", []), instance_id][-ATTENTION_SESSION_HISTORY:]
         previous = item.get("state") if item.get("state") in ATTENTION_STATES else "open"
-        if previous == "resolved":
-            muted = _attention_time(item.get("muted_until"))
-            if muted is None or muted <= now:
-                item["state"] = "open"
-                item["resolution"] = None
-                item["resolved_at"] = None
-        elif previous == "snoozed":
+        if previous == "snoozed":
             until = _attention_time(item.get("snooze_until"))
             if until is not None and until <= now:
                 item["state"] = "open"
@@ -5397,7 +5415,7 @@ class Handler(BaseHTTPRequestHandler):
                                   json.dumps({"error": "rate_limited", "limit_per_minute": 6}))
             try:
                 values = _local_search_values(payload.get("url"), payload.get("key"),
-                                             bool(payload.get("allow_remote")), payload.get("http_url"))
+                                             bool(payload.get("allow_remote")), payload.get("http_url"), payload.get("ca_file"))
                 _validate_local(values)
             except ValueError as error:
                 return self._send(400, "application/json; charset=utf-8",

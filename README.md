@@ -92,7 +92,7 @@ Claude Code — 기존 Plan 로그인·사용자 설정
 
 ## 2. 준비와 설정 파일 위치
 
-별도로 설치한 **Claude Code, Node.js, Python**이 필요합니다. 일반 라우팅 모드는 기존 **Claude Plan 로그인**도 확인하며, 현재 인증 검사는 `subscriptionType="pro"`인 계정을 대상으로 합니다. Max 등 다른 플랜의 지원을 보장하지 않습니다. Plan을 사용하지 않는 Local 전용·호환 모드와 OpenRouter 호환 모드는 각 절의 조건을 따릅니다. 이 소스에 필요한 추가 npm·pip 패키지는 없습니다.
+별도로 설치한 **Claude Code, Node.js, Python**이 필요합니다. 일반 라우팅 모드는 기존 **Claude Plan 로그인**도 확인하며, 현재 인증 검사는 `subscriptionType`이 `pro` 또는 `max`인 계정을 통과시킵니다. 그 밖의 플랜은 시작하지 않습니다. Plan을 사용하지 않는 Local 전용·호환 모드와 OpenRouter 호환 모드는 각 절의 조건을 따릅니다. 이 소스에 필요한 추가 npm·pip 패키지는 없습니다.
 
 Claude Code·Node.js·Python을 설치하고 각 버전과 호환성을 직접 확인하세요. 특정 개인 PC 구성이나 최소 지원 버전을 보장하지 않습니다.
 
@@ -621,7 +621,7 @@ Local 응답은 JSON으로 받아 설정한 모델을 검증한 뒤 CLI용 SSE�
 | `ROUTE_LOCAL_CONCURRENCY` | `2` | 1–64 | 로컬 서버에 병렬로 실행할 턴 수 |
 | `ROUTE_LOCAL_QUEUE_LIMIT` | `8` | 0–256 | 포화 시 대기할 최대 턴 수 |
 | `ROUTE_LOCAL_QUEUE_WAIT_MS` | `60000` | 0–600000 | 대기열 턴의 최대 대기 시간(ms) |
-| `ROUTE_LOCAL_ATTEMPT_TIMEOUT_MS` | `120000` | 30000–900000 | local-only·compat 세션의 전체 요청 제한(일반 모드는 무응답 30초 윈도우 유지) |
+| `ROUTE_LOCAL_ATTEMPT_TIMEOUT_MS` | `120000` (스트리밍 없이 받는 응답은 `300000`) | 30000–900000 | local-only·compat 세션의 전체 요청 제한(일반 모드는 무응답 30초 윈도우 유지). 프록시가 스트리밍을 끄고 받는 Local 응답은 생성 전체를 이 값만큼 기다리며, 시간 초과 시 같은 요청을 다시 보내지 않습니다. 일반 모드는 요청당 300초 상한이 별도로 적용됩니다 |
 
 ```powershell
 $env:ROUTE_LOCAL_CONCURRENCY = "4"

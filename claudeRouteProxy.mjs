@@ -1814,7 +1814,9 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
   // mode keeps its 30s silence window by design.
   attemptTimeoutMs = localOnly || openrouterCompat
     ? localAdmissionEnv('ROUTE_LOCAL_ATTEMPT_TIMEOUT_MS', 120000, 30000, 900000) : 30000,
-  localFirstByteTimeoutMs = attemptTimeoutMs, planHeaderMs = 120000, planIdleMs = 300000, attemptCeilingMs = 300000, now = Date.now,
+  localFirstByteTimeoutMs = attemptTimeoutMs,
+  // A reply this proxy refused to stream arrives only when generation ends, so its wait covers all of it.
+  localBufferedTimeoutMs = localFirstByteTimeoutMs, planHeaderMs = 120000, planIdleMs = 300000, attemptCeilingMs = 300000, now = Date.now,
   // P1 step budget: the aggregate retry wait (backoff plus honored Retry-After hints) across one
   // request must not exceed this; 0 disables the cap. Per-wait retryMaxWaitMs still applies.
   retryBudgetMs = Number.isFinite(Number(process.env.ROUTE_RETRY_BUDGET_MS))
@@ -2850,6 +2852,10 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
               ` Send a new request to check ${label} recovery.`;
             const cliDiagnostic = selectedProvider === 'cli' && cliBackendError && reason === 'fallback'
               ? ` CLI diagnostic: ${cliBackendError}.` : '';
+            // A gateway can list a model and serve chat/completions for it yet answer 404 here.
+            if (selectedProvider === 'local' && reason === 'fallback' && failureStatus === 404) {
+              description = 'Local server returned HTTP 404 for /v1/messages. Check the URL and that this model supports the Anthropic Messages API; working /v1/chat/completions is not enough.';
+            }
             message = `[${code}] ${description}${cliDiagnostic}${retryHint} Plan fallback disabled.`;
             // Claude Code recognises Anthropic's own overflow wording and reacts to it; the
             // numbers come from the provider's answer, never its free text.
@@ -3233,8 +3239,10 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
             timeoutKind = kind;
             controller.abort('attempt_timeout');
           };
+          const wholeReply = target.name === 'local' && body.stream === true && externalBody.stream === false;
           const arm = () => {
-            const wait = target.name === 'local' && (!noPlan || streamsLive()) && !receivedBody ? localFirstByteTimeoutMs : attemptTimeoutMs;
+            const wait = wholeReply && !receivedBody ? localBufferedTimeoutMs :
+              target.name === 'local' && (!noPlan || streamsLive()) && !receivedBody ? localFirstByteTimeoutMs : attemptTimeoutMs;
             clearTimeout(timer);
             timer = setTimeout(() => timeout('deadline'), wait);
           };
@@ -3603,6 +3611,8 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
             if (error?.message === 'Invalid tool selection' || contextOverflow || [400, 404, 413, 422].includes(status) || error?.message === 'Thinking response in ordinary mode') requestRejected = true;
             // A second empty generation at the same caller-supplied limit is enough.
             if (consecutiveLocalOutputLimits >= 2 || requestRejected || [401, 402, 403, 404, 405, 415].includes(status)) break;
+            // Sending the same whole generation again only repeats the wait and loads the server twice.
+            if (wholeReply && timeoutKind && !receivedHeaders) break;
           } finally {
             if (localBucket) {
               localAttemptBuckets[localBucket].attempts += 1;
@@ -3768,6 +3778,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     localModel: process.env.LOCAL_LLM_MODEL, localKey: process.env.LOCAL_LLM_API_KEY,
     cliKind: process.env.CLI_KIND, cliRequestedModel: process.env.CLI_MODEL,
     localFirstByteTimeoutMs: localAdmissionEnv('ROUTE_LOCAL_ATTEMPT_TIMEOUT_MS', 120000, 30000, 900000),
+    localBufferedTimeoutMs: localAdmissionEnv('ROUTE_LOCAL_ATTEMPT_TIMEOUT_MS', 300000, 30000, 900000),
     attemptTimeoutMs: process.env.SONNET_PROVIDER === 'cli' ? (Number(process.env.CLI_TIMEOUT_S) || 60) * 1000
       : process.env.ROUTE_LOCAL_ATTEMPT_TIMEOUT_MS === undefined ? undefined
         : localAdmissionEnv('ROUTE_LOCAL_ATTEMPT_TIMEOUT_MS', 120000, 30000, 900000),

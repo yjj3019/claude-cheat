@@ -347,6 +347,17 @@ class LauncherArgumentsTests(unittest.TestCase):
             self.assertEqual(route.configured_provider(), "cli")
             self.assertEqual(route.provider_config("cli")["CLI_KIND"], "codex")
 
+    def test_the_plan_login_check_accepts_pro_and_max_only(self):
+        base = {"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty"}
+        for plan in ("pro", "max"):
+            with self.subTest(plan=plan), mock.patch.object(route, "run_owned", return_value={**base, "subscriptionType": plan}):
+                route._check_plan_login("synthetic-claude")
+        for refused in ({**base, "subscriptionType": "free"}, base, {**base, "subscriptionType": "max", "loggedIn": False},
+                        {**base, "subscriptionType": "max", "authMethod": "api_key"}):
+            with self.subTest(refused=refused), mock.patch.object(route, "run_owned", return_value=refused):
+                with self.assertRaises(route.PlanLoginError):
+                    route._check_plan_login("synthetic-claude")
+
     def test_login_errors_are_actionable_and_sanitized(self):
         with mock.patch.object(route, "launch", side_effect=route.PlanLoginError()), contextlib.redirect_stderr(io.StringIO()) as stderr:
             self.assertEqual(route.main(["--provider", "cli"]), 1)

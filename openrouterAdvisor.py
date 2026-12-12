@@ -1061,7 +1061,7 @@ def _check_plan_login(claude):
     except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired):
         raise PlanLoginError() from None
     if not (auth.get("loggedIn") is True and auth.get("authMethod") == "claude.ai"
-            and auth.get("apiProvider") == "firstParty" and auth.get("subscriptionType") == "pro"):
+            and auth.get("apiProvider") == "firstParty" and auth.get("subscriptionType") in ("pro", "max")):
         raise PlanLoginError()
 
 

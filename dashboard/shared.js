@@ -63,8 +63,8 @@ const PROVIDERS = {
     ['ANTHROPIC_AUTH_TOKEN','API 키','password','sk-or-...','비워 두면 저장된 키를 유지합니다','필수']]},
   local: {title:'Local LLM', file:'openclaude.config.yaml › local', fields:[
     ['LOCAL_LLM_URL','Messages URL','text','http://127.0.0.1:11434','Anthropic 호환 주소 — 호스트:포트(예: http://127.0.0.1:11434)나 …/v1까지만 입력해도 /v1/messages가 자동 적용됩니다. 저장된 주소는 일부만 표시됩니다','필수'],
-    ['LOCAL_LLM_API_KEY','서버 키','password','선택 사항','필요 시 입력하고 저장 시 비면 기존 키를 유지합니다 (목록 검색은 주소와 키를 함께 사용)','선택'],
-    ['LOCAL_LLM_MODEL','모델 ID','text','설치된 모델 ID','서버에 실제로 있는 모델 이름. 옆 목록 버튼이 저장 전 입력한 주소·키로 검색합니다','필수'],
+    ['LOCAL_LLM_API_KEY','서버 키','password','선택 사항','필요 시 입력하고 저장 시 비면 기존 키를 유지합니다','선택'],
+    ['LOCAL_LLM_MODEL','모델 ID','text','설치된 모델 ID','서버에 실제로 있는 모델 이름. 옆 목록 버튼은 저장된 주소·키로 검색하며, 주소나 연결 설정을 바꿨다면 키를 다시 입력해야 합니다','필수'],
     ['LOCAL_LLM_ALLOW_REMOTE','원격 HTTPS 허용','switch','','루프백이 아닌 HTTPS 서버를 허용합니다','선택'],
     ['LOCAL_LLM_HTTP_URL','내부 HTTP 예외','text','http://host/v1/messages','사내 서버용 예외 주소 (선택). 저장된 주소는 일부만 표시됩니다','선택'],
     ['LOCAL_LLM_MODELS_URL','모델 목록 URL','text','기본: /v1/models','모델 확인에 사용할 같은 출처 주소 (선택). 저장된 주소는 일부만 표시됩니다','선택'],
