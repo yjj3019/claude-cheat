@@ -17,7 +17,7 @@ Check the installed Claude Code, Node.js, and Python versions for compatibility.
 
 ## Setup and execution
 
-Install Node.js, Python, and Claude Code separately, and sign in to Claude Code with the existing Plan subscription. The current authentication gate specifically checks `subscriptionType="pro"`; Max and other plans are not guaranteed to pass. No npm or pip packages are required by the checked-in source.
+Install Node.js, Python, and Claude Code separately, and sign in to Claude Code with the existing Plan subscription. The current authentication gate accepts `subscriptionType` `pro` or `max`; other plans do not start a session. No npm or pip packages are required by the checked-in source.
 
 All settings live in one file, `openclaude.config.yaml`, in this checkout's root. Saving from the settings page creates it; to start by hand, copy the example (an existing file is never overwritten):
 

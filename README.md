@@ -92,7 +92,7 @@ Claude Code — 기존 Plan 로그인·사용자 설정
 
 ## 2. 준비와 설정 파일 위치
 
-별도로 설치한 **Claude Code, Node.js, Python**이 필요합니다. 일반 라우팅 모드는 기존 **Claude Plan 로그인**도 확인하며, 현재 인증 검사는 `subscriptionType="pro"`인 계정을 대상으로 합니다. Max 등 다른 플랜의 지원을 보장하지 않습니다. Plan을 사용하지 않는 Local 전용·호환 모드와 OpenRouter 호환 모드는 각 절의 조건을 따릅니다. 이 소스에 필요한 추가 npm·pip 패키지는 없습니다.
+별도로 설치한 **Claude Code, Node.js, Python**이 필요합니다. 일반 라우팅 모드는 기존 **Claude Plan 로그인**도 확인하며, 현재 인증 검사는 `subscriptionType`이 `pro` 또는 `max`인 계정을 통과시킵니다. 그 밖의 플랜은 시작하지 않습니다. Plan을 사용하지 않는 Local 전용·호환 모드와 OpenRouter 호환 모드는 각 절의 조건을 따릅니다. 이 소스에 필요한 추가 npm·pip 패키지는 없습니다.
 
 Claude Code·Node.js·Python을 설치하고 각 버전과 호환성을 직접 확인하세요. 특정 개인 PC 구성이나 최소 지원 버전을 보장하지 않습니다.
 
