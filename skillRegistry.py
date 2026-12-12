@@ -58,6 +58,13 @@ INDEX_WHEN_TO_USE_CHARS = 120
 NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 KEY_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
 TOOL_PATTERN = re.compile(r"^[A-Za-z0-9_:*.-]{1,128}$")
+# The keys read from frontmatter. Only these are held to the fixed subset below; any other
+# key belongs to another host, and its value is skipped whatever shape it has.
+READ_KEYS = frozenset({"name", "description", "when_to_use", "allowed-tools", "paths", "version",
+                       "model", "argument-hint", "user-invocable", "disable-model-invocation"})
+# The keys whose one-line value may run on into indented lines.
+PROSE_KEYS = frozenset({"description", "when_to_use"})
+BLOCK_SCALARS = frozenset({"|", "|-", "|+", ">", ">-", ">+"})
 DOCUMENT_KEYS = frozenset({"version", "apply_to_sessions", "pinned"})
 BOOLEAN_TRUE = frozenset({"true", "yes", "on", "1"})
 BOOLEAN_FALSE = frozenset({"false", "no", "off", "0"})
@@ -78,8 +85,13 @@ AUDIT_PATTERNS = (
     ("role_override", re.compile(
         r"\b(?:you\s+are\s+now|from\s+now\s+on\s+you|system\s+prompt\s*:)", re.I)),
     ("shell_pipe", re.compile(
-        r"\b(?:curl|wget|iwr|invoke-webrequest)\b[^\n|]{0,160}\|\s*"
-        r"(?:sh|bash|zsh|pwsh|powershell|iex)\b", re.I)),
+        r"(?:\b(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b[^\n|]{0,160}"
+        r"|\bbase64\s+(?:-d|--decode)\b[^\n|]{0,80})"
+        r"\|\s*(?:sudo\s+(?:-\S+\s+)*)?"
+        r"(?:sh|bash|zsh|pwsh|powershell|iex|invoke-expression)\b"
+        # PowerShell runs a download without a pipe by handing it to Invoke-Expression.
+        r"|\b(?:iex|invoke-expression)\b[^\n]{0,80}"
+        r"\b(?:downloadstring|iwr|irm|invoke-webrequest|invoke-restmethod)\b", re.I)),
     ("encoded_command", re.compile(
         r"\b(?:powershell|pwsh)\b[^\n]{0,100}\s-(?:e|enc|encodedcommand)\b", re.I)),
     ("credential", re.compile(
@@ -140,17 +152,59 @@ def _scalar(value):
                 return json.loads(value)
             except ValueError:
                 return inner
-        return inner.replace("\\'", "'")
+        return inner.replace("''", "'").replace("\\'", "'")
     return value
+
+
+def _block_scalar(lines, folded):
+    """The text of a ``|`` or ``>`` block: common indent removed, ``>`` joining its lines."""
+    indent = min((len(line) - len(line.lstrip()) for line in lines if line.strip()), default=0)
+    lines = [line[indent:].rstrip() for line in lines]
+    if not folded:
+        return "\n".join(lines).strip()
+    paragraphs = "\n".join(lines).strip().split("\n\n")
+    return "\n".join(" ".join(part.split()) for part in paragraphs)
+
+
+def _continued(value, lines, position):
+    """A prose value written over several lines, and the position after it.
+
+    A quoted value runs to its closing quote; a plain one takes the indented lines that
+    follow. A plain line that reads as ``key: value`` is left for the caller to refuse.
+    """
+    quote = value[0] if value[0] in "\"'" else ""
+    parts = [value]
+    while position < len(lines):
+        line = lines[position]
+        stripped = line.strip()
+        if quote:
+            joined = " ".join(parts).rstrip()
+            if len(joined) > 1 and joined.endswith(quote):
+                break
+        elif stripped.startswith("#") or ": " in stripped or stripped.endswith(":"):
+            break
+        if stripped and line[0] not in " \t":
+            break
+        parts.append(stripped)
+        position += 1
+    return " ".join(part for part in parts if part), position
 
 
 def _parse_block(raw):
     data, key = {}, None
-    for line in raw.splitlines():
+    lines = raw.splitlines()
+    position = 0
+    while position < len(lines):
+        line = lines[position]
+        position += 1
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
-        if line[0] in " \t":
+        # YAML lets the items of a list sit at the margin under a key with no value.
+        item_at_margin = stripped.startswith("- ") and isinstance(data.get(key), list)
+        if line[0] in " \t" or item_at_margin:
+            if key is not None and key not in READ_KEYS:
+                continue
             if key is None or not stripped.startswith("-"):
                 raise SkillError("skill_invalid", "frontmatter_indent")
             item = _scalar(stripped[1:])
@@ -162,13 +216,25 @@ def _parse_block(raw):
         name = name.strip()
         if not separator or not KEY_PATTERN.match(name):
             raise SkillError("skill_invalid", "frontmatter_line")
+        # A second value would silently win, which is how a skill that says it is hidden
+        # from the model could end up offered to it.
+        if name in data and name in READ_KEYS:
+            raise SkillError("skill_invalid", "frontmatter_duplicate_key")
         key = name
         value = value.strip()
-        if not value:
+        if value in BLOCK_SCALARS:
+            start = position
+            while position < len(lines) and (not lines[position].strip()
+                                             or lines[position][0] in " \t"):
+                position += 1
+            data[key] = _block_scalar(lines[start:position], value.startswith(">"))
+        elif not value:
             data[key] = []
         elif value.startswith("[") and value.endswith("]"):
             data[key] = [_scalar(part) for part in value[1:-1].split(",") if part.strip()]
         else:
+            if key in PROSE_KEYS:
+                value, position = _continued(value, lines, position)
             data[key] = _scalar(value)
     return data
 
@@ -179,7 +245,8 @@ def parse_frontmatter(text):
     if not lines or lines[0].strip() != "---":
         return {}, text
     for index in range(1, len(lines)):
-        if lines[index].strip() in ("---", "..."):
+        # Only at the margin: an indented rule is part of a block scalar or a nested value.
+        if lines[index].rstrip() in ("---", "..."):
             raw = "\n".join(lines[1:index])
             if len(raw) > MAX_FRONTMATTER_BYTES:
                 raise SkillError("skill_invalid", "frontmatter_too_large")
@@ -325,7 +392,11 @@ def load_skill(path, *, root=None):
             raise SkillError("skill_invalid", "paths_item_too_long")
     # Only the fields that enter the session index are audited here; a body is audited
     # when it is read, so discovery stays cheap for a machine with many skills.
-    record["injection"] = audit_text(record["description"], record["when_to_use"])
+    # Audited both as written and as the index prints it, with whitespace collapsed: a
+    # command split over two lines of a block scalar reaches the prompt as one line.
+    indexed = [record["description"], record["when_to_use"], ", ".join(record["paths"]),
+               ", ".join(record["allowed_tools"])]
+    record["injection"] = audit_text(*indexed, *(" ".join(part.split()) for part in indexed))
     return record
 
 

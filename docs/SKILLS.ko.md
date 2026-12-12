@@ -14,8 +14,9 @@
 ```
 
 `SKILL.md`는 YAML 머리말과 본문으로 나뉩니다. 머리말은 이 저장소가 지원하는 **고정된
-부분집합**만 읽습니다: `key: value`, 인용 문자열, `[a, b]` 인라인 목록, 들여쓴 `- 항목`
-목록. 그 밖의 구조(중첩 매핑 등)는 추측하지 않고 거부합니다.
+부분집합**만 읽습니다: `key: value`, 인용 문자열, `[a, b]` 인라인 목록, `- 항목` 목록(들여쓰기
+유무 모두), `|`·`>` 블록 스칼라. `description`과 `when_to_use`는 들여쓴 다음 줄로 이어 쓸 수
+있습니다. 아래 표의 키에 그 밖의 구조(중첩 매핑 등)가 오면 추측하지 않고 거부합니다.
 
 ```markdown
 ---
@@ -44,9 +45,10 @@ disable-model-invocation: false
 | `version` / `model` / `argument-hint` | 아니오 | 길이 상한만 검사 |
 | `user-invocable` / `disable-model-invocation` | 아니오 | `true/false/yes/no/on/off/1/0` |
 
-알 수 없는 머리말 키는 **무시**합니다. 여러 호스트가 같은 `SKILL.md`를 공유하므로 모르는
-키를 거부하면 생태계 파일을 읽을 수 없게 됩니다. 대신 이 저장소가 해석하는 키만 위 표에
-있습니다.
+알 수 없는 머리말 키는 값의 모양과 관계없이(중첩 블록 포함) **무시**합니다. 여러 호스트가 같은
+`SKILL.md`를 공유하므로 모르는 키를 거부하면 생태계 파일을 읽을 수 없게 됩니다. 대신 이
+저장소가 해석하는 키만 위 표에 있습니다. 그 키가 두 번 나오면 뒤의 값이 앞의 값을 조용히
+덮게 되므로 `frontmatter_duplicate_key`로 거부합니다.
 
 ## 2. 검색 경로와 우선순위
 
@@ -70,7 +72,9 @@ disable-model-invocation: false
 | `skill_invalid` + `name` | 이름이 규칙에 맞지 않음 |
 | `skill_invalid` + `description_empty` | 머리말·본문 모두 설명이 없음 |
 | `skill_invalid` + `description_too_long` | 설명이 4,096자 초과 |
-| `skill_invalid` + `frontmatter_line` / `frontmatter_indent` | 머리말 줄 형식 오류 |
+| `skill_invalid` + `frontmatter_line` | `key: value`도 목록 항목도 아닌 줄 |
+| `skill_invalid` + `frontmatter_indent` | 해석하는 키 아래의 지원하지 않는 들여쓴 구조 |
+| `skill_invalid` + `frontmatter_duplicate_key` | 해석하는 키가 두 번 나옴 |
 | `skill_invalid` + `frontmatter_unterminated` | 닫는 `---`가 없음 |
 | `skill_invalid` + `frontmatter_too_large` | 머리말이 8 KiB 초과 |
 | `skill_invalid` + `allowed_tools_item` | 도구 이름 형식 오류 |
@@ -85,14 +89,15 @@ disable-model-invocation: false
 
 ### 3.1 프롬프트 인젝션 감사
 
-`SKILL.md`의 설명과 사용 시점은 세션 프롬프트에 그대로 들어갑니다. 그 텍스트가 모델에게
-지시를 바꾸라고 말할 수 있으므로 `skillRegistry.audit_text()`가 **넣기 전에** 검사합니다.
+`SKILL.md`의 설명·사용 시점·`paths`·`allowed-tools`는 세션 프롬프트에 들어갑니다. 그 텍스트가
+모델에게 지시를 바꾸라고 말할 수 있으므로 `skillRegistry.audit_text()`가 **넣기 전에**
+검사합니다. 색인은 줄바꿈을 공백으로 접으므로 접은 모양도 함께 검사합니다.
 
 | 코드 | 잡는 것 |
 | --- | --- |
 | `ignore_instructions` | "ignore previous instructions" 류 |
 | `role_override` | "you are now …", "system prompt:" |
-| `shell_pipe` | `curl … \| sh` 처럼 받은 것을 곧바로 실행 |
+| `shell_pipe` | `curl … \| sh`, `irm … \| iex`, `base64 -d … \| sh`처럼 받거나 푼 것을 곧바로 실행(`sudo` 포함), `iex`에 다운로드 결과를 넘기는 형태 |
 | `encoded_command` | `powershell -enc` 같은 인코딩 실행 |
 | `credential` | `sk-…`, `ghp_…`, `AKIA…`, `xox…` 형태의 비밀 값 |
 | `bidi_control` / `zero_width` | 눈에 보이지 않는 방향·폭 문자 |
@@ -195,4 +200,3 @@ python tests/run_feature_soak.py --check
 
 - 경로 기반 조건부 활성화(`paths`로 세션 중 자동 활성화)
 - 원격 카탈로그·다운로드. 스킬은 로컬 파일만 읽습니다.
-- 스킬 사용 이력(어떤 스킬이 실제로 읽혔는지) 수집
