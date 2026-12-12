@@ -31,6 +31,7 @@ import secrets
 import shutil
 import signal
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -57,7 +58,7 @@ import runLedger
 import triggerRegistry
 import webhookRegistry
 import watchdog
-from routeHttp import NoRedirect as _NoRedirect, request_json as _http_json
+from routeHttp import NoRedirect as _NoRedirect, request_json as _http_json, tls_context as _tls_context
 import routeVersion
 # Reuse the launcher's Windows process identity: a recorded pid is only a dashboard while
 # its creation time matches. Without the primitive (non-Windows) nothing can be verified,
@@ -104,11 +105,12 @@ CONFIG_FILES = {
               # Server addresses can carry credentials (user:pass@, ?token=), so they are masked like keys.
               "secret": {"LOCAL_LLM_API_KEY", "LOCAL_LLM_URL", "LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL"},
               # An empty masked value means "keep"; these optional ones can be cleared explicitly.
-              "clearable": {"LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL", "LOCAL_LLM_CONTEXT_WINDOW"},
+              "clearable": {"LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL", "LOCAL_LLM_CONTEXT_WINDOW",
+                            "LOCAL_LLM_CA_FILE"},
               "required": ("LOCAL_LLM_URL", "LOCAL_LLM_MODEL"),
               "fields": ("LOCAL_LLM_URL", "LOCAL_LLM_API_KEY", "LOCAL_LLM_MODEL",
                          "LOCAL_LLM_ALLOW_REMOTE", "LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL",
-                         "LOCAL_LLM_CONTEXT_WINDOW")},
+                         "LOCAL_LLM_CONTEXT_WINDOW", "LOCAL_LLM_CA_FILE")},
     # Model backends called by the unchanged Claude Code host.
     "cli": {"path": routeConfig.CONFIG_PATH, "secret": set(),
             "required": ("CLI_KIND",),
@@ -2600,6 +2602,17 @@ def normalize_local_url(value):
     return urlunsplit((parsed.scheme, parsed.netloc, path, "", ""))
 
 
+def _local_tls(provider, values):
+    """The request option that trusts the Local private CA; nothing for any other service."""
+    ca_file = (values.get("LOCAL_LLM_CA_FILE") or "").strip() if provider == "local" else ""
+    return {"ca_file": ca_file} if ca_file else {}
+
+
+def _untrusted_certificate(error):
+    """A refused server certificate, which the user fixes with ``ca_file`` rather than by retrying."""
+    return isinstance(getattr(error, "reason", None), ssl.SSLCertVerificationError)
+
+
 def _validate_local(values):
     from urllib.parse import urlsplit
 
@@ -2631,6 +2644,12 @@ def _validate_local(values):
     window = (values.get("LOCAL_LLM_CONTEXT_WINDOW") or "").strip()
     if window and not (window.isascii() and window.isdigit() and 1 <= int(window) <= 10_000_000):
         raise ValueError("invalid_local_context_window")
+    ca_file = (values.get("LOCAL_LLM_CA_FILE") or "").strip()
+    if ca_file:
+        try:
+            _tls_context(ca_file)
+        except ValueError:
+            raise ValueError("invalid_local_ca_file") from None
     models_url = (values.get("LOCAL_LLM_MODELS_URL") or "").strip()
     if models_url:
         if any(ord(char) < 33 or ord(char) == 127 for char in models_url):
@@ -3077,10 +3096,10 @@ def model_catalog(provider="openrouter", values=None, refresh=False, now=None, k
     if key:
         headers["authorization"] = "Bearer " + key
     try:
-        status, payload = _http_json(url, headers)
+        status, payload = _http_json(url, headers, **_local_tls(provider, values))
     except Exception as error:  # network, timeout, HTTP status or JSON errors
         import urllib.error
-        reason = "connection_failed"
+        reason = "tls_untrusted" if _untrusted_certificate(error) else "connection_failed"
         code = None
         if isinstance(error, urllib.error.HTTPError):
             code = error.code
@@ -3332,7 +3351,7 @@ def run_connection_test(provider, mode="metadata", values=None):
             if not models_url:
                 parsed = urlsplit(url)
                 models_url = f"{parsed.scheme}://{parsed.netloc}/v1/models"
-            status, data = _http_json(models_url, headers)
+            status, data = _http_json(models_url, headers, **_local_tls(provider, values))
             entries = data.get("data", data.get("models")) if isinstance(data, dict) else None
             ids = [entry.get("id", entry.get("name", entry.get("model"))) for entry in entries or []
                    if isinstance(entry, dict)]
@@ -3341,7 +3360,8 @@ def run_connection_test(provider, mode="metadata", values=None):
                     "model": model, "model_count": len(ids)}
         status, data = _http_json(url, headers,
                                   {"model": model, "max_tokens": 512, "stream": False,
-                                   "messages": [{"role": "user", "content": "Reply with exactly OK"}]})
+                                   "messages": [{"role": "user", "content": "Reply with exactly OK"}]},
+                                  **_local_tls(provider, values))
         text = _connection_reply_text(data)
         if data.get("model") != model:
             return {**base, "reason": "wrong_model", "model": model, "status": status}
@@ -3353,8 +3373,8 @@ def run_connection_test(provider, mode="metadata", values=None):
     except urllib.error.HTTPError as error:
         error.close()
         return {**base, "reason": "http_error", "status": error.code}
-    except (urllib.error.URLError, TimeoutError, OSError):
-        return {**base, "reason": "connection_failed"}
+    except (urllib.error.URLError, TimeoutError, OSError) as error:
+        return {**base, "reason": "tls_untrusted" if _untrusted_certificate(error) else "connection_failed"}
     except ValueError:
         return {**base, "reason": "invalid_response"}
 

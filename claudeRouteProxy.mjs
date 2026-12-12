@@ -1712,6 +1712,10 @@ export async function diagnoseLocal({ localUrl, localModel, localKey, localHttpU
   return diagnoseEndpoint({ url, model: localModel, key: localKey, fetchImpl, timeoutMs });
 }
 
+// Refused because no trusted CA signed the certificate: ca_file fixes these, a retry does not.
+const TLS_TRUST_ERRORS = new Set(['UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'SELF_SIGNED_CERT_IN_CHAIN', 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'UNABLE_TO_GET_ISSUER_CERT']);
+
 async function diagnoseEndpoint({ url, model, key, fetchImpl, timeoutMs, openrouter = false, openrouterUpstreamProvider = '' }) {
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > 60000) throw new Error('Invalid diagnostic timeout');
   const headers = { 'content-type': 'application/json', 'anthropic-version': '2023-06-01' };
@@ -1736,9 +1740,11 @@ async function diagnoseEndpoint({ url, model, key, fetchImpl, timeoutMs, openrou
     const passed = reply === 'LOCAL_DIAGNOSTIC_OK' && message.stop_reason === 'end_turn';
     return { local_diagnostic: passed, inference_checked: true, model_confirmed: true, reply_confirmed: passed,
       reason: message.stop_reason !== 'end_turn' ? 'incomplete_response' : passed ? 'ready_inference_only' : 'reply_mismatch' };
-  } catch {
+  } catch (error) {
+    // Only the code is read: the message can carry the server's address.
+    const untrusted = TLS_TRUST_ERRORS.has(error?.cause?.code);
     return { local_diagnostic: false, inference_checked: true,
-      reason: signal.aborted ? 'timeout' : received ? 'invalid_response' : 'connection_failed' };
+      reason: signal.aborted ? 'timeout' : received ? 'invalid_response' : untrusted ? 'tls_untrusted' : 'connection_failed' };
   } finally {
     clearTimeout(timer);
   }

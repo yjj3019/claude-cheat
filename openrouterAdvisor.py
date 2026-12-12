@@ -4,12 +4,14 @@
 import http.client
 import base64
 import binascii
+import hashlib
 import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -25,6 +27,7 @@ import uuid
 import localProcessTree
 import atomicReplace
 import routeConfig
+import routeHttp
 import routeCli
 import routeVersion
 import cliBackend
@@ -180,7 +183,7 @@ def provider_config(provider: str, require_model: bool = True) -> dict:
         raise ValueError("Unknown Sonnet provider")
     values = settings("local")
     values = {**values, **{name: os.environ[name] for name in
-              ("LOCAL_LLM_URL", "LOCAL_LLM_MODEL", "LOCAL_LLM_API_KEY", "LOCAL_LLM_ALLOW_REMOTE", "LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL") if name in os.environ}}
+              ("LOCAL_LLM_URL", "LOCAL_LLM_MODEL", "LOCAL_LLM_API_KEY", "LOCAL_LLM_ALLOW_REMOTE", "LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL", "LOCAL_LLM_CA_FILE") if name in os.environ}}
     url = values.get("LOCAL_LLM_URL", "http://127.0.0.1:11434/v1/messages")
     remote = values.get("LOCAL_LLM_ALLOW_REMOTE", "false").strip().lower()
     if remote not in {"true", "false"}:
@@ -204,8 +207,15 @@ def provider_config(provider: str, require_model: bool = True) -> dict:
     if (models_origin != origin or models.port == 0 or models.username is not None or models.password is not None
             or models.query or models.fragment or not models.path.startswith("/")):
         raise ValueError("Local model-list URL must have the same origin without credentials or query")
-    return {"SONNET_PROVIDER": provider, "LOCAL_LLM_URL": url, "LOCAL_LLM_MODEL": model,
-            "LOCAL_LLM_API_KEY": key, "LOCAL_LLM_ALLOW_REMOTE": remote, "LOCAL_LLM_HTTP_URL": http_url, "LOCAL_LLM_MODELS_URL": models_url}
+    ca_file = values.get("LOCAL_LLM_CA_FILE", "").strip()
+    if ca_file:
+        try:
+            routeHttp.tls_context(ca_file)
+        except ValueError:
+            raise ValueError("Invalid Local CA file; set ca_file to the absolute path of a PEM certificate") from None
+    result = {"SONNET_PROVIDER": provider, "LOCAL_LLM_URL": url, "LOCAL_LLM_MODEL": model,
+              "LOCAL_LLM_API_KEY": key, "LOCAL_LLM_ALLOW_REMOTE": remote, "LOCAL_LLM_HTTP_URL": http_url, "LOCAL_LLM_MODELS_URL": models_url}
+    return {**result, "LOCAL_LLM_CA_FILE": ca_file} if ca_file else result
 
 
 def configured_provider() -> str:
@@ -275,6 +285,8 @@ def dual_provider_setup(provider: str) -> dict | None:
                         ROUTE_ALT_KEY=config.get("LOCAL_LLM_API_KEY", ""),
                         ROUTE_ALT_ALLOW_REMOTE=config["LOCAL_LLM_ALLOW_REMOTE"],
                         ROUTE_ALT_HTTP_URL=config.get("LOCAL_LLM_HTTP_URL", ""))
+        if config.get("LOCAL_LLM_CA_FILE"):
+            fragment["LOCAL_LLM_CA_FILE"] = config["LOCAL_LLM_CA_FILE"]
     return fragment
 
 
@@ -313,7 +325,7 @@ def check_local() -> dict:
         if config["LOCAL_LLM_API_KEY"]:
             headers["Authorization"] = "Bearer " + config["LOCAL_LLM_API_KEY"]
         request = urllib.request.Request(config["LOCAL_LLM_MODELS_URL"], headers=headers)
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoLocalRedirect())
+        opener = routeHttp.build_opener(NoLocalRedirect(), config.get("LOCAL_LLM_CA_FILE", ""))
         with opener.open(request, timeout=5) as response:
             if response.status != 200:
                 return {**base, "reason": "http_error", "status": response.status}
@@ -337,8 +349,10 @@ def check_local() -> dict:
         result = {**base, "reason": "redirect_rejected" if 300 <= error.code < 400 else "http_error", "status": error.code}
         error.close()
         return result
-    except urllib.error.URLError:
-        return {**base, "reason": "connection_failed"}
+    except urllib.error.URLError as error:
+        # A refused certificate is fixed with ca_file, so it is named apart from a dead server.
+        untrusted = isinstance(error.reason, ssl.SSLCertVerificationError)
+        return {**base, "reason": "tls_untrusted" if untrusted else "connection_failed"}
     except (TimeoutError, OSError):
         return {**base, "reason": "connection_failed"}
     except http.client.HTTPException:
@@ -791,6 +805,31 @@ def clean_env() -> dict:
             and k.upper() not in {"CLAUDE_CONFIG_DIR", "CLAUDECODE", PRO_SESSION_GATE, "ROUTE_ALT_UPSTREAM_PROVIDER"}}
 
 
+def node_trust(env: dict) -> None:
+    """Let a Node child trust the Local CA named in ``env``, on top of what it already trusts.
+
+    ``NODE_EXTRA_CA_CERTS`` takes one file, so a CA the user already set there (a company
+    gateway, say) is kept by writing both into a bundle. The trust is process-wide in Node.
+    """
+    ca_file = env.get("LOCAL_LLM_CA_FILE")
+    if not ca_file:
+        return
+    existing = env.get("NODE_EXTRA_CA_CERTS")
+    env["NODE_EXTRA_CA_CERTS"] = ca_file
+    if not existing or os.path.normcase(os.path.abspath(existing)) == os.path.normcase(os.path.abspath(ca_file)):
+        return
+    try:
+        bundle = Path(existing).read_bytes().rstrip() + b"\n" + Path(ca_file).read_bytes()
+    except OSError:
+        return  # the earlier file is unreadable, so Node was not trusting it either
+    target = ROOT / f".ca-bundle-{hashlib.sha256(bundle).hexdigest()[:16]}.pem"
+    if not target.exists():
+        partial = target.with_name(f"{target.name}.{os.getpid()}.tmp")
+        partial.write_bytes(bundle)
+        os.replace(partial, target)
+    env["NODE_EXTRA_CA_CERTS"] = str(target)
+
+
 def run_cli(command: list, env: dict, prompt: str | None = None) -> int:
     """Run Claude Code in the foreground; a --print prompt goes through stdin, not argv.
 
@@ -1099,7 +1138,7 @@ def _routed_session(provider: str = "openrouter", local_only: bool = False, loca
         env["CLAUDE_CODE_GIT_BASH_PATH"] = os.environ["CLAUDE_CODE_GIT_BASH_PATH"]
     env.pop("LOCAL_ROUTE_COMPAT", None)
     env.pop("OPENROUTER_ROUTE_COMPAT", None)
-    for name in ("LOCAL_LLM_URL", "LOCAL_LLM_MODEL", "LOCAL_LLM_API_KEY", "LOCAL_LLM_ALLOW_REMOTE", "LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL", "SONNET_PROVIDER", "CLI_KIND", "CLI_MODEL", "CLI_BINARY", "CLI_TIMEOUT_S"):
+    for name in ("LOCAL_LLM_URL", "LOCAL_LLM_MODEL", "LOCAL_LLM_API_KEY", "LOCAL_LLM_ALLOW_REMOTE", "LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL", "LOCAL_LLM_CA_FILE", "SONNET_PROVIDER", "CLI_KIND", "CLI_MODEL", "CLI_BINARY", "CLI_TIMEOUT_S"):
         env.pop(name, None)
     for name in _CLI_ENV_STRIP:
         env.pop(name, None)
@@ -1121,7 +1160,7 @@ def _routed_session(provider: str = "openrouter", local_only: bool = False, loca
         raise FileNotFoundError("Node.js required for local routing")
     nonce = nonce or secrets.token_urlsafe(32)
     proxy_env = clean_env()
-    for name in ("LOCAL_LLM_URL", "LOCAL_LLM_MODEL", "LOCAL_LLM_API_KEY", "LOCAL_LLM_ALLOW_REMOTE", "LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL", "SONNET_PROVIDER",
+    for name in ("LOCAL_LLM_URL", "LOCAL_LLM_MODEL", "LOCAL_LLM_API_KEY", "LOCAL_LLM_ALLOW_REMOTE", "LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL", "LOCAL_LLM_CA_FILE", "SONNET_PROVIDER",
                  "ROUTE_ALT_PROVIDER", "ROUTE_ALT_MODEL", "ROUTE_ALT_URL", "ROUTE_ALT_KEY", "ROUTE_ALT_ALLOW_REMOTE", "ROUTE_ALT_HTTP_URL", "ROUTE_ALT_ALIAS", "ROUTE_ALT_UPSTREAM_PROVIDER"):
         proxy_env.pop(name, None)
     try:
@@ -1152,6 +1191,7 @@ def _routed_session(provider: str = "openrouter", local_only: bool = False, loca
     proxy_env.update(config, LOCAL_ROUTE_TOKEN=nonce, LOCAL_ROUTE_ONLY="1" if local_only else "0")
     if dual:
         proxy_env.update(dual)
+    node_trust(proxy_env)
     instance_id, instance_dir, keeper = str(uuid.uuid4()), None, None
     try:
         instance_dir = instance_directory(ROOT, instance_id)
@@ -1313,7 +1353,9 @@ def diagnose_local() -> int:
     if not node:
         raise FileNotFoundError("Node.js required for Local diagnostics")
     env = clean_env()
+    env.pop("LOCAL_LLM_CA_FILE", None)
     env.update(config)
+    node_trust(env)
     # This is a foreground diagnostic: inherit the console so its JSON result is visible.
     return subprocess.call([node, str(ROOT / "claudeRouteProxy.mjs"), "--diagnose-local"], env=env)
 
@@ -1355,9 +1397,10 @@ def check_connection(provider: str, config: dict | None = None) -> int:
         raise error("local_node_not_found")
     env = clean_env()
     for name in ("LOCAL_LLM_URL", "LOCAL_LLM_MODEL", "LOCAL_LLM_API_KEY", "LOCAL_LLM_ALLOW_REMOTE",
-                 "LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL", "LOCAL_ROUTE_COMPAT", "LOCAL_ROUTE_ONLY", "SONNET_PROVIDER"):
+                 "LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL", "LOCAL_LLM_CA_FILE", "LOCAL_ROUTE_COMPAT", "LOCAL_ROUTE_ONLY", "SONNET_PROVIDER"):
         env.pop(name, None)
     env.update(config)
+    node_trust(env)
     try:
         return subprocess.call([node, str(ROOT / "claudeRouteProxy.mjs"), "--check-connection"], env=env,
                            creationflags=_NO_WINDOW)

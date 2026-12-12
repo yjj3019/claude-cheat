@@ -113,7 +113,8 @@ SECTIONS = {
     "local": {"legacy": ".env.local-llm",
               "keys": {"url": "LOCAL_LLM_URL", "model": "LOCAL_LLM_MODEL", "api_key": "LOCAL_LLM_API_KEY",
                        "allow_remote": "LOCAL_LLM_ALLOW_REMOTE", "http_url": "LOCAL_LLM_HTTP_URL",
-                       "models_url": "LOCAL_LLM_MODELS_URL", "context_window": "LOCAL_LLM_CONTEXT_WINDOW"}},
+                       "models_url": "LOCAL_LLM_MODELS_URL", "context_window": "LOCAL_LLM_CONTEXT_WINDOW",
+                       "ca_file": "LOCAL_LLM_CA_FILE"}},
     # Installed command-line clients (Codex, Grok, Claude Code). New in the unified file, so no legacy .env.
     "cli": {"legacy": None,
             "keys": {"kind": "CLI_KIND", "model": "CLI_MODEL", "binary": "CLI_BINARY", "timeout_s": "CLI_TIMEOUT_S"}},

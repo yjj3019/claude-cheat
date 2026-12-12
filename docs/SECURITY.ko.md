@@ -48,6 +48,7 @@
 
 - 대시보드의 모든 응답과 프록시의 거부·진단 응답: `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`.
 - TLS는 사용하지 않습니다(루프백 전용). 외부 구간(OpenRouter/Anthropic)은 프록시가 HTTPS로 통신합니다.
+- **사설 CA(`local.ca_file`)**: 지정한 PEM을 신뢰 목록에 **더하며** 검증과 호스트 이름 확인은 끄지 않습니다. Node에는 `NODE_EXTRA_CA_CERTS`로 넘기므로 신뢰가 **프록시 프로세스 전체**에 적용됩니다. Local이 참여하는 세션에서는 같은 프로세스의 OpenRouter·Anthropic 연결도 그 CA가 서명한 인증서를 받아들이므로, 직접 관리하거나 신뢰하는 CA만 지정하세요. 이미 `NODE_EXTRA_CA_CERTS`가 있으면 두 파일을 합친 `.ca-bundle-<해시>.pem`(Git 제외, 공개 인증서만)을 만들어 둘 다 유지합니다. Python 점검은 사설 CA에 흔히 없는 확장을 요구하는 strict 검사를 끄고 세션과 같은 기준으로 확인합니다.
 - 인증서·프록시 설정을 신뢰하지 않기 위해 `ProxyHandler({})`로 시스템 프록시를 우회합니다.
 - 대시보드의 모델 목록·연결 점검은 HTTP 리다이렉트를 따르지 않습니다. 검증된 최초 주소 외의 목적지로 제공자 인증을 전달하지 않으며 3xx는 정제된 HTTP 오류로 보고합니다.
 - 대시보드 HTTP 핸들러는 소켓 타임아웃(15초)을 두어 헤더를 천천히 보내는 연결이 스레드를 오래 점유하지 못하게 하고, **동시 연결 64개**(`DashboardServer.max_connections`)를 넘는 소켓은 새 스레드를 만들지 않고 즉시 닫습니다. 리스너 대기 큐도 64입니다.

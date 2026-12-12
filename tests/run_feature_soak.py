@@ -96,6 +96,7 @@ FEATURES = {
         "note": "settings schema, history, local/OpenRouter config and gateway monitoring",
         "python": [
             "tests.test_route_config", "tests.test_config_history", "tests.test_local_config",
+            "tests.test_private_ca",
             "tests.test_openrouter_config", "tests.test_gateway_monitoring",
         ],
     },

@@ -11,6 +11,7 @@
 | `openclaude.config.yaml`을 찾지 못함 | 현재 작업 폴더가 아닌 실제 실행기 폴더에 저장했는지 확인 |
 | OpenRouter 401 / `Missing Authentication header` | 전용 파일의 실제 키·유효성을 확인; HUD 플러그인 설치 성공은 API 인증 성공과 별개 |
 | Local 설정을 바꿔도 이전 서버 사용 | 프로세스 환경변수 우선순위와 전역 실행기 대상 확인 후 세션 재시작 |
+| `tls_untrusted` 또는 https Local 서버에 연결 안 됨 | 사설 CA·자체 서명 서버라면 `local.ca_file`에 PEM 절대 경로를 지정합니다. 그래도 실패하면 인증서 SAN에 접속하는 호스트 이름·IP가 있는지, 만료되지 않았는지 확인합니다. 검증을 끄는 설정은 없습니다 |
 | Local 모델 목록 성공인데 추론 실패 | Messages API·모델 ID·도구/응답 형식 호환성을 별도 확인 |
 | `local_context_limit` | Local 서버가 컨텍스트 길이 초과를 보고함. 대화 이력뿐 아니라 도구 정의와 출력 예산도 확인. 일반 Local 실행의 `CLAUDE_CODE_MAX_OUTPUT_TOKENS`를 낮추거나 서버의 실제 문맥 한도를 확인한 뒤 새 요청으로 검증. 도구를 자동으로 삭제하지 않음 |
 | Local 토큰 계산의 도구 포함 여부 확인 | `python tests/live_smoke.py --provider local --token-counter --json`은 합성 메시지, 도구 정의, 시스템 지시와 이력에 계수가 반응하는지, 각각 실제 응답의 입력 사용량과 일치하는지 확인한다. `incomplete`는 자동 예산 계산에 사용하지 않는다. `sanity_passed`도 정확성 보증은 아니다. 실제 Local 서버에 합성 추론 요청을 보낸다 |

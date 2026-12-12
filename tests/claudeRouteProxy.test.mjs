@@ -2242,3 +2242,14 @@ for (const stream of [false, true]) {
     });
   }
 }
+
+test('a diagnosis names an untrusted certificate without echoing the address', async () => {
+  for (const [code, reason] of [['UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'tls_untrusted'], ['DEPTH_ZERO_SELF_SIGNED_CERT', 'tls_untrusted'],
+    ['ECONNREFUSED', 'connection_failed']]) {
+    const result = await diagnoseLocal({ ...diagnosticConfig, fetchImpl: async () => {
+      throw Object.assign(new TypeError('fetch failed https://secret.example'), { cause: { code } });
+    } });
+    assert.equal(result.reason, reason, code);
+    assert.doesNotMatch(JSON.stringify(result), /secret\.example/);
+  }
+});

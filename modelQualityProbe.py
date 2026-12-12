@@ -199,6 +199,8 @@ def configured_call(provider, dashboard=None, deadline=None, values=None):
         options = {"timeout": min(60, _remaining(deadline))}
         if deadline is not None:
             options["deadline"] = deadline
+        if provider == "local" and values.get("LOCAL_LLM_CA_FILE"):
+            options["ca_file"] = values["LOCAL_LLM_CA_FILE"].strip()
         status, message = dashboard._http_json(url, headers, body, **options)
         if status != 200 or not isinstance(message, dict):
             raise ValueError("invalid_response")
