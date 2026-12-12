@@ -14,7 +14,7 @@ const SKILL_TEXT = {
 const SKILL_DETAIL_TEXT = {
   name: '이름', description: '설명', description_empty: '설명', description_too_long: '설명 길이',
   when_to_use: '사용 시점', allowed_tools_item: 'allowed-tools 항목', paths_item_too_long: 'paths 길이',
-  frontmatter_line: '머리말 형식', frontmatter_indent: '머리말 들여쓰기',
+  frontmatter_line: '머리말 형식', frontmatter_indent: '머리말 들여쓰기', frontmatter_duplicate_key: '머리말 중복 키',
   frontmatter_unterminated: '머리말 종료 구분선', frontmatter_too_large: '머리말 크기',
   encoding: 'UTF-8 인코딩', control_character: '제어 문자', pinned_item: '고정 이름',
   pinned_duplicate: '중복된 고정', pinned_too_many: '고정 개수', apply_to_sessions: '세션 전달 값',
