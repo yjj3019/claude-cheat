@@ -2812,7 +2812,7 @@ def _posted_test_values(provider, values):
             if name in allowed and isinstance(value, str)}
 
 
-def _local_search_values(url, key, allow_remote, http_url=None):
+def _local_search_values(url, key, allow_remote, http_url=None, ca_file=None):
     """Probe values for an unsaved Local model list, built only from posted fields.
 
     /api/test deliberately keeps addresses and stored secrets saved-only: combining a posted
@@ -2844,7 +2844,8 @@ def _local_search_values(url, key, allow_remote, http_url=None):
     return {"LOCAL_LLM_URL": url, "LOCAL_LLM_API_KEY": key,
             "LOCAL_LLM_ALLOW_REMOTE": "true" if allow_remote else "false",
             "LOCAL_LLM_MODEL": "model-search-probe",
-            "LOCAL_LLM_HTTP_URL": http_url, "LOCAL_LLM_MODELS_URL": ""}
+            "LOCAL_LLM_HTTP_URL": http_url, "LOCAL_LLM_MODELS_URL": "",
+            "LOCAL_LLM_CA_FILE": ca_file.strip() if isinstance(ca_file, str) else ""}
 
 
 def save_config(provider, values, clear=()):
@@ -5397,7 +5398,7 @@ class Handler(BaseHTTPRequestHandler):
                                   json.dumps({"error": "rate_limited", "limit_per_minute": 6}))
             try:
                 values = _local_search_values(payload.get("url"), payload.get("key"),
-                                             bool(payload.get("allow_remote")), payload.get("http_url"))
+                                             bool(payload.get("allow_remote")), payload.get("http_url"), payload.get("ca_file"))
                 _validate_local(values)
             except ValueError as error:
                 return self._send(400, "application/json; charset=utf-8",

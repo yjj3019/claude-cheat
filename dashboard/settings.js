@@ -501,17 +501,25 @@ async function openModelPicker(provider) {
 
   let models = [];
   let data = null;
-  if (provider === 'local') {
+  // The saved address and key never reach the page (their inputs stay empty), so an untouched
+  // connection is listed by the server from what it stored. An edited one needs the key typed again: it is never sent to a new address.
+  const savedConnection = provider === 'local'
+    && !document.getElementById('cfg-local-LOCAL_LLM_API_KEY')?.value
+    && !['URL', 'HTTP_URL', 'MODELS_URL', 'CA_FILE', 'ALLOW_REMOTE'].some(name => DIRTY.has(`local:LOCAL_LLM_${name}`))
+    && !CLEAR.has('local:LOCAL_LLM_API_KEY')
+    && !!fieldValue('local', 'LOCAL_LLM_URL').set
+    && (document.getElementById('cfg-local-LOCAL_LLM_URL')?.value || '') === (fieldValue('local', 'LOCAL_LLM_URL').value || '');
+  if (provider === 'local' && !savedConnection) {
     const endpoint = document.getElementById('cfg-local-LOCAL_LLM_URL')?.value || '';
     const secret = document.getElementById('cfg-local-LOCAL_LLM_API_KEY')?.value || '';
     if (!endpoint || !secret) {
-      document.getElementById('picker-note').textContent = 'API Endpoint와 API 키를 먼저 입력한 뒤 목록을 불러와요. 키가 필요 없는 서버면 아무 값이나 입력해도 됩니다.';
+      document.getElementById('picker-note').textContent = '저장하지 않은 주소나 연결 설정은 API 키를 다시 입력해야 목록을 불러옵니다. 저장하면 저장된 키로 조회합니다. 키가 필요 없는 서버면 아무 값이나 입력해도 됩니다.';
     } else {
-      try { data = await post('/api/models-search', {provider:'local', url: endpoint, key: secret, allow_remote: !!(document.getElementById('cfg-local-LOCAL_LLM_ALLOW_REMOTE')?.checked), http_url: (document.getElementById('cfg-local-LOCAL_LLM_HTTP_URL')?.value || '').trim()}); }
+      try { data = await post('/api/models-search', {provider:'local', url: endpoint, key: secret, allow_remote: !!(document.getElementById('cfg-local-LOCAL_LLM_ALLOW_REMOTE')?.checked), http_url: (document.getElementById('cfg-local-LOCAL_LLM_HTTP_URL')?.value || '').trim(), ca_file: (document.getElementById('cfg-local-LOCAL_LLM_CA_FILE')?.value || '').trim()}); }
       catch (error) { data = null; }
     }
   } else {
-    const response = await fetch(`/api/models?provider=${encodeURIComponent(provider)}` + (provider === 'cli' ? `&kind=${encodeURIComponent(cliKind || '')}` : ''), { headers: { 'x-dashboard-token': TOKEN } });
+    const response = await fetch(`/api/models?provider=${encodeURIComponent(provider)}` + (provider === 'cli' ? `&kind=${encodeURIComponent(cliKind || '')}` : '') + (savedConnection ? '&refresh=1' : ''), { headers: { 'x-dashboard-token': TOKEN } });
     try { data = await response.json(); } catch (error) { data = null; }
   }
   if (closed || sequence !== pickerSequence || (provider === 'cli' && document.getElementById('cfg-cli-CLI_KIND')?.value !== cliKind)) { close(); return; }
