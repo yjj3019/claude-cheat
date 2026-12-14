@@ -233,3 +233,19 @@ test('a chat-only model is offered only the tools that are loaded', async t => {
     { role: 'user', content: [{ type: 'tool_result', tool_use_id: 's1', content: [{ type: 'tool_reference', tool_name: 'Deferred' }] }] }] });
   assert.deepEqual(f.calls.at(-1).body.tools.map(tool => tool.function.name), ['ToolSearch', 'Deferred']);
 });
+
+for (const [name, extra] of [['ordinary', {}], ['Local-only', { localOnly: true }]])
+  test(`${name}: a cut-off call with no text does not open the Local circuit`, async t => {
+    let cut = true;
+    const f = await fixture(t, (req, res, body) => req.url !== '/v1/chat/completions' ? send(res, 404, {})
+      : send(res, 200, cut ? chatReply(body.model, { content: null, tool_calls: [{ id: 'c', type: 'function', function: { name: 'Read', arguments: '{"file' } }] }, 'length')
+        : chatReply(body.model)), extra);
+    const first = await f.request({ tools: [READ] });
+    // The same answer a Messages model gives: the output limit, not an outage.
+    assert.match(await first.text(), /local_empty_response.*max_tokens/);
+    assert.equal(f.pro.length, 0);
+    cut = false;
+    const text = await (await f.request({ tools: [READ] })).text();
+    assert.doesNotMatch(text, /local_cooldown/);
+    assert.match(text, /from chat/);
+  });
