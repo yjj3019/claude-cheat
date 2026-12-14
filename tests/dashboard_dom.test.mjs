@@ -1682,7 +1682,7 @@ test('write token is read from the URL fragment and removed from the address bar
   vm.runInContext(scriptBundle(), sandbox, { filename: 'dashboard.js' });
   assert.equal(vm.runInContext('TOKEN', sandbox), 'abc123_-X');
   assert.equal(replaced, 1);
-  assert.equal(context.sessionStorage.getItem('claude-cheat-write-token'), 'abc123_-X');
+  assert.equal(context.sessionStorage.getItem('routeyard-write-token'), 'abc123_-X');
 
   // In-page navigation and refreshes drop the fragment; the same tab must keep its write token.
   const next = buildContext('');
@@ -1702,6 +1702,20 @@ test('write token is read from the URL fragment and removed from the address bar
   assert.equal(vm.runInContext('TOKEN', bareSandbox), '');
 });
 
+test('a write token kept under the previous name is still used, and dropped when stale', async () => {
+  const fetchImpl = async () => ({ status: 403, ok: false,
+    clone() { return { json: async () => ({ error: 'token_required' }) }; } });
+  const context = buildContext('', fetchImpl);
+  context.sessionStorage.setItem('claude-cheat-write-token', 'kept');
+  const sandbox = { ...context, globalThis: null };
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(scriptBundle(), sandbox, { filename: 'dashboard.js' });
+  assert.equal(vm.runInContext('TOKEN', sandbox), 'kept');
+  await vm.runInContext("fetch('/api/config')", sandbox);
+  assert.equal(context.sessionStorage.getItem('claude-cheat-write-token'), null);
+});
+
 test('a stale write token is dropped when the server answers token_required', async () => {
   const fetchImpl = async () => ({ status: 403, ok: false,
     clone() { return { json: async () => ({ error: 'token_required' }) }; } });
@@ -1710,9 +1724,9 @@ test('a stale write token is dropped when the server answers token_required', as
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
   vm.runInContext(scriptBundle(), sandbox, { filename: 'dashboard.js' });
-  assert.equal(context.sessionStorage.getItem('claude-cheat-write-token'), 'stale-token');
+  assert.equal(context.sessionStorage.getItem('routeyard-write-token'), 'stale-token');
   await vm.runInContext('fetch("/api/config")', sandbox);
-  assert.equal(context.sessionStorage.getItem('claude-cheat-write-token'), null);
+  assert.equal(context.sessionStorage.getItem('routeyard-write-token'), null);
   assert.equal(context.document.body.children.length, 1);
   assert.equal(context.document.body.children[0].className, 'token-notice');
 });

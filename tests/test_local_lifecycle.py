@@ -13,6 +13,8 @@ import subprocess
 import sys
 import threading
 import unittest
+
+import brandNames
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
@@ -71,8 +73,8 @@ with patch.object(a,'check_connection',return_value=0),patch.object(a,'provider_
 
 
 @unittest.skipUnless(os.name == "nt" and NODE and BASH and Path(BASH).is_file(), "Windows, Node.js and Git Bash required")
-@unittest.skipUnless(os.environ.get("CLAUDE_CHEAT_SLOW") == "1",
-                     "spawns real process trees; set CLAUDE_CHEAT_SLOW=1 to run")
+@unittest.skipUnless(brandNames.env(os.environ, "ROUTEYARD_SLOW") == "1",
+                     "spawns real process trees; set ROUTEYARD_SLOW=1 to run")
 class LocalLifecycleTests(unittest.TestCase):
     def setUp(self):
         self.kernel = ctypes.WinDLL("kernel32", use_last_error=True)

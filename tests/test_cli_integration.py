@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Opt-in end-to-end check: one real Claude Code turn through the launcher and proxy.
 
-    $env:CLAUDE_CHEAT_LIVE = '1'
+    $env:ROUTEYARD_LIVE = '1'
     python -m unittest tests.test_cli_integration
 
 It costs one small turn on the configured plan/key, so it is not part of the default suite.
@@ -13,12 +13,14 @@ import sys
 import unittest
 from pathlib import Path
 
+import brandNames
+
 ROOT = Path(__file__).resolve().parents[1]
 ROUTE_LOG = ROOT / ".route.log"
 
 
-@unittest.skipUnless(os.environ.get("CLAUDE_CHEAT_LIVE") == "1",
-                     "runs a real Claude Code turn; set CLAUDE_CHEAT_LIVE=1")
+@unittest.skipUnless(brandNames.env(os.environ, "ROUTEYARD_LIVE") == "1",
+                     "runs a real Claude Code turn; set ROUTEYARD_LIVE=1")
 class CliIntegrationTests(unittest.TestCase):
     def test_one_print_mode_turn_is_routed_and_answered(self):
         before = ROUTE_LOG.read_text(encoding="utf-8").count("\n") if ROUTE_LOG.is_file() else 0

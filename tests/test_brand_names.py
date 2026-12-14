@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """RouteYard is the product name; an OpenClaude installation keeps working unchanged."""
 import contextlib
+import io
 import json
 import os
 import shutil
@@ -11,6 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import autopilot
+import blackbox_hook
 import brandNames
 import launcherStartup
 import mcpRegistry
@@ -81,6 +83,23 @@ class EnvironmentNameTests(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True):
             roots = skillRegistry.default_roots(project)
         self.assertEqual(roots[:2], [project / ".routeyard" / "skills", project / ".openclaude" / "skills"])
+
+
+class RepositoryNameTests(unittest.TestCase):
+    """The repository was called claude-cheat; its variable prefix keeps working."""
+
+    def test_the_old_prefix_is_read_and_the_new_name_wins(self):
+        self.assertEqual(brandNames.env({"CLAUDE_CHEAT_BLACKBOX_TOKEN": "old"}, "ROUTEYARD_BLACKBOX_TOKEN"), "old")
+        self.assertEqual(brandNames.env({"CLAUDE_CHEAT_LIVE": "1", "ROUTEYARD_LIVE": "0"}, "ROUTEYARD_LIVE"), "0")
+
+    def test_a_session_started_by_an_older_launcher_still_registers(self):
+        for name in ("ROUTEYARD_BLACKBOX_TOKEN", "CLAUDE_CHEAT_BLACKBOX_TOKEN"):
+            event = io.BytesIO(json.dumps({"hook_event_name": "SessionStart"}).encode())
+            with self.subTest(name=name), patch.dict(os.environ, {name: "nonce"}, clear=True), \
+                    patch.object(blackbox_hook.sys, "stdin", io.TextIOWrapper(event)), \
+                    patch.object(blackbox_hook.blackbox, "Blackbox") as recorder:
+                blackbox_hook.main()
+                recorder.return_value.register_launch.assert_called_once_with("nonce", {"hook_event_name": "SessionStart"})
 
 
 class WebhookHeaderTests(unittest.TestCase):

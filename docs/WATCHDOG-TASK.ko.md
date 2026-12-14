@@ -115,6 +115,6 @@ OS에서 실행), Windows에서는 `-Action Install -DryRun`의 출력을 다시
 바꾸므로 기본값으로는 건너뜁니다(`RouteYardWatchdogSelfTest`를 만들고 지웁니다).
 
 ```powershell
-$env:CLAUDE_CHEAT_TASK_INSTALL = '1'
+$env:ROUTEYARD_TASK_INSTALL = '1'
 python -B -m unittest tests.test_launcher_scripts.WatchdogTaskInstallerLifecycleTests
 ```

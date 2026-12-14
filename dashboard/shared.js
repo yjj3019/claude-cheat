@@ -1,5 +1,6 @@
 
-const TOKEN_KEY = 'claude-cheat-write-token';
+const TOKEN_KEY = 'routeyard-write-token';
+const OLD_TOKEN_KEY = 'claude-cheat-write-token';
 const TOKEN = (() => {
   const match = /[#&]token=([A-Za-z0-9_-]+)/.exec(location.hash || '');
   let token = '';
@@ -9,7 +10,7 @@ const TOKEN = (() => {
       sessionStorage.setItem(TOKEN_KEY, token);
       history.replaceState(null, '', location.pathname + location.search);
     } else {
-      token = sessionStorage.getItem(TOKEN_KEY) || '';
+      token = sessionStorage.getItem(TOKEN_KEY) || sessionStorage.getItem(OLD_TOKEN_KEY) || '';
     }
   } catch (error) {
     token = match ? match[1] : token;
@@ -42,7 +43,7 @@ globalThis.fetch = async (...args) => {
     try {
       const body = await response.clone().json();
       if (body && body.error === 'token_required') {
-        try { sessionStorage.removeItem(TOKEN_KEY); } catch (error) {}
+        try { sessionStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(OLD_TOKEN_KEY); } catch (error) {}
         showTokenNotice();
       }
     } catch (error) {}

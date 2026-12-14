@@ -6,11 +6,12 @@ from pathlib import Path
 import sys
 
 import blackbox
+import brandNames
 
 
 def main():
     try:
-        token = os.environ.get("CLAUDE_CHEAT_BLACKBOX_TOKEN", "")
+        token = brandNames.env(os.environ, "ROUTEYARD_BLACKBOX_TOKEN", "")
         raw = sys.stdin.buffer.read(65537)
         if not token or len(raw) > 65536:
             return

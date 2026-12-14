@@ -82,9 +82,9 @@ function Get-ForwarderBody([string]$targetScript, [string]$label) {
         "@echo off",
         "rem $marker - $label, forwards to the checkout.",
         "setlocal",
-        'set "CLAUDE_CHEAT_PS=powershell.exe"',
-        'where pwsh.exe >nul 2>nul && set "CLAUDE_CHEAT_PS=pwsh.exe"',
-        """%CLAUDE_CHEAT_PS%"" -NoProfile -ExecutionPolicy Bypass -File ""$quoted"" %*",
+        'set "ROUTEYARD_PS=powershell.exe"',
+        'where pwsh.exe >nul 2>nul && set "ROUTEYARD_PS=pwsh.exe"',
+        """%ROUTEYARD_PS%"" -NoProfile -ExecutionPolicy Bypass -File ""$quoted"" %*",
         "exit /b %ERRORLEVEL%"
     )
 }

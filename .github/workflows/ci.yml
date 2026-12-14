@@ -122,7 +122,7 @@ jobs:
           python-version: '3.12'
 
       # The suite is self-contained: no credentials, no model, no network. Anything
-      # that would cost tokens is skipped unless CLAUDE_CHEAT_LIVE=1 is set locally.
+      # that would cost tokens is skipped unless ROUTEYARD_LIVE=1 is set locally.
       # The runner fails with exit 3 when a shard loses tests instead of reporting
       # them, which is a different failure from a failing test.
       - name: Run the unittest shard

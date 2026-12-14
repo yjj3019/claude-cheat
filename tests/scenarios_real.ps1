@@ -1,5 +1,5 @@
 ﻿# SPDX-License-Identifier: MIT
-# Real-execution scenario suite for claude-cheat (see docs/SCENARIO-TESTS.ko.md).
+# Real-execution scenario suite for routeyard (see docs/SCENARIO-TESTS.ko.md).
 #
 # Every scenario here runs the REAL binaries/scripts as separate OS processes over REAL
 # loopback HTTP where applicable. No provider credentials are used and no money is spent:
@@ -7,12 +7,12 @@
 #
 #   pwsh -NoProfile -ExecutionPolicy Bypass -File tests\scenarios_real.ps1
 # Exit code 0 when every scenario reached its expected outcome; the report table is printed
-# and written to %TEMP%\claude-cheat-scenarios-<id>\report.json.
+# and written to %TEMP%\routeyard-scenarios-<id>\report.json.
 $ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
-$tmp = Join-Path $env:TEMP ("claude-cheat-scenarios-" + [guid]::NewGuid().ToString('N'))
+$tmp = Join-Path $env:TEMP ("routeyard-scenarios-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tmp | Out-Null
 $report = [System.Collections.Generic.List[object]]::new()
 

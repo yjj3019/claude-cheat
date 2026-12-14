@@ -491,8 +491,11 @@ def _run(argv, prompt, env, cwd, timeout, cancelled, process_timing=None):
                 pipe.close()
 
 
-_GROK_DIRECTORY_PREFIX = "claude-cheat-grok-"
-_GROK_LEASE_MARKER = b"claude-cheat grok prompt v1\n"
+_GROK_DIRECTORY_PREFIX = "routeyard-grok-"
+_GROK_LEASE_MARKER = b"routeyard grok prompt v1\n"
+# Prompts abandoned before the rename must still be found and removed.
+_GROK_PREFIXES = (_GROK_DIRECTORY_PREFIX, "claude-cheat-grok-")
+_GROK_LEASE_MARKERS = (_GROK_LEASE_MARKER, b"claude-cheat grok prompt v1\n")
 
 
 def _lock_lease(handle):
@@ -507,7 +510,8 @@ def _lock_lease(handle):
 
 
 def _recover_grok_prompts():
-    for directory in Path(tempfile.gettempdir()).glob(_GROK_DIRECTORY_PREFIX + "*"):
+    temp = Path(tempfile.gettempdir())
+    for directory in [path for prefix in _GROK_PREFIXES for path in temp.glob(prefix + "*")]:
         try:
             info = directory.lstat()
             if (not stat.S_ISDIR(info.st_mode)
@@ -526,7 +530,7 @@ def _recover_grok_prompts():
             else:
                 with lease.open("r+b") as owner:
                     _lock_lease(owner)
-                    if owner.read(len(_GROK_LEASE_MARKER) + 1) != _GROK_LEASE_MARKER:
+                    if owner.read(max(map(len, _GROK_LEASE_MARKERS)) + 1) not in _GROK_LEASE_MARKERS:
                         continue
                     prompt.unlink()
                 lease.unlink()
@@ -591,7 +595,7 @@ class Backend:
         # Only the common documented levels have a verified native representation.
         native_effort = effort if effort in ("low", "medium", "high") else None
         with contextlib.ExitStack() as resources:
-            prefix = _GROK_DIRECTORY_PREFIX if self.kind == "grok" else "claude-cheat-cli-backend-"
+            prefix = _GROK_DIRECTORY_PREFIX if self.kind == "grok" else "routeyard-cli-backend-"
             try:
                 directory = resources.enter_context(tempfile.TemporaryDirectory(prefix=prefix))
                 if self.kind == "grok":

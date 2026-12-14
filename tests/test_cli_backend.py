@@ -285,7 +285,7 @@ backend.generate(request('grok'))
             self.assertEqual(result.returncode, 73)
             abandoned, = Path(root).glob("*/prompt.txt")
             self.assertIn("synthetic prompt", abandoned.read_text(encoding="utf-8"))
-            unrelated = Path(root) / "claude-cheat-grok-unrelated"
+            unrelated = Path(root) / "routeyard-grok-unrelated"
             unrelated.mkdir(mode=0o700)
             (unrelated / "owner.lock").write_bytes(b"unrelated")
             (unrelated / "prompt.txt").write_bytes(b"keep")
@@ -298,6 +298,15 @@ backend.generate(request('grok'))
             instance.generate(request("grok"))
             self.assertEqual(list(Path(root).iterdir()), [unrelated])
             self.assertEqual((unrelated / "prompt.txt").read_bytes(), b"keep")
+
+    def test_prompts_abandoned_under_the_previous_name_are_recovered(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(tempfile, "tempdir", root):
+            abandoned = Path(root) / "claude-cheat-grok-abandoned"
+            abandoned.mkdir(mode=0o700)
+            (abandoned / "owner.lock").write_bytes(b"claude-cheat grok prompt v1\n")
+            (abandoned / "prompt.txt").write_bytes(b"left behind")
+            backend._recover_grok_prompts()
+            self.assertEqual(list(Path(root).iterdir()), [])
 
     def test_grok_storage_failures_send_only_fixed_server_diagnostic(self):
         with tempfile.TemporaryDirectory() as root, patch.object(tempfile, "tempdir", root):

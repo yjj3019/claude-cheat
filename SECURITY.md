@@ -3,7 +3,7 @@
 ## 신고 방법
 
 보안 문제는 **공개 이슈로 올리지 말고** GitHub Security Advisories의 비공개 신고를
-사용하세요: <https://github.com/yjj3019/claude-cheat/security/advisories/new>
+사용하세요: <https://github.com/yjj3019/routeyard/security/advisories/new>
 
 가능하면 다음을 포함해 주세요.
 

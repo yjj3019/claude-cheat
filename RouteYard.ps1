@@ -100,15 +100,15 @@ if ($CliArgs.Count -gt 0) {
     $routeArgs += @('--cli-args-b64', $nativeArgsEncoded)
 }
 $previousStream = $env:ROUTE_STREAM_PASSTHROUGH
-$previousHumanGuidance = $env:CLAUDE_CHEAT_HUMAN_GUIDANCE
+$previousHumanGuidance = $env:ROUTEYARD_HUMAN_GUIDANCE
 try {
-    $env:CLAUDE_CHEAT_HUMAN_GUIDANCE = '1'
+    $env:ROUTEYARD_HUMAN_GUIDANCE = '1'
     if ($Stream) { $env:ROUTE_STREAM_PASSTHROUGH = '1' }
     & python (Join-Path $PSScriptRoot 'openrouterAdvisor.py') @routeArgs
     $routeExit = $LASTEXITCODE
 } finally {
-    if ($null -eq $previousHumanGuidance) { Remove-Item Env:CLAUDE_CHEAT_HUMAN_GUIDANCE -ErrorAction SilentlyContinue }
-    else { $env:CLAUDE_CHEAT_HUMAN_GUIDANCE = $previousHumanGuidance }
+    if ($null -eq $previousHumanGuidance) { Remove-Item Env:ROUTEYARD_HUMAN_GUIDANCE -ErrorAction SilentlyContinue }
+    else { $env:ROUTEYARD_HUMAN_GUIDANCE = $previousHumanGuidance }
     # Do not leave the switch behind: the next launch in this shell must not inherit it.
     if ($Stream) {
         if ($null -eq $previousStream) { Remove-Item Env:ROUTE_STREAM_PASSTHROUGH -ErrorAction SilentlyContinue }

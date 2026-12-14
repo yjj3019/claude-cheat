@@ -262,7 +262,7 @@ test('metrics expose measured process health and event-loop delay', async () => 
 });
 
 test('periodic metrics persistence is asynchronous yet keeps the final snapshot', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'claude-cheat-metrics-async-'));
+  const dir = await mkdtemp(join(tmpdir(), 'routeyard-metrics-async-'));
   const path = join(dir, 'metrics.json');
   const { server, base } = await start({ metricsPath: path });
   try {
@@ -286,7 +286,7 @@ test('periodic metrics persistence is asynchronous yet keeps the final snapshot'
 });
 
 test('closing a proxy flushes pending metrics and removes its exit listener', async () => {
-  const dir=await mkdtemp(join(tmpdir(),'claude-cheat-metrics-close-'));
+  const dir=await mkdtemp(join(tmpdir(),'routeyard-metrics-close-'));
   const path=join(dir,'metrics.json'), baseline=process.listenerCount('exit');
   const {server,base}=await start({metricsPath:path});
   try {

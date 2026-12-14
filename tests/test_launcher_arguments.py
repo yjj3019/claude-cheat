@@ -120,7 +120,7 @@ class LauncherArgumentsTests(unittest.TestCase):
             env = {"CLAUDE_CONFIG_DIR": directory}
             with mock.patch.object(route, "ROOT", root), mock.patch.dict(sys.modules, {"blackbox": module}):
                 session, hooks = route.prepare_blackbox_hook(env, [])
-                self.assertEqual(env["CLAUDE_CHEAT_BLACKBOX_TOKEN"], "fixture-nonce")
+                self.assertEqual(env["ROUTEYARD_BLACKBOX_TOKEN"], "fixture-nonce")
                 self.assertEqual(recorder.prepare_launch.call_args.args, (session, root / "projects"))
                 command = hooks["SessionStart"][0]["hooks"][0]
                 self.assertEqual(command["command"], sys.executable)
@@ -130,12 +130,12 @@ class LauncherArgumentsTests(unittest.TestCase):
                 with contextlib.redirect_stderr(io.StringIO()):
                     self.assertIsNone(route.prepare_blackbox_hook(env, ["--resume", "existing"]))
                 recorder.prepare_launch.assert_not_called()
-                self.assertNotIn("CLAUDE_CHEAT_BLACKBOX_TOKEN", env)
+                self.assertNotIn("ROUTEYARD_BLACKBOX_TOKEN", env)
                 recorder.prepare_launch.side_effect = OSError("fixture-private")
                 with contextlib.redirect_stderr(io.StringIO()) as error:
                     self.assertIsNone(route.prepare_blackbox_hook(env, []))
                 self.assertNotIn("fixture-private", error.getvalue())
-                self.assertNotIn("CLAUDE_CHEAT_BLACKBOX_TOKEN", env)
+                self.assertNotIn("ROUTEYARD_BLACKBOX_TOKEN", env)
 
     def test_cli_detailed_blackbox_merges_hooks_and_existing_output_settings(self):
         env = {}
