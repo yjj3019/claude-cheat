@@ -18,6 +18,7 @@ Claude Code 앞에 서서 요청을 OpenRouter·Local LLM·CLI 백엔드로 라�
 | `installLauncher.ps1` | 전역 실행기 설치·PATH 등록 |
 | `openrouterAdvisor.py` | 세션 오케스트레이션·프로바이더 선택·env 구성 |
 | `claudeRouteProxy.mjs` | HTTP 프록시: 모델별 라우팅, 검증, 재시도, SSE |
+| `claudeChatAdapter.mjs` | `/v1/messages`가 404인 Local 모델용 chat/completions 변환 |
 | `routeConfig.py` | 설정 읽기·검증·원자적 저장 |
 | `routeDashboard.py` | 대시보드·설정/사용량 API |
 | `mcpRegistry.py` | MCP 커넥터 정의·검증·stdio 클라이언트·세션 설정 생성 |

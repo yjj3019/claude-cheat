@@ -123,7 +123,8 @@ test('an alternate provider is refused outside ordinary mode and with invalid se
   assert.throws(() => createProxy({ ...localBase, ...altOpenrouter, altAlias: 'claude-sonnet-5' }), /collides/);
   assert.throws(() => createProxy({ ...localBase, ...altOpenrouter, altAlias: 'bad id' }),
     /Invalid alternate model alias/);
-  assert.throws(() => createProxy({ ...localBase, altProvider: 'local', altModel: ALT_MODEL, altAlias: ALT_ALIAS }),
+  // A second Local model is allowed; the same one again is not.
+  assert.throws(() => createProxy({ ...localBase, altProvider: 'local', altUrl: LOCAL_URL, altModel: localBase.localModel, altAlias: ALT_ALIAS }),
     /Invalid alternate provider/);
   // The symmetric cases: an OpenRouter session cannot take itself as the alternate, and an
   // alternate Local service still has to pass the endpoint policy.

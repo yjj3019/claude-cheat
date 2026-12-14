@@ -93,6 +93,20 @@ The authenticated `POST /api/default-provider` endpoint accepts `{"provider":"lo
 
 This workflow follows the relevant [CLI design guidance](https://github.com/cursor/plugins/blob/main/cli-for-agent/skills/cli-for-agents/SKILL.md) and [documentation reliability guidance](https://github.com/cursor/plugins/blob/main/agent-compatibility/agents/docs-reliability-review.md): explicit flags, practical examples, actionable errors and docs matching actual behavior. Claude-Cheat is not a Cursor plugin or a port of the entire repository, and this work does not implement CLI-backed request routing.
 
+### Two models on one Local server
+
+Put a second model ID in `local: alt_model` (dashboard field "보조 모델 ID") and ordinary Local sessions list it in Claude Code's `/model` picker as `Local (<model ID>)` (`claude-route-local`). It uses the same URL and key and needs no `routing: dual_provider`. There is one extra entry, so a second model takes the place of the OpenRouter entry. It applies to new sessions.
+
+```yaml
+local:
+  model: "<primary model ID>"
+  alt_model: "<second model ID>"
+```
+
+When the server answers a model with 404 on `/v1/messages`, the proxy translates the request to `/v1/chat/completions` on the same server and remembers that model. Replies on this path are received whole and validated before they are passed on (300s wait), and reasoning content is not forwarded. Text, tool calls and images are translated; a non-text `document` block returns an error. The startup check passes the same way.
+
+A reasoning model can spend a small output budget before answering. When a budget under 2,048 tokens is used up with no answer, the Local request is sent once more with 2,048.
+
 ### Using both services in one session (opt-in)
 
 With `routing: dual_provider: true` in `openclaude.config.yaml` and **both services configured**, an ordinary session lists the other service as one extra entry in Claude Code's `/model` picker (model id `claude-route-local` or `claude-route-openrouter`, for example `Local (qwen3-coder:latest)`).

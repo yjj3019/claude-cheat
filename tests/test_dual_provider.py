@@ -117,6 +117,37 @@ class DualSetupTests(DualProviderTestCase):
         self.assertIsNone(route.dual_provider_setup("openrouter"), "an unusable local service is not exposed")
 
 
+class SecondLocalModelTests(DualProviderTestCase):
+    """local.alt_model puts a second model of the same Local server into /model."""
+    TWO = ('local:\n  url: "http://127.0.0.1:4000/v1/messages"\n  model: "first-model"\n'
+           '  alt_model: "second-model"\n  api_key: "local-key"\n')
+
+    def test_the_second_model_is_offered_without_the_dual_switch(self):
+        write_config(self.root, self.TWO)
+        fragment = route.dual_provider_setup("local")
+        self.assertEqual(
+            (fragment["ROUTE_ALT_PROVIDER"], fragment["ROUTE_ALT_ALIAS"], fragment["ROUTE_ALT_MODEL"], fragment["ROUTE_ALT_KEY"]),
+            ("local", "claude-route-local", "second-model", "local-key"))
+        self.assertEqual(fragment["ROUTE_ALT_URL"], "http://127.0.0.1:4000/v1/messages")
+
+    def test_it_takes_the_slot_before_the_other_provider(self):
+        write_config(self.root, DUAL + BOTH.replace('  model: "local-model"\n', '  model: "local-model"\n  alt_model: "second-model"\n'))
+        self.assertEqual(route.dual_provider_setup("local")["ROUTE_ALT_MODEL"], "second-model")
+
+    def test_the_same_model_twice_is_one_model(self):
+        write_config(self.root, self.TWO.replace("second-model", "first-model"))
+        self.assertIsNone(route.dual_provider_setup("local"))
+
+    def test_the_session_offers_it_in_the_picker_and_keeps_the_setting_from_the_cli(self):
+        write_config(self.root, self.TWO)
+        with mock.patch.dict(os.environ, {"LOCAL_LLM_ALT_MODEL": "second-model"}):
+            env, proxy_env = self.run_session("local")
+        self.assertEqual(env["ANTHROPIC_CUSTOM_MODEL_OPTION"], "claude-route-local")
+        self.assertIn("second-model", env["ANTHROPIC_CUSTOM_MODEL_OPTION_NAME"])
+        self.assertNotIn("LOCAL_LLM_ALT_MODEL", env)
+        self.assertEqual((proxy_env["ROUTE_ALT_PROVIDER"], proxy_env["ROUTE_ALT_MODEL"]), ("local", "second-model"))
+
+
 class DualSessionTests(DualProviderTestCase):
     def test_ordinary_session_carries_the_picker_entry_and_the_proxy_gets_the_alternate(self):
         write_config(self.root, BOTH + DUAL)

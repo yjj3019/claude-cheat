@@ -183,7 +183,7 @@ def provider_config(provider: str, require_model: bool = True) -> dict:
         raise ValueError("Unknown Sonnet provider")
     values = settings("local")
     values = {**values, **{name: os.environ[name] for name in
-              ("LOCAL_LLM_URL", "LOCAL_LLM_MODEL", "LOCAL_LLM_API_KEY", "LOCAL_LLM_ALLOW_REMOTE", "LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL", "LOCAL_LLM_CA_FILE") if name in os.environ}}
+              ("LOCAL_LLM_URL", "LOCAL_LLM_MODEL", "LOCAL_LLM_API_KEY", "LOCAL_LLM_ALLOW_REMOTE", "LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL", "LOCAL_LLM_CA_FILE", "LOCAL_LLM_ALT_MODEL") if name in os.environ}}
     url = values.get("LOCAL_LLM_URL", "http://127.0.0.1:11434/v1/messages")
     remote = values.get("LOCAL_LLM_ALLOW_REMOTE", "false").strip().lower()
     if remote not in {"true", "false"}:
@@ -215,6 +215,11 @@ def provider_config(provider: str, require_model: bool = True) -> dict:
             raise ValueError("Invalid Local CA file; set ca_file to the absolute path of a PEM certificate") from None
     result = {"SONNET_PROVIDER": provider, "LOCAL_LLM_URL": url, "LOCAL_LLM_MODEL": model,
               "LOCAL_LLM_API_KEY": key, "LOCAL_LLM_ALLOW_REMOTE": remote, "LOCAL_LLM_HTTP_URL": http_url, "LOCAL_LLM_MODELS_URL": models_url}
+    alt_model = values.get("LOCAL_LLM_ALT_MODEL", "").strip()
+    if any(ord(char) < 32 for char in alt_model):
+        raise ValueError("Invalid alt_model in openclaude.config.yaml (local: alt_model)")
+    if alt_model:
+        result["LOCAL_LLM_ALT_MODEL"] = alt_model
     return {**result, "LOCAL_LLM_CA_FILE": ca_file} if ca_file else result
 
 
@@ -254,14 +259,33 @@ def configured_provider() -> str:
 DUAL_ALIASES = {"openrouter": "claude-route-openrouter", "local": "claude-route-local"}
 
 
-def dual_provider_setup(provider: str) -> dict | None:
-    """Proxy env that exposes the other configured provider as one extra /model entry, or None.
+def _second_model_named() -> bool:
+    """Whether a second Local model is set at all, before the full Local check is worth running."""
+    if os.environ.get("LOCAL_LLM_ALT_MODEL", "").strip():
+        return True
+    try:
+        return bool(settings("local").get("LOCAL_LLM_ALT_MODEL", "").strip())
+    except (OSError, ValueError):
+        return False
 
-    Opt-in through ``routing: dual_provider``. A missing or broken other provider keeps the
-    session single-provider instead of failing startup: this is a convenience, not a need.
+
+def dual_provider_setup(provider: str) -> dict | None:
+    """Proxy env that exposes one extra /model entry, or None.
+
+    A second Local model (``local: alt_model``) takes the slot; otherwise the other configured
+    provider does, opt-in through ``routing: dual_provider``. A missing or broken alternate keeps
+    the session single-model instead of failing startup: this is a convenience, not a need.
     """
     if provider not in DUAL_ALIASES:
         return None
+    if provider == "local" and _second_model_named():
+        try:
+            config = provider_config("local")
+        except (OSError, ValueError):
+            config = {}
+        second = config.get("LOCAL_LLM_ALT_MODEL")
+        if second and second != config.get("LOCAL_LLM_MODEL"):
+            return _local_alternate(config, second)
     try:
         enabled = (settings("routing").get("ROUTE_DUAL_PROVIDER") or "").strip().lower()
     except (OSError, ValueError):
@@ -281,12 +305,18 @@ def dual_provider_setup(provider: str) -> dict | None:
         if config.get("OPENROUTER_REASONING"):
             fragment["ROUTE_ALT_REASONING"] = config["OPENROUTER_REASONING"]
     else:
-        fragment.update(ROUTE_ALT_URL=config["LOCAL_LLM_URL"], ROUTE_ALT_MODEL=config["LOCAL_LLM_MODEL"],
-                        ROUTE_ALT_KEY=config.get("LOCAL_LLM_API_KEY", ""),
-                        ROUTE_ALT_ALLOW_REMOTE=config["LOCAL_LLM_ALLOW_REMOTE"],
-                        ROUTE_ALT_HTTP_URL=config.get("LOCAL_LLM_HTTP_URL", ""))
-        if config.get("LOCAL_LLM_CA_FILE"):
-            fragment["LOCAL_LLM_CA_FILE"] = config["LOCAL_LLM_CA_FILE"]
+        return _local_alternate(config, config["LOCAL_LLM_MODEL"])
+    return fragment
+
+
+def _local_alternate(config: dict, model: str) -> dict:
+    fragment = {"ROUTE_ALT_PROVIDER": "local", "ROUTE_ALT_ALIAS": DUAL_ALIASES["local"],
+                "ROUTE_ALT_URL": config["LOCAL_LLM_URL"], "ROUTE_ALT_MODEL": model,
+                "ROUTE_ALT_KEY": config.get("LOCAL_LLM_API_KEY", ""),
+                "ROUTE_ALT_ALLOW_REMOTE": config["LOCAL_LLM_ALLOW_REMOTE"],
+                "ROUTE_ALT_HTTP_URL": config.get("LOCAL_LLM_HTTP_URL", "")}
+    if config.get("LOCAL_LLM_CA_FILE"):
+        fragment["LOCAL_LLM_CA_FILE"] = config["LOCAL_LLM_CA_FILE"]
     return fragment
 
 
@@ -1138,7 +1168,7 @@ def _routed_session(provider: str = "openrouter", local_only: bool = False, loca
         env["CLAUDE_CODE_GIT_BASH_PATH"] = os.environ["CLAUDE_CODE_GIT_BASH_PATH"]
     env.pop("LOCAL_ROUTE_COMPAT", None)
     env.pop("OPENROUTER_ROUTE_COMPAT", None)
-    for name in ("LOCAL_LLM_URL", "LOCAL_LLM_MODEL", "LOCAL_LLM_API_KEY", "LOCAL_LLM_ALLOW_REMOTE", "LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL", "LOCAL_LLM_CA_FILE", "SONNET_PROVIDER", "CLI_KIND", "CLI_MODEL", "CLI_BINARY", "CLI_TIMEOUT_S"):
+    for name in ("LOCAL_LLM_URL", "LOCAL_LLM_MODEL", "LOCAL_LLM_API_KEY", "LOCAL_LLM_ALLOW_REMOTE", "LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL", "LOCAL_LLM_CA_FILE", "LOCAL_LLM_ALT_MODEL", "SONNET_PROVIDER", "CLI_KIND", "CLI_MODEL", "CLI_BINARY", "CLI_TIMEOUT_S"):
         env.pop(name, None)
     for name in _CLI_ENV_STRIP:
         env.pop(name, None)
@@ -1160,7 +1190,7 @@ def _routed_session(provider: str = "openrouter", local_only: bool = False, loca
         raise FileNotFoundError("Node.js required for local routing")
     nonce = nonce or secrets.token_urlsafe(32)
     proxy_env = clean_env()
-    for name in ("LOCAL_LLM_URL", "LOCAL_LLM_MODEL", "LOCAL_LLM_API_KEY", "LOCAL_LLM_ALLOW_REMOTE", "LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL", "LOCAL_LLM_CA_FILE", "SONNET_PROVIDER",
+    for name in ("LOCAL_LLM_URL", "LOCAL_LLM_MODEL", "LOCAL_LLM_API_KEY", "LOCAL_LLM_ALLOW_REMOTE", "LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL", "LOCAL_LLM_CA_FILE", "LOCAL_LLM_ALT_MODEL", "SONNET_PROVIDER",
                  "ROUTE_ALT_PROVIDER", "ROUTE_ALT_MODEL", "ROUTE_ALT_URL", "ROUTE_ALT_KEY", "ROUTE_ALT_ALLOW_REMOTE", "ROUTE_ALT_HTTP_URL", "ROUTE_ALT_ALIAS", "ROUTE_ALT_UPSTREAM_PROVIDER"):
         proxy_env.pop(name, None)
     try:
@@ -1397,7 +1427,7 @@ def check_connection(provider: str, config: dict | None = None) -> int:
         raise error("local_node_not_found")
     env = clean_env()
     for name in ("LOCAL_LLM_URL", "LOCAL_LLM_MODEL", "LOCAL_LLM_API_KEY", "LOCAL_LLM_ALLOW_REMOTE",
-                 "LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL", "LOCAL_LLM_CA_FILE", "LOCAL_ROUTE_COMPAT", "LOCAL_ROUTE_ONLY", "SONNET_PROVIDER"):
+                 "LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL", "LOCAL_LLM_CA_FILE", "LOCAL_LLM_ALT_MODEL", "LOCAL_ROUTE_COMPAT", "LOCAL_ROUTE_ONLY", "SONNET_PROVIDER"):
         env.pop(name, None)
     env.update(config)
     node_trust(env)

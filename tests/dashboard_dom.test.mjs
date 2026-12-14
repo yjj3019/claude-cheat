@@ -1206,6 +1206,25 @@ test('CLI model picker passes the selected kind and discards a stale response', 
   assert.equal(page.sandbox.document.getElementById('picker-list').innerHTML, '');
 });
 
+test('each model field\'s list button fills that field, not the first model field', async () => {
+  const page = await settingsPage({ config: { openrouter: READY_OPENROUTER, local: READY_LOCAL } });
+  const main = page.sandbox.document.getElementById('cfg-local-LOCAL_LLM_MODEL');
+  const second = page.sandbox.document.getElementById('cfg-local-LOCAL_LLM_ALT_MODEL');
+  const html = page.nodes.get('settings').innerHTML;
+  for (const name of ['LOCAL_LLM_MODEL', 'LOCAL_LLM_ALT_MODEL'])
+    assert.match(html, new RegExp(`data-picker="local" data-picker-field="${name}"`));
+  page.sandbox.fetch = async () => ({ ok: true, json: async () => ({ ok: true, models: [{ id: 'picked', name: 'picked' }] }) });
+  // The list is only queried once a connection can be: an unsaved one needs its key typed.
+  page.sandbox.document.getElementById('cfg-local-LOCAL_LLM_URL').value = 'http://127.0.0.1:11434/v1/messages';
+  page.sandbox.document.getElementById('cfg-local-LOCAL_LLM_API_KEY').value = 'synthetic';
+  let choose;
+  page.sandbox.document.getElementById('picker-list').addEventListener = (_type, listener) => { choose = listener; };
+  main.value = 'main-model';
+  await page.sandbox.openModelPicker('local', 'LOCAL_LLM_ALT_MODEL');
+  choose({ target: { closest: () => ({ dataset: { id: 'picked' } }) } });
+  assert.deepEqual([main.value, second.value], ['main-model', 'picked']);
+});
+
 test('the Local model picker uses the saved connection without asking for the key again', async () => {
   // As the server sends it: the address is masked like the key, so both inputs stay empty.
   const saved = { ...READY_LOCAL.fields, LOCAL_LLM_URL: { value: '', set: true, preview: 'https://llm…', secret: true },

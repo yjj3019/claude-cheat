@@ -123,7 +123,7 @@ function renderSettings(force) {
       const effectivePlaceholder = field.secret && field.set
         ? `저장됨 (${field.preview}) — 변경할 때만 입력` : placeholder;
       const picker = name.endsWith('_MODEL')
-        ? `<button class="btn btn-sm btn-ghost" type="button" data-picker="${provider}">목록</button>` : '';
+        ? `<button class="btn btn-sm btn-ghost" type="button" data-picker="${provider}" data-picker-field="${name}">목록</button>` : '';
       const reveal = field.secret && type === 'password'
         ? `<button class="btn btn-sm btn-ghost" type="button" data-reveal="${id}">보기</button>` : '';
       const cleared = CLEAR.has(`${provider}:${name}`);
@@ -257,7 +257,7 @@ function wireSettings() {
     });
   });
   document.querySelectorAll('#settings [data-picker]').forEach(button => {
-    button.addEventListener('click', () => openModelPicker(button.dataset.picker));
+    button.addEventListener('click', () => openModelPicker(button.dataset.picker, button.dataset.pickerField));
   });
   document.querySelectorAll('#settings select.input').forEach(select => {
     select.addEventListener('change', () => select.dispatchEvent(new Event('input', {bubbles: true})));
@@ -471,11 +471,12 @@ function cliCatalogError(code) {
     cache_unavailable:'Codex \ubaa8\ub378 \uce90\uc2dc\uac00 \uc5c6\uc2b5\ub2c8\ub2e4.', cache_invalid:'Codex \uce90\uc2dc \ud615\uc2dd\uc774 \uc62c\ubc14\ub974\uc9c0 \uc54a\uc2b5\ub2c8\ub2e4.',
     empty_catalog:'\ud45c\uc2dc\ud560 \ubaa8\ub378\uc774 \uc5c6\uc2b5\ub2c8\ub2e4.', invalid_cli_kind:'CLI \uc885\ub958\ub97c \uba3c\uc800 \uc120\ud0dd\ud558\uc138\uc694.'})[code] || '\ubaa9\ub85d\uc744 \uac00\uc838\uc624\uc9c0 \ubabb\ud588\uc2b5\ub2c8\ub2e4.';
 }
-async function openModelPicker(provider) {
+async function openModelPicker(provider, fieldName) {
   const spec = PROVIDERS[provider];
   const cliKind = provider === 'cli' ? document.getElementById('cfg-cli-CLI_KIND')?.value : null;
   const sequence = ++pickerSequence;
-  const modelField = spec.fields.find(([name]) => name.endsWith('_MODEL'))?.[0];
+  // The pressed button names its own field: a provider can have more than one model.
+  const modelField = fieldName || spec.fields.find(([name]) => name.endsWith('_MODEL'))?.[0];
   const target = modelField ? document.getElementById(`cfg-${provider}-${modelField}`) : null;
   const modal = document.createElement('div');
   modal.className = 'modal-backdrop';

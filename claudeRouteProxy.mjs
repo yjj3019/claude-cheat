@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { isDeepStrictEqual } from 'node:util';
+import { chatFetch } from './claudeChatAdapter.mjs';
 import http from 'node:http';
 import http2 from 'node:http2';
 import { once } from 'node:events';
@@ -1716,6 +1717,9 @@ export async function diagnoseLocal({ localUrl, localModel, localKey, localHttpU
 const TLS_TRUST_ERRORS = new Set(['UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'DEPTH_ZERO_SELF_SIGNED_CERT',
   'SELF_SIGNED_CERT_IN_CHAIN', 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'UNABLE_TO_GET_ISSUER_CERT']);
 
+// Observed reasoning models need 70-120 tokens for a one-word answer; this leaves real room.
+const LOCAL_RETRY_OUTPUT_TOKENS = 2048;
+
 async function diagnoseEndpoint({ url, model, key, fetchImpl, timeoutMs, openrouter = false, openrouterUpstreamProvider = '' }) {
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > 60000) throw new Error('Invalid diagnostic timeout');
   const headers = { 'content-type': 'application/json', 'anthropic-version': '2023-06-01' };
@@ -1725,9 +1729,14 @@ async function diagnoseEndpoint({ url, model, key, fetchImpl, timeoutMs, openrou
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   let received = false;
   try {
-    const response = await abortable(fetchImpl(url, { method: 'POST', headers, redirect: 'error', signal,
+    const options = { method: 'POST', headers, redirect: 'error', signal,
       body: JSON.stringify({ model, max_tokens: 512, stream: false, ...(openrouter ? { provider: openrouterProvider(openrouterUpstreamProvider) } : {}),
-        messages: [{ role: 'user', content: 'Reply with exactly LOCAL_DIAGNOSTIC_OK. Do not use tools.' }] }) }), signal);
+        messages: [{ role: 'user', content: 'Reply with exactly LOCAL_DIAGNOSTIC_OK. Do not use tools.' }] }) };
+    let response = await abortable(fetchImpl(url, options), signal);
+    if (response.status === 404 && !openrouter) {
+      await response.body?.cancel();
+      response = await abortable(chatFetch(fetchImpl, url, options), signal);
+    }
     received = true;
     if (!response.ok) {
       await response.body?.cancel();
@@ -1907,7 +1916,9 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
   let altExternalUrl = null, altUpstreamProvider = '';
   if (altProvider !== null) {
     if (localOnly || localCompat || openrouterCompat) throw new Error('Alternate provider requires an ordinary session');
-    if (!['openrouter', 'local'].includes(altProvider) || altProvider === provider) throw new Error('Invalid alternate provider');
+    // A second Local model shares the primary's provider name; anything else must differ.
+    if (!['openrouter', 'local'].includes(altProvider) || (altProvider === provider && (provider !== 'local' || altModel === localModel)))
+      throw new Error('Invalid alternate provider');
     if (typeof altAlias !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(altAlias)) throw new Error('Invalid alternate model alias');
     if (altAlias === openrouterModel || altAlias === localModel || isPro(altAlias) || isSonnet(altAlias))
       throw new Error('Alternate model alias collides with a routed model');
@@ -1996,7 +2007,11 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
   };
   // Breaker state is per provider: one failing provider must not make the other look down.
   const newCircuit = () => ({ openUntil: 0, probing: false, generation: 0, lastFailure: 'upstream_error' });
-  const circuits = { openrouter: newCircuit(), local: newCircuit(), cli: newCircuit() };
+  const circuits = { openrouter: newCircuit(), local: newCircuit(), localAlt: newCircuit(), cli: newCircuit() };
+  // Local models the server answers only on chat/completions, learned from a 404 on Messages.
+  const chatOnlyModels = new Set();
+  // Local models seen to spend a tiny output budget without answering: later ones start larger.
+  const reasoningModels = new Set();
   const primaryCircuit = circuits[provider];
   let cliReportedModel = null, cliUsageMeasured = false;
   // Proxy-side in-flight requests, not the CLI process count. The bridge rejects
@@ -2854,7 +2869,7 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
               ? ` CLI diagnostic: ${cliBackendError}.` : '';
             // A gateway can list a model and serve chat/completions for it yet answer 404 here.
             if (selectedProvider === 'local' && reason === 'fallback' && failureStatus === 404) {
-              description = 'Local server returned HTTP 404 for /v1/messages. Check the URL and that this model supports the Anthropic Messages API; working /v1/chat/completions is not enough.';
+              description = 'Local server returned HTTP 404 for /v1/messages, and /v1/chat/completions did not serve it either. Check the URL and the model name.';
             }
             message = `[${code}] ${description}${cliDiagnostic}${retryHint} Plan fallback disabled.`;
             // Claude Code recognises Anthropic's own overflow wording and reacts to it; the
@@ -3075,6 +3090,8 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
         forceJson = false;
         localStreaming = true;
       }
+      let useChat = target.name === 'local' && !countTokens && chatOnlyModels.has(target.model);
+      if (useChat) { forceJson = true; localStreaming = false; }
       const streamsLive = () => localStreaming && !forceJson;
       usageProvider = target.name;
       if (!countTokens) {
@@ -3087,7 +3104,8 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
         }
       }
       usageRequestedModel = target.name === 'cli' ? cliRequestedModel : target.model;
-      circuitState = circuits[target.name];
+      // One broken Local model must not fence the other one.
+      circuitState = circuits[altRequested && altProvider === provider ? 'localAlt' : target.name];
       // Native-only requests never consume Local capacity. Queued turns recheck the breaker
       // after admission, then claim the single recovery probe without an intervening await.
       if (circuitState.openUntil && (now() < circuitState.openUntil || circuitState.probing)) return await sendPro('circuit_open');
@@ -3142,6 +3160,8 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
           externalBody.messages = withoutNativeThinking(externalBody.messages);
         }
         delete externalBody.metadata; // client account/session identifiers stay off third-party providers
+        if (target.name === 'local' && !countTokens && reasoningModels.has(target.model) &&
+            externalBody.max_tokens < LOCAL_RETRY_OUTPUT_TOKENS) externalBody.max_tokens = LOCAL_RETRY_OUTPUT_TOKENS;
         if (forceJson) {
           externalBody.stream = false;
         }
@@ -3209,13 +3229,15 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
         // Permanent 4xx will not change on retry; request-level ones must not open the provider-wide circuit.
         let correctedToolRequest = false, correctedTextCall = false;
         let requestRejected = false, outputBudgetExhausted = false, retryBudgetLeft = retryBudgetMs;
-        let consecutiveLocalOutputLimits = 0;
+        // ``adapting``: the next attempt changes how to ask, so it is not a retry of a failure.
+        let consecutiveLocalOutputLimits = 0, enlargedBudget = false, adapting = false;
         for (let attempt = 0; attempt < attempts; attempt++) {
           checkBudget();
           failureStatus = null; retryAfterHintMs = null;
           metrics.attempts += 1;
           if (attempt === 0) metrics.externalAttempts += 1;
-          if (attempt > 0) metrics.retries += 1;
+          if (attempt > 0 && !adapting) metrics.retries += 1;
+          adapting = false;
           client.signal.throwIfAborted();
           const controller = new AbortController();
           const cancel = () => {
@@ -3270,8 +3292,9 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
               }
               beginCall(target.name);
               attemptCounts.external += 1;
-              const response = await fetchImpl(target.url, { method: 'POST', headers,
-                body: externalPayload, redirect: 'error', signal: controller.signal });
+              const options = { method: 'POST', headers, body: externalPayload, redirect: 'error', signal: controller.signal };
+              const response = useChat ? await chatFetch(fetchImpl, target.url, options) : await fetchImpl(target.url, options);
+              if (useChat && response.ok) chatOnlyModels.add(target.model);
               if (controller.signal.aborted) {
                 response.body?.cancel().catch(() => {});
                 controller.signal.throwIfAborted();
@@ -3607,8 +3630,33 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
             controller.abort('attempt_failed');
             // This attempt is discarded, so its first byte is not the response's.
             firstByteMs = null;
+            // A gateway can serve a model on chat/completions while Messages answers 404.
+            if (target.name === 'local' && status === 404 && !useChat && !countTokens) {
+              useChat = adapting = true;
+              forceJson = true;
+              externalBody.stream = false;
+              externalPayload = JSON.stringify(externalBody);
+              attempts = Math.max(attempts, attempt + 2);
+              logEvent({ event: 'local_chat_fallback', provider: 'local' });
+              continue;
+            }
+            // A reasoning model can spend a tiny budget before its first word; the same
+            // request would fail the same way, so ask once more with room to answer.
+            if (consecutiveLocalOutputLimits > 0 && !enlargedBudget && !countTokens &&
+                externalBody.max_tokens < LOCAL_RETRY_OUTPUT_TOKENS) {
+              enlargedBudget = adapting = true;
+              reasoningModels.add(target.model);
+              consecutiveLocalOutputLimits = 0;
+              externalBody.max_tokens = LOCAL_RETRY_OUTPUT_TOKENS;
+              externalPayload = JSON.stringify(externalBody);
+              attempts = Math.max(attempts, attempt + 2);
+              logEvent({ event: 'local_output_budget_retry', provider: 'local', max_tokens: LOCAL_RETRY_OUTPUT_TOKENS });
+              continue;
+            }
             // 404 is request-level too: a renamed model must not open the provider circuit.
             if (error?.message === 'Invalid tool selection' || contextOverflow || [400, 404, 413, 422].includes(status) || error?.message === 'Thinking response in ordinary mode') requestRejected = true;
+            // The enlarged budget was the one extra chance.
+            if (enlargedBudget && outputBudgetExhausted) break;
             // A second empty generation at the same caller-supplied limit is enough.
             if (consecutiveLocalOutputLimits >= 2 || requestRejected || [401, 402, 403, 404, 405, 415].includes(status)) break;
             // Sending the same whole generation again only repeats the wait and loads the server twice.

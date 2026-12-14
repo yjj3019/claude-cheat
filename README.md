@@ -447,6 +447,20 @@ Both OpenRouter and Local settings are configured. Choose one explicitly:
 
 설정 화면의 **설정할 서비스** 선택 상자에는 서비스별 설정 여부가 표시됩니다. **기본 실행 서비스** 영역에는 저장된 기본값과 현재 세션의 서비스가 표시됩니다(`/api/status`·`/api/snapshot`의 `providers`, `active_session`). `-Takeover`는 `-Provider`를 생략하면 저장된 기본값 대신 인수인계 대상 세션의 서비스를 그대로 따릅니다.
 
+### 같은 Local 서버의 모델 두 개 쓰기
+
+`local: alt_model`(대시보드의 "보조 모델 ID")에 두 번째 모델 ID를 넣으면, 일반 Local 세션의 `/model` 목록에 `Local (<모델 ID>)` 항목(`claude-route-local`)이 추가됩니다. 주소와 키는 기본 모델과 같고, `routing: dual_provider`는 필요 없습니다. 이 항목은 하나뿐이므로 보조 모델을 지정하면 OpenRouter 항목 대신 표시됩니다. 새 세션부터 적용됩니다.
+
+```yaml
+local:
+  model: "<기본 모델 ID>"
+  alt_model: "<두 번째 모델 ID>"
+```
+
+서버가 어떤 모델을 `/v1/messages`에서 404로 거절하면, 프록시는 같은 서버의 `/v1/chat/completions`로 형식을 바꿔 보내고 그 모델을 기억합니다. 이 경로는 응답을 끝까지 받은 뒤 검증해 전달하며(300초 대기), 모델의 추론 내용은 전달하지 않습니다. 텍스트·도구 호출·이미지를 옮기고, 텍스트가 아닌 `document` 블록은 오류를 반환합니다. 시작 점검도 같은 방식으로 통과합니다.
+
+추론 모델은 작은 출력 한도를 답하기 전에 다 쓸 수 있습니다. 2,048토큰보다 작은 한도를 모두 쓰고 빈 응답이 오면, Local 요청을 2,048토큰으로 올려 한 번 더 보냅니다.
+
 ### 한 세션에서 두 서비스 함께 쓰기 (옵트인)
 
 `openclaude.config.yaml`에 `routing: dual_provider: true`를 넣고 **두 서비스가 모두 설정돼 있으면**, 일반 세션이 Claude Code의 `/model` 목록에 다른 쪽 서비스를 항목 하나로 더 보여 줍니다(모델 id `claude-route-local` 또는 `claude-route-openrouter`, 예: `Local (qwen3-coder:latest)`).

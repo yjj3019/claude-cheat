@@ -68,6 +68,7 @@ const PROVIDERS = {
     ['LOCAL_LLM_ALLOW_REMOTE','원격 HTTPS 허용','switch','','루프백이 아닌 HTTPS 서버를 허용합니다','선택'],
     ['LOCAL_LLM_HTTP_URL','내부 HTTP 예외','text','http://host/v1/messages','사내 서버용 예외 주소 (선택). 저장된 주소는 일부만 표시됩니다','선택'],
     ['LOCAL_LLM_MODELS_URL','모델 목록 URL','text','기본: /v1/models','모델 확인에 사용할 같은 출처 주소 (선택). 저장된 주소는 일부만 표시됩니다','선택'],
+    ['LOCAL_LLM_ALT_MODEL','보조 모델 ID','text','비워 두면 모델 하나만 사용','같은 서버·키의 두 번째 모델. 일반 Local 세션의 /model 목록에 추가됩니다. 새 세션부터 적용 (선택)','선택'],
     ['LOCAL_LLM_CONTEXT_WINDOW','컨텍스트 창(토큰)','text','비워 두면 기본값','서버가 실제로 올린 컨텍스트 크기. 80000 이상일 때만 Claude Code가 더 일찍 압축합니다 (Local 전용·호환 세션, 선택)','선택'],
     ['LOCAL_LLM_CA_FILE','사설 CA 인증서(PEM)','text','비워 두면 기본 신뢰 목록','https 서버가 사설 CA나 자체 서명 인증서를 쓸 때 그 PEM 파일의 절대 경로. 검증은 유지하고 신뢰 목록에 더합니다 (선택)','선택']]},
   cli: {title:'CLI 모델 백엔드', file:'openclaude.config.yaml › cli', fields:[

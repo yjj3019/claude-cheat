@@ -106,11 +106,11 @@ CONFIG_FILES = {
               "secret": {"LOCAL_LLM_API_KEY", "LOCAL_LLM_URL", "LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL"},
               # An empty masked value means "keep"; these optional ones can be cleared explicitly.
               "clearable": {"LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL", "LOCAL_LLM_CONTEXT_WINDOW",
-                            "LOCAL_LLM_CA_FILE"},
+                            "LOCAL_LLM_CA_FILE", "LOCAL_LLM_ALT_MODEL"},
               "required": ("LOCAL_LLM_URL", "LOCAL_LLM_MODEL"),
               "fields": ("LOCAL_LLM_URL", "LOCAL_LLM_API_KEY", "LOCAL_LLM_MODEL",
                          "LOCAL_LLM_ALLOW_REMOTE", "LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL",
-                         "LOCAL_LLM_CONTEXT_WINDOW", "LOCAL_LLM_CA_FILE")},
+                         "LOCAL_LLM_CONTEXT_WINDOW", "LOCAL_LLM_CA_FILE", "LOCAL_LLM_ALT_MODEL")},
     # Model backends called by the unchanged Claude Code host.
     "cli": {"path": routeConfig.CONFIG_PATH, "secret": set(),
             "required": ("CLI_KIND",),

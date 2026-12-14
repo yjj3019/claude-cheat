@@ -45,6 +45,8 @@ local:
   # by Local-only and compatibility sessions. Claude Code ignored values of 70000 and below in measurement (2.1.341); leave
   # it empty for smaller windows and rely on the overflow translation instead.
   context_window: ""
+  # Optional second model on the same server and key; ordinary Local sessions list it in /model.
+  alt_model: ""
   # Optional: for an https server signed by a private CA, or using a self-signed certificate,
   # the absolute path of that PEM file. Write it with forward slashes or in single quotes: a
   # backslash inside double quotes is rejected. It is added to the trusted

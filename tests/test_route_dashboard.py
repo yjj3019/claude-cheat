@@ -5539,6 +5539,20 @@ class AttentionOccurrenceTests(unittest.TestCase):
         self.assertEqual(again["age_seconds"], 120)
 
 
+class SecondLocalModelConfigTests(unittest.TestCase):
+    def test_the_second_local_model_is_saved_and_cleared(self):
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "openclaude.config.yaml"
+        spec = {**dash.CONFIG_FILES["local"], "path": path}
+        self.enterContext(mock.patch.dict(dash.CONFIG_FILES, {"local": spec}))
+        path.write_text('local:\n  url: "http://127.0.0.1:11434/v1/messages"\n  model: "first"\n', encoding="utf-8")
+        dash.save_config("local", {"LOCAL_LLM_ALT_MODEL": "second"})
+        self.assertEqual(dash.read_settings("local")["LOCAL_LLM_ALT_MODEL"], "second")
+        self.assertEqual(dash.config_snapshot()["local"]["fields"]["LOCAL_LLM_ALT_MODEL"]["value"], "second")
+        dash.save_config("local", {}, clear=["LOCAL_LLM_ALT_MODEL"])
+        self.assertEqual(dash.read_settings("local").get("LOCAL_LLM_ALT_MODEL", ""), "")
+        self.assertEqual(dash.read_settings("local")["LOCAL_LLM_MODEL"], "first")
+
+
 class VersionCacheTests(unittest.TestCase):
     def test_expired_version_cache_refreshes_in_background(self):
         # Exercise the real cache and worker, with controlled Git completion rather
