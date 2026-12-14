@@ -124,7 +124,7 @@ class ManifestValidationTest(unittest.TestCase):
 class ManifestFileTest(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
-        self.path = Path(self.directory.name) / "openclaude.mcp.json"
+        self.path = Path(self.directory.name) / "routeyard.mcp.json"
 
     def tearDown(self):
         self.directory.cleanup()
@@ -254,7 +254,7 @@ class SessionConfigTest(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
-        self.path = Path(self.directory.name) / "openclaude.mcp.json"
+        self.path = Path(self.directory.name) / "routeyard.mcp.json"
 
     def store(self, *, apply_to_sessions=True, servers=None):
         mcp.save_document({"apply_to_sessions": apply_to_sessions,

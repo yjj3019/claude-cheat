@@ -3,7 +3,7 @@
 
 The registry owns validation and the protocol; this surface owns what a browser can do
 with them. The tests here run the dispatcher against a temporary manifest, so a local
-``openclaude.mcp.json`` never affects the suite.
+``routeyard.mcp.json`` never affects the suite.
 """
 import json
 import sys
@@ -28,7 +28,7 @@ class ConnectorActionTest(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
-        self.path = Path(self.directory.name) / "openclaude.mcp.json"
+        self.path = Path(self.directory.name) / "routeyard.mcp.json"
 
     def action(self, payload):
         return dash.mcp_action(payload, path=self.path)
@@ -41,8 +41,8 @@ class ConnectorActionTest(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(result["servers"], [])
         self.assertFalse(result["apply_to_sessions"])
-        self.assertEqual(result["manifest"], "openclaude.mcp.json")
-        self.assertEqual(result["example"], "openclaude.mcp.example.json")
+        self.assertEqual(result["manifest"], "routeyard.mcp.json")
+        self.assertEqual(result["example"], "routeyard.mcp.example.json")
 
     def test_the_session_opt_in_is_persisted_and_needs_a_boolean(self):
         self.add_fixture()
@@ -197,7 +197,7 @@ class ConnectorPageTest(unittest.TestCase):
 
     def test_the_page_is_served_and_the_api_needs_the_token(self):
         with tempfile.TemporaryDirectory() as directory:
-            manifest = Path(directory) / "openclaude.mcp.json"
+            manifest = Path(directory) / "routeyard.mcp.json"
             base = self.serve()
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
             page = opener.open(base + "/connectors", timeout=10).read().decode("utf-8")

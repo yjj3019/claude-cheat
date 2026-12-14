@@ -113,7 +113,7 @@ function renderSkills(data) {
   skillStatus('skills-status', entries.length
     ? `${entries.length}개 · 사용 가능 ${usable}개${broken ? ` · 형식 오류 ${broken}개` : ''}`
       + `${flagged ? ` · 세션 제외 ${flagged}개` : ''}${PINNED.size ? ` · 고정 ${PINNED.size}개` : ''}`
-    : '스킬을 찾지 못했습니다. 프로젝트의 .openclaude/skills/<이름>/SKILL.md에 추가하세요.',
+    : '스킬을 찾지 못했습니다. 프로젝트의 .routeyard/skills/<이름>/SKILL.md에 추가하세요.',
     broken > 0 || flagged > 0);
   const list = document.getElementById('skills-list');
   if (list) list.innerHTML = entries.map(skillCard).join('');

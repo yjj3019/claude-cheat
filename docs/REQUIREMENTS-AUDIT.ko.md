@@ -1,11 +1,11 @@
-# Claude-Cheat 요구사항 점검
+# RouteYard 요구사항 점검
 
 기준: 2026-10-28. CLI의 의미는 사용자가 확정한 **Claude Code 유지 + CLI를 모델 백엔드로 호출**입니다. 테스트 통과와 실제 사용자 환경의 연결 성공을 구분합니다.
 
 | 요구사항 | 반영 내용 | 검증·제한 |
 | --- | --- | --- |
 | 저장소 최신 여부 | origin fetch 후 HEAD와 origin/main 대조 | 점검 시 양쪽 `3190db9`, ahead/behind 0/0. 작업 중 변경은 별도입니다. |
-| 프로젝트 명칭 | Claude-Cheat와 제공자 이름 구분 | OpenRouter는 제공자 중 하나입니다. |
+| 프로젝트 명칭 | RouteYard와 제공자 이름 구분 | OpenRouter는 제공자 중 하나입니다. |
 | 브라우저 연결 중단 | 헤더·본문 쓰기의 연결 종료 예외 처리 | 중단된 연결에 500 응답을 재전송하지 않습니다. |
 | 기본값 저장 | OpenRouter·Local·CLI 3종 선택·저장 | 새 세션은 저장값 사용, 실행 중 세션은 유지합니다. |
 | CLI 하위 종류 | Claude Code·Codex·Grok 선택 | 검증된 버전만 실행합니다. Grok 격리는 미검증입니다. |

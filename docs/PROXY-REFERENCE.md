@@ -66,7 +66,7 @@ The CLI or HUD can still display Sonnet/Plan for a replacement response. That la
 The dashboard and settings share consistent colors, cards and controls with improved secondary-text contrast. On wide screens the dashboard places key metrics alongside the request flow, with four trend panels below. Runtime diagnostics and activity records expand on demand; refreshes preserve disclosure state and summary keyboard focus. Narrow screens stack the panels. The layout uses existing observed data and polling intervals, with no extra inference or polling.
 
 ```powershell
-.\OpenClaudeDashboard.ps1
+.\RouteYardDashboard.ps1
 ```
 
 A **loopback dashboard** bound to `127.0.0.1`. `GET` state reads are read-only; only authenticated `POST` actions (settings save, connection tests, black-box recording) mutate state. The write token is never embedded in the page: it is handed out only through the `write_url` printed at startup (`http://127.0.0.1:8787/#token=…`), read from the fragment, stripped from the address bar, and then kept in that tab's `sessionStorage` so refreshes and in-page navigation keep working (closing the tab drops it). The token is also kept in `.dashboard.token` (a same-user file, Git-ignored) so a dashboard restart does **not** invalidate tabs that are already open; delete that file or set `DASHBOARD_TOKEN` to rotate it. A page opened without the token stays read-only and shows a banner. The port is **fixed at 8787**; an older dashboard instance is stopped automatically so the same port is reused. If another program holds that port the server fails with a message instead of silently moving; pass `--allow-port-fallback` to pick a free port instead.
@@ -77,7 +77,7 @@ The refresh interval follows the situation: two seconds while routing is active,
 
 **Recent request trends** use up to 60 minutes of in-memory, per-minute completion observations: counts, average response time, failure rate and reported output throughput. Missing intervals remain disconnected. Failure rate excludes cancellations; average latency includes them. The history starts with the new proxy and resets on restart.
 
-The **request flow** shows Claude Code → Claude-Cheat proxy → the selected model service or Plan, using an SVG path and a central processing bar. In-flight requests remain visible as a count and status; a new request or an observed batch briefly activates the bar. Local slot occupancy includes retry waits. Particle density follows reported input/output token increments from completed external responses, capped at 24 per direction. The view adds no inference calls or polling.
+The **request flow** shows Claude Code → RouteYard proxy → the selected model service or Plan, using an SVG path and a central processing bar. In-flight requests remain visible as a count and status; a new request or an observed batch briefly activates the bar. Local slot occupancy includes retry waits. Particle density follows reported input/output token increments from completed external responses, capped at 24 per direction. The view adds no inference calls or polling.
 
 The flow card separately shows externally routed successful responses observed between refreshes and cumulative proxy failures. A brief warm highlight indicates at least 10,000 reported input or output tokens in one refresh interval; it is not a temperature or overheating measurement. Partial coverage and unreported values are labeled; this is not a trace of individual request timing.
 
@@ -100,7 +100,7 @@ The **insights** card ranks *what changed, why, and what to do next* instead of 
 
 | Insight | Trigger | Suggested action |
 | --- | --- | --- |
-| Launcher code is older than the source | proxy start stamp < source mtime | `.\OpenClaude.ps1` (copy button) |
+| Launcher code is older than the source | proxy start stamp < source mtime | `.\RouteYard.ps1` (copy button) |
 | External circuit open | a circuit opened inside the window | check network, key and model id |
 | Plan surge / Plan share rising | Plan ≥50% / ≥20% of the last 10 minutes | explain the top reason code and its fix |
 | External request rejected | repeated 400/413/422 | update the launcher |
@@ -116,7 +116,7 @@ The **insights** card ranks *what changed, why, and what to do next* instead of 
 | --- | --- | --- |
 | Default service unconfigured | the routing default points at a service whose required values are missing, or routing cannot be read | critical banner + `⛔` tab title + settings/restart hint |
 | Service choice required | two or more services are configured while the default is `auto` | banner + `⚠` tab title |
-| Session or CLI settings differ | the running session's provider, or its CLI kind/model, differs from the saved values | banner + copyable `.\OpenClaude.ps1` |
+| Session or CLI settings differ | the running session's provider, or its CLI kind/model, differs from the saved values | banner + copyable `.\RouteYard.ps1` |
 | Plan-only features keep routing to Plan | an external service is configured, but this session has 0 external attempts and every decision is `native_feature` Plan | inspect the native-feature reason; `-OpenRouterCompat` also blocks native Plan exceptions |
 | Connection dropped | `/api/snapshot` fails | exponential backoff (1, 2, 4, 8, 16s) and a recovery toast |
 | Tab title badge | any warning/critical item exists | `⛔ n · …` or `⚠ n · …` |
@@ -163,7 +163,7 @@ The diagnostics API aggregates timeout kinds and observed response stages in `me
 
 The aggregation cache (`.usage-cache.json`) carries the turn-ownership ledger and is about **0.5MB** for a real 7-day window (5.4MB for a synthetic 2,000-file/100k-turn fixture; above 200k claims the oldest files' claims are evicted whole). A cache version change forces one full rescan.
 
-The page shows no key, prompt or request body. It writes only `openclaude.config.yaml` beside the launcher, and only when a save is requested. It is a separate process, so it can run beside the routing session.
+The page shows no key, prompt or request body. It writes only `routeyard.config.yaml` beside the launcher, and only when a save is requested. It is a separate process, so it can run beside the routing session.
 
 ### Editing settings and testing connections
 
@@ -173,7 +173,7 @@ Settings live on a **separate page** (`http://127.0.0.1:8787/settings`) reached 
 
 | Behaviour | Detail |
 | --- | --- |
-| Save | Only the managed keys change; other comments, sections, line endings (CRLF) and a byte-order mark stay, and the previous file is kept **byte-for-byte** as `openclaude.config.yaml.bak`. When a service has no section yet and its deprecated `.env` still holds values, the new section is seeded with them so a stored credential is not silently shadowed. Concurrent saves are serialised by a lock file; an unreadable file (encoding or syntax error) is never overwritten and reports a code and line number |
+| Save | Only the managed keys change; other comments, sections, line endings (CRLF) and a byte-order mark stay, and the previous file is kept **byte-for-byte** as `routeyard.config.yaml.bak`. When a service has no section yet and its deprecated `.env` still holds values, the new section is seeded with them so a stored credential is not silently shadowed. Concurrent saves are serialised by a lock file; an unreadable file (encoding or syntax error) is never overwritten and reports a code and line number |
 | Secrets | Never sent back to the browser (`sk-or-…cd0` style). Leaving the field empty keeps the stored value; only a new value replaces it |
 | Server addresses | The Messages, HTTP-exception and model-list URLs are masked like keys (`http://12•••••.1:11434/v1/messages`: only the first and last two host characters, `user:pass@` and queries hidden; a non-standard custom path becomes `/•••`). The original is never sent to the browser; empty keeps it |
 | Clear | Optional addresses (HTTP exception, model list) are erased with the **Clear** button (the `clear` list of `POST /api/config`). Required fields and keys cannot be cleared |
@@ -197,7 +197,7 @@ The picker lists an exact model ID only once per service, trimming surrounding w
 
 ### Original Sonnet and black box
 
-Select **Original Claude Sonnet** as the default service or run `OpenClaude.ps1 -Provider Sonnet` to launch Claude Code with `--model sonnet` directly, without a proxy. Existing sessions are not stopped. Conflicting provider credentials, route or model settings cause a safe stop with guidance; values are not printed or changed. Managed policy and the model actually answering are not verified merely by requesting Sonnet.
+Select **Original Claude Sonnet** as the default service or run `RouteYard.ps1 -Provider Sonnet` to launch Claude Code with `--model sonnet` directly, without a proxy. Existing sessions are not stopped. Conflicting provider credentials, route or model settings cause a safe stop with guidance; values are not printed or changed. Managed policy and the model actually answering are not verified merely by requesting Sonnet.
 
 On supported Claude Code versions, direct Sonnet requests Opus Advisor by default; an explicitly selected or disabled advisor takes precedence. Account, model or organization policy may reject the launch or prevent activation. Advisor reads the full conversation and tool results and consumes additional usage. Direct sessions do not go through the proxy, so advisor calls and tokens are not observable there; an independent advisor for Local, OpenRouter or CLI replacements is not yet implemented. [Advisor requirements](https://code.claude.com/docs/en/advisor)
 
@@ -219,7 +219,7 @@ The OpenRouter and Local settings provide separate actions to delete the stored 
 
 Deletion is irreversible and a failure across multiple files may leave some values behind. Running sessions can retain loaded credentials until stopped. Environment variables, external copies and backups, arbitrary comments outside managed fields, and provider-issued keys are not removed or revoked; revoke a key at its provider when necessary.
 
-Choose the CLI kind in its settings, save those settings, and then select **CLI** as the default execution service. Run `OpenClaude.ps1` for a new session; a one-off override is `-Provider CLI`. Claude Code remains the front end and executes SSH/MCP tools, skills, plugins, hooks and permissions. The backend returns validated JSON text or tool-call proposals; it cannot execute its own tools.
+Choose the CLI kind in its settings, save those settings, and then select **CLI** as the default execution service. Run `RouteYard.ps1` for a new session; a one-off override is `-Provider CLI`. Claude Code remains the front end and executes SSH/MCP tools, skills, plugins, hooks and permissions. The backend returns validated JSON text or tool-call proposals; it cannot execute its own tools.
 
 The CLI card's **CLI 자동 검색** (auto-detect) button re-runs `GET /api/cli` and fills **CLI kind** and, when empty, **executable path** with the selected (or first detected) supported backend. Detection only checks the supported backends (Claude Code, Codex, Grok) in PATH and their standard install locations — it does not search PATH for arbitrary commands or add new backends. Filled values are not saved automatically; press **save**.
 
@@ -278,18 +278,18 @@ The report includes `state`, `provider`, `reason`, `detail`, **`model`**, `last_
 
 The dashboard header and the launcher's first line name the running build. The product version comes from `VERSION` (for example `1.0.0`) and the revision from git, so you see **`v1.0.0 (4148f2f)`**; uncommitted changes add a `*`.
 
-An interactive `OpenClaude` launch checks the current `origin` tracking branch once. It applies a fast-forward only when the worktree is clean, no routed session is active, and the remote has a higher stable three-part `VERSION`. Local changes, untracked files, conflicts, in-progress Git operations, and incomparable versions cause the update to be skipped. A network failure keeps the current version; an incomplete update stops the launch for inspection.
+An interactive `RouteYard` launch checks the current `origin` tracking branch once. It applies a fast-forward only when the worktree is clean, no routed session is active, and the remote has a higher stable three-part `VERSION`. Local changes, untracked files, conflicts, in-progress Git operations, and incomparable versions cause the update to be skipped. A network failure keeps the current version; an incomplete update stops the launch for inspection.
 
 An interactive launch also starts the dashboard in the background or reuses its verified instance, then opens the monitoring page. An unverified port occupant is left alone. Help, version, setup, diagnostics, takeover, and print commands do not start the dashboard automatically.
 
-If an interrupted update leaves `.openclaude-update-incomplete`, automatic restarts and ordinary launches stop. Inspect and recover the checkout before removing that marker and starting again.
+If an interrupted update leaves `.routeyard-update-incomplete` (or `.openclaude-update-incomplete` from an earlier version), automatic restarts and ordinary launches stop. Inspect and recover the checkout before removing that marker and starting again.
 
 ```powershell
 python routeDashboard.py --version           # summary plus a live remote check
 python routeDashboard.py --version --json    # full JSON document
 python routeDashboard.py --version --offline # skip the network
 python openrouterAdvisor.py --version        # same check from the launcher
-.\OpenClaude.ps1 -Version                    # identical
+.\RouteYard.ps1 -Version                    # identical
 ```
 
 An explicit `--version` check reports `current`, `behind`, `ahead`, `diverged`, `different`, `unknown`, or `disabled`. This explicit check is read-only.
@@ -358,7 +358,7 @@ The UI tests execute the JavaScript embedded in the actual Python-generated page
 By default the proxy validates the **whole** reply before sending it, so a streamed answer appears only when generation finishes. Provider failures return an error without Plan fallback.
 
 ```powershell
-.\OpenClaude.ps1 -Stream        # forward frames as they validate (lower TTFB)
+.\RouteYard.ps1 -Stream        # forward frames as they validate (lower TTFB)
 ```
 
 | Mode | First token (TTFB) | Behaviour on failure |
@@ -366,4 +366,4 @@ By default the proxy validates the **whole** reply before sending it, so a strea
 | Default (buffered) | when the reply completes (measured 782ms / 782ms) | retries, then the selected provider's error |
 | `-Stream` (opt-in) | first valid content (measured **339ms** / 772ms total) | before the first token: same provider policy; **after** it: the stream ends with an error |
 
-Forwarding starts only after the first valid content; empty replies, thinking-only replies and broken tool JSON follow the same provider-specific failure policy. Environment form: `$env:ROUTE_STREAM_PASSTHROUGH = '1'; OpenClaude.ps1`.
+Forwarding starts only after the first valid content; empty replies, thinking-only replies and broken tool JSON follow the same provider-specific failure policy. Environment form: `$env:ROUTE_STREAM_PASSTHROUGH = '1'; RouteYard.ps1`.

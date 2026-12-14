@@ -26,6 +26,7 @@ import argparse
 import uuid
 import localProcessTree
 import atomicReplace
+import brandNames
 import routeConfig
 import routeHttp
 import routeCli
@@ -52,7 +53,7 @@ LOCAL_STARTUP_MESSAGES = {
     "local_node_not_found": "Node.js executable not found. Install it or check PATH, then restart Local mode.",
     "local_cli_unsupported": "Local CLI mode requires Claude Code 2.1.304 or later. Check claude --version.",
     "local_cli_version_check_failed": "Could not check Claude Code version. Run claude --version and check executable permissions.",
-    "local_configuration_invalid": "Invalid Local configuration. Check openclaude.config.yaml and process environment: Messages URL, HTTP approval, model, key format, and same-origin model-list URL. Values hidden.",
+    "local_configuration_invalid": "Invalid Local configuration. Check routeyard.config.yaml and process environment: Messages URL, HTTP approval, model, key format, and same-origin model-list URL. Values hidden.",
     "local_output_budget_invalid": "Local output budget must be a positive integer. Check CLAUDE_CODE_MAX_OUTPUT_TOKENS.",
     "local_proxy_start_failed": "Local routing proxy did not start. Check Node.js, proxy files, and loopback permissions, then restart Local mode.",
     "local_cli_start_failed": "Could not start Claude Code. Check executable permissions and restart Local mode.",
@@ -75,17 +76,17 @@ class OpenRouterStartupError(LocalStartupError):
 class OpenRouterConfigError(ValueError):
     def __init__(self):
         super().__init__(
-            "Set a valid ANTHROPIC_AUTH_TOKEN and OPENROUTER_MODEL in openclaude.config.yaml "
+            "Set a valid ANTHROPIC_AUTH_TOKEN and OPENROUTER_MODEL in routeyard.config.yaml "
             "(openrouter: api_key, model) beside openrouterAdvisor.py. "
             "No default model is selected. Values hidden. "
-            "Or run OpenClaude.ps1 -Setup (OpenClaudeDashboard.ps1); the dashboard auto-opens on its "
+            "Or run RouteYard.ps1 -Setup (RouteYardDashboard.ps1); the dashboard auto-opens on its "
             "token-backed write_url, and only that page can save settings. A plain http://127.0.0.1:8787/ "
             "tab is read-only and rejects saves.")
 
 
 class PlanLoginError(RuntimeError):
     def __init__(self):
-        super().__init__("Existing first-party Plan login required; run claude auth login, then restart Claude-Cheat")
+        super().__init__("Existing first-party Plan login required; run claude auth login, then restart RouteYard")
 
 
 class LauncherArgumentsError(ValueError):
@@ -108,8 +109,8 @@ def read_env(path: Path) -> dict:
 
 
 def settings(provider: str) -> dict:
-    """One service's stored settings from openclaude.config.yaml, else its legacy .env file."""
-    return routeConfig.Store(ROOT / routeConfig.CONFIG_NAME).read_provider(provider)
+    """One service's stored settings from routeyard.config.yaml, else its legacy .env file."""
+    return routeConfig.Store(brandNames.data_path(ROOT, routeConfig.CONFIG_NAME)).read_provider(provider)
 
 
 def read_key(values: dict | None = None) -> str:
@@ -183,7 +184,7 @@ def provider_config(provider: str, require_model: bool = True) -> dict:
         raise ValueError("Unknown Sonnet provider")
     values = settings("local")
     values = {**values, **{name: os.environ[name] for name in
-              ("LOCAL_LLM_URL", "LOCAL_LLM_MODEL", "LOCAL_LLM_API_KEY", "LOCAL_LLM_ALLOW_REMOTE", "LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL", "LOCAL_LLM_CA_FILE") if name in os.environ}}
+              ("LOCAL_LLM_URL", "LOCAL_LLM_MODEL", "LOCAL_LLM_API_KEY", "LOCAL_LLM_ALLOW_REMOTE", "LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL", "LOCAL_LLM_CA_FILE", "LOCAL_LLM_ALT_MODEL") if name in os.environ}}
     url = values.get("LOCAL_LLM_URL", "http://127.0.0.1:11434/v1/messages")
     remote = values.get("LOCAL_LLM_ALLOW_REMOTE", "false").strip().lower()
     if remote not in {"true", "false"}:
@@ -192,7 +193,7 @@ def provider_config(provider: str, require_model: bool = True) -> dict:
     parsed, origin = local_endpoint(url, remote == "true", http_url)
     model = values.get("LOCAL_LLM_MODEL", "").strip()
     if (require_model and not model) or any(ord(char) < 32 for char in model):
-        raise ValueError("Set LOCAL_LLM_MODEL in openclaude.config.yaml (local: model) or the process environment")
+        raise ValueError("Set LOCAL_LLM_MODEL in routeyard.config.yaml (local: model) or the process environment")
     key = values.get("LOCAL_LLM_API_KEY", "")
     if any(ord(char) < 32 or ord(char) == 127 for char in key):
         raise ValueError("Invalid Local LLM key; value hidden")
@@ -215,12 +216,17 @@ def provider_config(provider: str, require_model: bool = True) -> dict:
             raise ValueError("Invalid Local CA file; set ca_file to the absolute path of a PEM certificate") from None
     result = {"SONNET_PROVIDER": provider, "LOCAL_LLM_URL": url, "LOCAL_LLM_MODEL": model,
               "LOCAL_LLM_API_KEY": key, "LOCAL_LLM_ALLOW_REMOTE": remote, "LOCAL_LLM_HTTP_URL": http_url, "LOCAL_LLM_MODELS_URL": models_url}
+    alt_model = values.get("LOCAL_LLM_ALT_MODEL", "").strip()
+    if any(ord(char) < 32 for char in alt_model):
+        raise ValueError("Invalid alt_model in routeyard.config.yaml (local: alt_model)")
+    if alt_model:
+        result["LOCAL_LLM_ALT_MODEL"] = alt_model
     return {**result, "LOCAL_LLM_CA_FILE": ca_file} if ca_file else result
 
 
 def configured_provider() -> str:
     """Use the saved default, otherwise select the only usable service without guessing."""
-    preferred = routeConfig.Store(ROOT / routeConfig.CONFIG_NAME).default_provider()
+    preferred = routeConfig.Store(brandNames.data_path(ROOT, routeConfig.CONFIG_NAME)).default_provider()
     if preferred != "auto":
         # A broken preference must not silently route to a different service.
         if preferred != "sonnet":
@@ -243,7 +249,7 @@ def configured_provider() -> str:
     # Nothing is usable. Point a Local-only user at the Local section instead of telling
     # them to fill OpenRouter; a first-run install still gets the OpenRouter setup help.
     try:
-        local_source = routeConfig.Store(ROOT / routeConfig.CONFIG_NAME).source("local")
+        local_source = routeConfig.Store(brandNames.data_path(ROOT, routeConfig.CONFIG_NAME)).source("local")
     except (OSError, ValueError):
         local_source = "none"
     if local_source != "none":
@@ -254,14 +260,33 @@ def configured_provider() -> str:
 DUAL_ALIASES = {"openrouter": "claude-route-openrouter", "local": "claude-route-local"}
 
 
-def dual_provider_setup(provider: str) -> dict | None:
-    """Proxy env that exposes the other configured provider as one extra /model entry, or None.
+def _second_model_named() -> bool:
+    """Whether a second Local model is set at all, before the full Local check is worth running."""
+    if os.environ.get("LOCAL_LLM_ALT_MODEL", "").strip():
+        return True
+    try:
+        return bool(settings("local").get("LOCAL_LLM_ALT_MODEL", "").strip())
+    except (OSError, ValueError):
+        return False
 
-    Opt-in through ``routing: dual_provider``. A missing or broken other provider keeps the
-    session single-provider instead of failing startup: this is a convenience, not a need.
+
+def dual_provider_setup(provider: str) -> dict | None:
+    """Proxy env that exposes one extra /model entry, or None.
+
+    A second Local model (``local: alt_model``) takes the slot; otherwise the other configured
+    provider does, opt-in through ``routing: dual_provider``. A missing or broken alternate keeps
+    the session single-model instead of failing startup: this is a convenience, not a need.
     """
     if provider not in DUAL_ALIASES:
         return None
+    if provider == "local" and _second_model_named():
+        try:
+            config = provider_config("local")
+        except (OSError, ValueError):
+            config = {}
+        second = config.get("LOCAL_LLM_ALT_MODEL")
+        if second and second != config.get("LOCAL_LLM_MODEL"):
+            return _local_alternate(config, second)
     try:
         enabled = (settings("routing").get("ROUTE_DUAL_PROVIDER") or "").strip().lower()
     except (OSError, ValueError):
@@ -281,12 +306,18 @@ def dual_provider_setup(provider: str) -> dict | None:
         if config.get("OPENROUTER_REASONING"):
             fragment["ROUTE_ALT_REASONING"] = config["OPENROUTER_REASONING"]
     else:
-        fragment.update(ROUTE_ALT_URL=config["LOCAL_LLM_URL"], ROUTE_ALT_MODEL=config["LOCAL_LLM_MODEL"],
-                        ROUTE_ALT_KEY=config.get("LOCAL_LLM_API_KEY", ""),
-                        ROUTE_ALT_ALLOW_REMOTE=config["LOCAL_LLM_ALLOW_REMOTE"],
-                        ROUTE_ALT_HTTP_URL=config.get("LOCAL_LLM_HTTP_URL", ""))
-        if config.get("LOCAL_LLM_CA_FILE"):
-            fragment["LOCAL_LLM_CA_FILE"] = config["LOCAL_LLM_CA_FILE"]
+        return _local_alternate(config, config["LOCAL_LLM_MODEL"])
+    return fragment
+
+
+def _local_alternate(config: dict, model: str) -> dict:
+    fragment = {"ROUTE_ALT_PROVIDER": "local", "ROUTE_ALT_ALIAS": DUAL_ALIASES["local"],
+                "ROUTE_ALT_URL": config["LOCAL_LLM_URL"], "ROUTE_ALT_MODEL": model,
+                "ROUTE_ALT_KEY": config.get("LOCAL_LLM_API_KEY", ""),
+                "ROUTE_ALT_ALLOW_REMOTE": config["LOCAL_LLM_ALLOW_REMOTE"],
+                "ROUTE_ALT_HTTP_URL": config.get("LOCAL_LLM_HTTP_URL", "")}
+    if config.get("LOCAL_LLM_CA_FILE"):
+        fragment["LOCAL_LLM_CA_FILE"] = config["LOCAL_LLM_CA_FILE"]
     return fragment
 
 
@@ -1138,7 +1169,7 @@ def _routed_session(provider: str = "openrouter", local_only: bool = False, loca
         env["CLAUDE_CODE_GIT_BASH_PATH"] = os.environ["CLAUDE_CODE_GIT_BASH_PATH"]
     env.pop("LOCAL_ROUTE_COMPAT", None)
     env.pop("OPENROUTER_ROUTE_COMPAT", None)
-    for name in ("LOCAL_LLM_URL", "LOCAL_LLM_MODEL", "LOCAL_LLM_API_KEY", "LOCAL_LLM_ALLOW_REMOTE", "LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL", "LOCAL_LLM_CA_FILE", "SONNET_PROVIDER", "CLI_KIND", "CLI_MODEL", "CLI_BINARY", "CLI_TIMEOUT_S"):
+    for name in ("LOCAL_LLM_URL", "LOCAL_LLM_MODEL", "LOCAL_LLM_API_KEY", "LOCAL_LLM_ALLOW_REMOTE", "LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL", "LOCAL_LLM_CA_FILE", "LOCAL_LLM_ALT_MODEL", "SONNET_PROVIDER", "CLI_KIND", "CLI_MODEL", "CLI_BINARY", "CLI_TIMEOUT_S"):
         env.pop(name, None)
     for name in _CLI_ENV_STRIP:
         env.pop(name, None)
@@ -1160,7 +1191,7 @@ def _routed_session(provider: str = "openrouter", local_only: bool = False, loca
         raise FileNotFoundError("Node.js required for local routing")
     nonce = nonce or secrets.token_urlsafe(32)
     proxy_env = clean_env()
-    for name in ("LOCAL_LLM_URL", "LOCAL_LLM_MODEL", "LOCAL_LLM_API_KEY", "LOCAL_LLM_ALLOW_REMOTE", "LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL", "LOCAL_LLM_CA_FILE", "SONNET_PROVIDER",
+    for name in ("LOCAL_LLM_URL", "LOCAL_LLM_MODEL", "LOCAL_LLM_API_KEY", "LOCAL_LLM_ALLOW_REMOTE", "LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL", "LOCAL_LLM_CA_FILE", "LOCAL_LLM_ALT_MODEL", "SONNET_PROVIDER",
                  "ROUTE_ALT_PROVIDER", "ROUTE_ALT_MODEL", "ROUTE_ALT_URL", "ROUTE_ALT_KEY", "ROUTE_ALT_ALLOW_REMOTE", "ROUTE_ALT_HTTP_URL", "ROUTE_ALT_ALIAS", "ROUTE_ALT_UPSTREAM_PROVIDER"):
         proxy_env.pop(name, None)
     try:
@@ -1208,7 +1239,7 @@ def _routed_session(provider: str = "openrouter", local_only: bool = False, loca
         # Keep routing decisions for later diagnosis; -Debug only shows them live in the terminal.
         proxy_env["ROUTE_LOG_PATH"] = str(ROOT / ".route.log")
         proxy_env["ROUTE_METRICS_PATH"] = str(ROOT / ".proxy-metrics.json")
-        # Opt-in frame passthrough (OpenClaude.ps1 -Stream); the proxy reads it at startup.
+        # Opt-in frame passthrough (RouteYard.ps1 -Stream); the proxy reads it at startup.
         if provider in {"openrouter", "local"} and os.environ.get("ROUTE_STREAM_PASSTHROUGH"):
             proxy_env["ROUTE_STREAM_PASSTHROUGH"] = os.environ["ROUTE_STREAM_PASSTHROUGH"]
         # The same switch lets a local-only/compat session stream: the proxy validates frame by
@@ -1397,7 +1428,7 @@ def check_connection(provider: str, config: dict | None = None) -> int:
         raise error("local_node_not_found")
     env = clean_env()
     for name in ("LOCAL_LLM_URL", "LOCAL_LLM_MODEL", "LOCAL_LLM_API_KEY", "LOCAL_LLM_ALLOW_REMOTE",
-                 "LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL", "LOCAL_LLM_CA_FILE", "LOCAL_ROUTE_COMPAT", "LOCAL_ROUTE_ONLY", "SONNET_PROVIDER"):
+                 "LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL", "LOCAL_LLM_CA_FILE", "LOCAL_LLM_ALT_MODEL", "LOCAL_ROUTE_COMPAT", "LOCAL_ROUTE_ONLY", "SONNET_PROVIDER"):
         env.pop(name, None)
     env.update(config)
     node_trust(env)
@@ -1502,7 +1533,7 @@ def apply_session_mcp(command, *, path=None):
         print(f"MCP connectors skipped: {getattr(error, 'code', 'unavailable')}", file=sys.stderr)
         return command
     try:
-        manifest = Path(path) if path is not None else ROOT / mcpRegistry.MANIFEST_NAME
+        manifest = Path(path) if path is not None else brandNames.data_path(ROOT, mcpRegistry.MANIFEST_NAME)
         servers = mcpRegistry.session_servers(manifest)
     except (mcpRegistry.ManifestError, OSError, ValueError) as error:
         print(f"MCP connectors skipped: {getattr(error, 'code', 'unavailable')}", file=sys.stderr)
@@ -1539,7 +1570,7 @@ def apply_session_skills(command, *, path=None, roots=None):
         print(f"Skills skipped: {getattr(error, 'code', 'unavailable')}", file=sys.stderr)
         return command
     try:
-        manifest = Path(path) if path is not None else ROOT / skillRegistry.MANIFEST_NAME
+        manifest = Path(path) if path is not None else brandNames.data_path(ROOT, skillRegistry.MANIFEST_NAME)
         text = skillRegistry.session_text_for_manifest(manifest, project=Path.cwd(), roots=roots)
     except (skillRegistry.SkillError, OSError, ValueError) as error:
         print(f"Skills skipped: {getattr(error, 'code', 'unavailable')}", file=sys.stderr)
@@ -1799,7 +1830,7 @@ def prepare_blackbox_hook(env, native_args):
         flags = {value.split("=", 1)[0] for value in native_args}
         if flags & {"--resume", "-r", "--continue", "-c", "--session-id", "--fork-session",
                     "--from-pr", "--settings", "--setting-sources"}:
-            print("[Claude-Cheat] 상세 블랙박스: 기존 세션/사용자 설정 인자는 자동 연결하지 않습니다. Claude는 그대로 실행합니다.", file=sys.stderr)
+            print("[RouteYard] 상세 블랙박스: 기존 세션/사용자 설정 인자는 자동 연결하지 않습니다. Claude는 그대로 실행합니다.", file=sys.stderr)
             return None
         helper = ROOT / "blackbox_hook.py"
         if not helper.is_file():
@@ -1809,14 +1840,14 @@ def prepare_blackbox_hook(env, native_args):
         projects = config_dir / "projects"
         token = recorder.prepare_launch(session_id, projects)
         if token is None:
-            print("[Claude-Cheat] 상세 블랙박스가 이 새 세션에 연결되지 않았습니다. 기존 기록 상태를 확인하세요.", file=sys.stderr)
+            print("[RouteYard] 상세 블랙박스가 이 새 세션에 연결되지 않았습니다. 기존 기록 상태를 확인하세요.", file=sys.stderr)
             return None
         env["CLAUDE_CHEAT_BLACKBOX_TOKEN"] = token
         hook = {"SessionStart": [{"hooks": [{"type": "command", "command": sys.executable,
                                                "args": [str(helper)], "timeout": 3}]}]}
         return session_id, hook
     except (ImportError, OSError, ValueError, TypeError):
-        print("[Claude-Cheat] 상세 블랙박스 연결을 준비하지 못했습니다. Claude는 그대로 실행합니다.", file=sys.stderr)
+        print("[RouteYard] 상세 블랙박스 연결을 준비하지 못했습니다. Claude는 그대로 실행합니다.", file=sys.stderr)
         return None
 
 
@@ -1856,7 +1887,7 @@ def original_sonnet_advisor(command, env, native_args):
     if any(value.split("=", 1)[0] == "--advisor" for value in native_args):
         return []  # Explicit user selection (including off) takes precedence.
     if env.get("CLAUDE_CODE_DISABLE_ADVISOR_TOOL") == "1":
-        print("[Claude-Cheat] Advisor is disabled by the existing environment setting.", file=sys.stderr)
+        print("[RouteYard] Advisor is disabled by the existing environment setting.", file=sys.stderr)
         return []
     try:
         result = routeCli.probe_version(command, routeCli.child_env("claude", env))
@@ -1866,9 +1897,9 @@ def original_sonnet_advisor(command, env, native_args):
         if tuple(int(x) for x in version.split(".")) < (2, 1, 260):
             raise ValueError("unsupported_version")
     except (ValueError, TypeError, OSError, routeCli.CliError):
-        print("[Claude-Cheat] Opus advisor was not enabled: Claude Code version could not be verified as 2.1.260 or newer.", file=sys.stderr)
+        print("[RouteYard] Opus advisor was not enabled: Claude Code version could not be verified as 2.1.260 or newer.", file=sys.stderr)
         return []
-    print("[Claude-Cheat] Requesting Opus advisor; availability depends on Claude, account and policy and may use additional tokens.", file=sys.stderr)
+    print("[RouteYard] Requesting Opus advisor; availability depends on Claude, account and policy and may use additional tokens.", file=sys.stderr)
     return ["--advisor", "opus"]
 
 
@@ -2174,11 +2205,11 @@ def version_banner(notice: bool = True) -> str:
     if state in ("behind", "diverged", "different"):
         detail = (f"{update.get('behind_by')}개 커밋 뒤짐" if update.get("behind_by")
                   else "원격과 다름")
-        return (f"OpenClaude {label} · 업데이트 있음({detail}) — "
+        return (f"RouteYard {label} · 업데이트 있음({detail}) — "
                 f"git pull 후 다시 실행 (자세히: python routeDashboard.py --version)")
     if state == "ahead":
-        return f"OpenClaude {label} · 로컬이 원격보다 앞섬({update.get('ahead_by')}개 커밋)"
-    return f"OpenClaude {label}"
+        return f"RouteYard {label} · 로컬이 원격보다 앞섬({update.get('ahead_by')}개 커밋)"
+    return f"RouteYard {label}"
 
 
 def main(argv=None) -> int:
@@ -2192,7 +2223,7 @@ def main(argv=None) -> int:
             self_test()
             return 0
         parser = argparse.ArgumentParser(
-            description="Claude-Cheat: Sonnet replacement with Plan fallback",
+            description="RouteYard: Sonnet replacement with Plan fallback",
             formatter_class=argparse.RawDescriptionHelpFormatter,
             epilog=r"""Examples:
   python openrouterAdvisor.py                         Use the saved default service
@@ -2204,7 +2235,7 @@ def main(argv=None) -> int:
   python openrouterAdvisor.py --check-local           Check Local model metadata only
   python openrouterAdvisor.py --takeover              Keep the live session's service
 
-Setup: .\OpenClaude.ps1 -Setup
+Setup: .\RouteYard.ps1 -Setup
 Save a default service in the dashboard to launch without --provider.
 CLI backend mode keeps Claude Code as the tool host. Select claude/codex/grok in dashboard settings.
 Exit codes: 0 = success, 2 = usage/service choice required, others = failure.
@@ -2289,45 +2320,45 @@ Exit codes: 0 = success, 2 = usage/service choice required, others = failure.
     except ProviderChoiceError as error:
         payload = {"event": "provider_choice_required", "providers": error.providers,
                    "action": "choose_provider",
-                   "commands": ["OpenClaude.ps1 -Provider " + ("CLI" if p == "cli" else p.title()) for p in error.providers]}
+                   "commands": ["RouteYard.ps1 -Provider " + ("CLI" if p == "cli" else p.title()) for p in error.providers]}
         print(json.dumps(payload), file=sys.stderr)
         print("Multiple services are configured. Choose one explicitly:" if "cli" in error.providers else
               "Both OpenRouter and Local settings are configured. Choose one explicitly:", file=sys.stderr)
         for provider in error.providers:
-            print("  OpenClaude.ps1 -Provider " + ("CLI" if provider == "cli" else provider.title()), file=sys.stderr)
-        print("  (or run OpenClaude.ps1 -Setup to save a default service)", file=sys.stderr)
-        print("\n[Claude-Cheat] 실행할 서비스를 선택해야 합니다. 저장된 기본 서비스가 있으면 추가 옵션 없이 실행됩니다.", file=sys.stderr)
-        print("  OpenRouter 사용: .\\OpenClaude.ps1 -Provider OpenRouter", file=sys.stderr)
-        print("  Local LLM 사용:  .\\OpenClaude.ps1 -Provider Local", file=sys.stderr)
-        print("  설정 확인:      .\\OpenClaude.ps1 -Setup", file=sys.stderr)
+            print("  RouteYard.ps1 -Provider " + ("CLI" if provider == "cli" else provider.title()), file=sys.stderr)
+        print("  (or run RouteYard.ps1 -Setup to save a default service)", file=sys.stderr)
+        print("\n[RouteYard] 실행할 서비스를 선택해야 합니다. 저장된 기본 서비스가 있으면 추가 옵션 없이 실행됩니다.", file=sys.stderr)
+        print("  OpenRouter 사용: .\\RouteYard.ps1 -Provider OpenRouter", file=sys.stderr)
+        print("  Local LLM 사용:  .\\RouteYard.ps1 -Provider Local", file=sys.stderr)
+        print("  설정 확인:      .\\RouteYard.ps1 -Setup", file=sys.stderr)
         print("  대시보드에서 서비스 설정을 저장한 뒤 '기본 실행 서비스'를 지정하면 옵션 없이 실행할 수 있습니다.", file=sys.stderr)
         print("  CLI 백엔드도 선택할 수 있으며 앞단 Claude Code의 MCP·Skills·Plugins·hooks를 유지합니다.", file=sys.stderr)
         print("  설정은 유지되며 세션은 시작하지 않았습니다. 원하는 서비스의 명령을 실행하세요.", file=sys.stderr)
         return 2
     except LauncherArgumentsError as error:
-        print(json.dumps({"event": "invalid_launcher_arguments", "project": "Claude-Cheat", "code": str(error),
+        print(json.dumps({"event": "invalid_launcher_arguments", "project": "RouteYard", "code": str(error),
                           "action": "review_cli_arguments"}), file=sys.stderr)
         if str(error).startswith("original_sonnet_"):
-            print("[Claude-Cheat] 원본 Sonnet 직접 실행을 확인할 수 없습니다. Claude 설정과 환경변수의 제공자 주소·인증·모델 덮어쓰기 또는 --model/--settings 인자를 확인하세요. 값은 표시하지 않았으며 설정을 변경하지 않았습니다.", file=sys.stderr)
+            print("[RouteYard] 원본 Sonnet 직접 실행을 확인할 수 없습니다. Claude 설정과 환경변수의 제공자 주소·인증·모델 덮어쓰기 또는 --model/--settings 인자를 확인하세요. 값은 표시하지 않았으며 설정을 변경하지 않았습니다.", file=sys.stderr)
         return 2
     except PlanLoginError:
         if os.environ.get("CLAUDE_CHEAT_HUMAN_GUIDANCE") != "1":
-            print(json.dumps({"event": "claude_login_required", "project": "Claude-Cheat", "code": "plan_login_required",
+            print(json.dumps({"event": "claude_login_required", "project": "RouteYard", "code": "plan_login_required",
                               "action": "login_front_claude", "command": "claude auth login"}), file=sys.stderr)
-        print("\n[Claude-Cheat] Claude Code 로그인이 필요하여 세션을 시작하지 않았습니다.", file=sys.stderr)
+        print("\n[RouteYard] Claude Code 로그인이 필요하여 세션을 시작하지 않았습니다.", file=sys.stderr)
         print("  1. 현재 터미널에서 claude auth login 을 실행하고 로그인을 완료하세요.", file=sys.stderr)
         print("  2. claude auth status 로 로그인 상태를 확인하세요.", file=sys.stderr)
-        print("  3. OpenClaude.ps1 을 다시 실행하세요. Local LLM 설정은 그대로 유지됩니다.", file=sys.stderr)
+        print("  3. RouteYard.ps1 을 다시 실행하세요. Local LLM 설정은 그대로 유지됩니다.", file=sys.stderr)
         return 1
     except (cliBackend.BackendError, routeCli.CliError) as error:
-        print(json.dumps({"event": "cli_backend_start_failed", "project": "Claude-Cheat", "code": error.code,
-                          "action": "review_cli_backend", "command": ".\\OpenClaude.ps1 -Setup"}), file=sys.stderr)
+        print(json.dumps({"event": "cli_backend_start_failed", "project": "RouteYard", "code": error.code,
+                          "action": "review_cli_backend", "command": ".\\RouteYard.ps1 -Setup"}), file=sys.stderr)
         return 1
     except routeConfig.ConfigError as exc:
         print(json.dumps({"event": "routing_configuration_invalid", "code": exc.code,
                           "line": exc.line, "action": "review_default_provider",
-                          "command": ".\\OpenClaude.ps1 -Setup"}), file=sys.stderr)
-        print("[Claude-Cheat] 기본 실행 서비스 설정을 확인하세요. 설정 화면에서 자동 선택 또는 사용할 서비스를 저장하세요.", file=sys.stderr)
+                          "command": ".\\RouteYard.ps1 -Setup"}), file=sys.stderr)
+        print("[RouteYard] 기본 실행 서비스 설정을 확인하세요. 설정 화면에서 자동 선택 또는 사용할 서비스를 저장하세요.", file=sys.stderr)
         return 2
     except (LocalStartupError, OpenRouterConfigError) as exc:
         payload = {"event": "openrouter_start_failed", "kind": type(exc).__name__,
@@ -2335,14 +2366,14 @@ Exit codes: 0 = success, 2 = usage/service choice required, others = failure.
                    "message": str(exc)}
         if isinstance(exc, OpenRouterConfigError):
             payload.update({"action": "open_dashboard", "dashboard": "http://127.0.0.1:8787/",
-                            "command": f"powershell -File \"{ROOT / 'OpenClaudeDashboard.ps1'}\""})
-            print("[setup required] openclaude.config.yaml (openrouter section) is missing or invalid", file=sys.stderr)
-            print(f"  powershell -File \"{ROOT / 'OpenClaudeDashboard.ps1'}\"   (opens the dashboard on its write_url)", file=sys.stderr)
-            print("  or run: OpenClaude.ps1 -Setup   (opens the settings page in your browser)", file=sys.stderr)
+                            "command": f"powershell -File \"{ROOT / 'RouteYardDashboard.ps1'}\""})
+            print("[setup required] routeyard.config.yaml (openrouter section) is missing or invalid", file=sys.stderr)
+            print(f"  powershell -File \"{ROOT / 'RouteYardDashboard.ps1'}\"   (opens the dashboard on its write_url)", file=sys.stderr)
+            print("  or run: RouteYard.ps1 -Setup   (opens the settings page in your browser)", file=sys.stderr)
             print("  save the OpenRouter settings in THAT tab (a plain http://127.0.0.1:8787/ visit is read-only),", file=sys.stderr)
-            print("  then run OpenClaude.ps1 again", file=sys.stderr)
+            print("  then run RouteYard.ps1 again", file=sys.stderr)
             print("  Not using OpenRouter? Save CLI or Local settings in the setup page and set", file=sys.stderr)
-            print("  '기본 실행 서비스' to that service, then run OpenClaude with no extra options.", file=sys.stderr)
+            print("  '기본 실행 서비스' to that service, then run RouteYard with no extra options.", file=sys.stderr)
         print(json.dumps(payload), file=sys.stderr)
         return 1
     except (OSError, RuntimeError, EOFError, ValueError, subprocess.SubprocessError,

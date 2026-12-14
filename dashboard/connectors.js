@@ -64,7 +64,7 @@ function renderConnectors(data) {
   CONNECTORS = Array.isArray(data && data.servers) ? data.servers : [];
   const enabled = CONNECTORS.filter(server => server.enabled).length;
   mcpStatusText('connectors-status', CONNECTORS.length
-    ? CONNECTORS.length + '개 · 사용 ' + enabled + '개 · ' + (data.manifest || 'openclaude.mcp.json')
+    ? CONNECTORS.length + '개 · 사용 ' + enabled + '개 · ' + (data.manifest || 'routeyard.mcp.json')
     : '등록된 커넥터가 없습니다. 아래에서 추가하세요.');
   const list = document.getElementById('connectors-list');
   if (list) list.innerHTML = CONNECTORS.map(connectorCard).join('');

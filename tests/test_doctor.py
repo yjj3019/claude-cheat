@@ -27,7 +27,7 @@ class RedactionTest(unittest.TestCase):
         self.redactor = doctor.Redactor(home=r"C:\Users\alice", hostname="WORKSTATION-7")
 
     def test_personal_facts_are_removed(self):
-        text = (r"config C:\Users\alice\claude-cheat\openclaude.config.yaml "
+        text = (r"config C:\Users\alice\claude-cheat\routeyard.config.yaml "
                 "and C:/Users/alice/claude-cheat, run by alice on WORKSTATION-7 "
                 "at 192.168.0.12 mac 00:1A:2B:3C:4D:5E")
         out = self.redactor.text(text)
@@ -122,7 +122,7 @@ class MainTest(unittest.TestCase):
 
     def test_report_renders_one_line_per_check(self):
         _, out = self.run_main(["--report"], "ok")
-        self.assertIn("OpenClaude doctor report", out)
+        self.assertIn("RouteYard doctor report", out)
         self.assertIn("[ok] proxy/proxy_authenticated", out)
 
 

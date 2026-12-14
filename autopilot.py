@@ -5,7 +5,7 @@
 anything runs. This module is the missing decision, kept small and verifiable offline:
 
 * **Two independent gates, both required.** The policy file must be enabled and inside its
-  budgets, *and* ``OPENCLAUDE_AUTOPILOT`` must be exactly ``"1"``. Neither alone executes
+  budgets, *and* ``ROUTEYARD_AUTOPILOT`` must be exactly ``"1"``. Neither alone executes
   anything, so the paid path stays off by default (AGENTS rule 3).
 * **The budget is durable.** Accepted runs are counted from SQLite rows in the ledger
   database, never from memory, so a crash cannot refund a run. One run is reserved inside a
@@ -43,16 +43,17 @@ import subprocess
 import time
 
 import localProcessTree
+import brandNames
 import manifestStore
 import runLedger
 import scheduler
 import triggerRegistry
 
 ROOT = Path(__file__).resolve().parent
-POLICY_NAME = "openclaude.autopilot.json"
-APPROVAL_NAME = ".openclaude-autopilot-approvals.json"
+POLICY_NAME = "routeyard.autopilot.json"
+APPROVAL_NAME = ".routeyard-autopilot-approvals.json"
 POLICY_VERSION = 1
-ARMED_ENV = "OPENCLAUDE_AUTOPILOT"
+ARMED_ENV = "ROUTEYARD_AUTOPILOT"
 ARMED_VALUE = "1"
 
 MAX_SLOT = 512
@@ -156,11 +157,11 @@ def _defaults():
 
 
 def policy_path(path=None):
-    return Path(path) if path is not None else ROOT / POLICY_NAME
+    return Path(path) if path is not None else brandNames.data_path(ROOT, POLICY_NAME)
 
 
 def approval_file(path=None):
-    return Path(path) if path is not None else ROOT / APPROVAL_NAME
+    return Path(path) if path is not None else brandNames.data_path(ROOT, APPROVAL_NAME)
 
 
 def normalize_policy(raw):
@@ -251,7 +252,7 @@ def exclusive(path=None):
 def armed(environ=None):
     """True only for the exact value ``1``; nothing else arms the unattended path."""
     source = os.environ if environ is None else environ
-    return source.get(ARMED_ENV) == ARMED_VALUE
+    return brandNames.env(source, ARMED_ENV) == ARMED_VALUE
 
 
 def _effective(policy):
@@ -359,7 +360,7 @@ def _slot_text(fields):
 def _ledger_file(path=None):
     """Expand ``~`` and environment variables the way ``runLedger`` does; default shared."""
     if path is None:
-        return runLedger.ROOT / runLedger.DEFAULT_PATH_NAME
+        return brandNames.data_path(runLedger.ROOT, runLedger.DEFAULT_PATH_NAME)
     try:
         raw = os.fspath(path)
     except TypeError:
@@ -791,7 +792,7 @@ def _cli_command():
 
     The prompt is not on the command line at all (it travels on stdin), so the ``cmd.exe``
     detour that a Windows npm shim needs cannot be reached by anything a prompt contains.
-    ``OPENCLAUDE_AUTOPILOT_CLI`` may pin a different install the way ``routeCli`` pins one;
+    ``ROUTEYARD_AUTOPILOT_CLI`` may pin a different install the way ``routeCli`` pins one;
     it selects an executable and cannot arm anything by itself.
 
     The name is resolved with ``shutil.which``, which honours PATHEXT: a bare ``claude`` is
@@ -800,7 +801,7 @@ def _cli_command():
     strip exactly the outer quotes, whereas a list would be re-quoted by ``Popen`` and the
     inner quotes of a path with a space would arrive as ``\"``.
     """
-    pinned = os.environ.get(f"{ARMED_ENV}_CLI") or CLI_NAME
+    pinned = brandNames.env(os.environ, f"{ARMED_ENV}_CLI") or CLI_NAME
     target = shutil.which(pinned)
     if target is None:
         raise AutopilotError("runner_unavailable", "not_found")

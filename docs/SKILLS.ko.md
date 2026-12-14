@@ -9,7 +9,7 @@
 한 스킬은 디렉터리 하나와 그 안의 `SKILL.md`입니다.
 
 ```
-<프로젝트>/.openclaude/skills/code-review/SKILL.md
+<프로젝트>/.routeyard/skills/code-review/SKILL.md
 <프로젝트>/.claude/skills/rhel-cve/SKILL.md
 ```
 
@@ -52,15 +52,15 @@ disable-model-invocation: false
 
 ## 2. 검색 경로와 우선순위
 
-1. `<프로젝트>/.openclaude/skills`
+1. `<프로젝트>/.routeyard/skills`
 2. `<프로젝트>/.claude/skills`
-3. 환경 변수 `OPENCLAUDE_SKILL_PATH`(경로 구분자로 여러 개)
+3. 환경 변수 `ROUTEYARD_SKILL_PATH`(경로 구분자로 여러 개)
 
 앞 경로가 이깁니다. 같은 이름이 뒤 경로에 또 있으면 그 항목은 **가려짐(shadowed)** 으로
 표시하고 세션 안내에서 제외합니다. 한 디렉터리 안에 `SKILL.md`가 없으면 스킬이 아닙니다.
 중첩 디렉터리는 스캔하지 않습니다(한 단계).
 
-`OPENCLAUDE_SKILL_PATH`는 사용자 홈 디렉터리를 읽는 **유일한** 경로입니다. 테스트와
+`ROUTEYARD_SKILL_PATH`는 사용자 홈 디렉터리를 읽는 **유일한** 경로입니다. 테스트와
 대시보드가 명시적 경로를 넘기면 홈 디렉터리는 읽지 않습니다.
 
 ## 3. 검증과 오류 코드
@@ -83,7 +83,7 @@ disable-model-invocation: false
 | `skill_too_large` | 파일이 256 KiB 초과 |
 | `skill_unreadable` | 파일을 읽을 수 없음 |
 
-설정 파일 `openclaude.skills.json`의 오류는 `manifest_invalid`, `manifest_unreadable`,
+설정 파일 `routeyard.skills.json`의 오류는 `manifest_invalid`, `manifest_unreadable`,
 `manifest_too_large`, `manifest_busy`로 구분합니다. `manifest_busy`는 다른 대시보드가 같은
 파일을 편집 중이라는 뜻이며, 잠금은 `manifestStore.py`가 프로세스 사이에서 처리합니다.
 
@@ -154,8 +154,8 @@ disable-model-invocation: false
 | `pinned` | 본문까지 전달할 스킬 이름(최대 8개, 대소문자 무시 중복 금지) |
 
 모르는 키는 거부합니다(`<키>_unknown`). 오타로 만든 키가 조용히 무시되면 화면에서 켠
-설정이 적용되지 않은 이유를 찾을 수 없기 때문입니다. `openclaude.skills.json`은
-git 무시 대상이며, [예제](../openclaude.skills.example.json)는 모두 꺼진 상태로 배포됩니다.
+설정이 적용되지 않은 이유를 찾을 수 없기 때문입니다. `routeyard.skills.json`은
+git 무시 대상이며, [예제](../routeyard.skills.example.json)는 모두 꺼진 상태로 배포됩니다.
 
 ## 5. 세션 전달
 
@@ -181,7 +181,7 @@ git 무시 대상이며, [예제](../openclaude.skills.example.json)는 모두 �
 - `POST /api/skills` — `list`, `body`, `pin`, `unpin`, `session`
 
 `body`는 **이름**을 받고, 발견된 파일만 읽습니다. 이름으로 경로를 넘길 수 없으므로 이
-API가 임의 파일 읽기가 되지 않습니다. 편집 동작은 `openclaude.skills.json` 잠금 안에서
+API가 임의 파일 읽기가 되지 않습니다. 편집 동작은 `routeyard.skills.json` 잠금 안에서
 읽고-고치고-쓰기를 수행합니다.
 
 ## 7. 검증 방법

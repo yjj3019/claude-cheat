@@ -67,10 +67,10 @@ function fixture(overrides = {}) {
     generated_at: '2026-10-25T08:00:00+00:00', model: 'vendor/model', configured: true,
     refresh_ms: 2000, proxy_stale: false, summary: 'OpenRouter로 정상 처리 중 · 오늘 1,000토큰 · $0.01',
     insights: [{ level: 'warn', title: '실행기 코드가 오래됨', detail: '재시작하면 반영됩니다',
-      action: '.\\OpenClaude.ps1', evidence: ['재시작 필요'], score: 90, code: 'proxy_stale' }],
+      action: '.\\RouteYard.ps1', evidence: ['재시작 필요'], score: 90, code: 'proxy_stale' }],
     alerts: [
       { level: 'warn', title: '실행기 재시작 필요', detail: '오래된 코드', code: 'proxy_stale',
-        command: '.\\OpenClaude.ps1' },
+        command: '.\\RouteYard.ps1' },
       { level: 'critical', title: 'OpenRouter 잔액 부족', detail: '남은 금액 $1.00', code: 'low_balance' },
     ],
     routing: {
@@ -265,7 +265,7 @@ test('flow header and proxy share the observed state on the first snapshot', () 
   sandbox.render(fixture({active_session:{provider:'cli'},proxy_metrics:{startedAt:'session',requests:1,inflightRequests:1,configuration:{provider:'cli'}}}));
   const html=context.nodes.get('grid').innerHTML;
   assert.match(html, /class="flow-count">프록시 요청 진행 중/);
-  assert.match(html, /Claude-Cheat 프록시<\/b><span>프록시 요청 진행 중<\/span>/);
+  assert.match(html, /RouteYard 프록시<\/b><span>프록시 요청 진행 중<\/span>/);
 });
 
 test('settings describe next-session effects without inventing CLI actual model', () => {
@@ -367,7 +367,7 @@ test('dashboard renders the insights card with its evidence and copy action', ()
   assert.match(grid, /인사이트/);
   assert.match(grid, /실행기 코드가 오래됨/);
   assert.match(grid, /재시작 필요/);
-  assert.match(grid, /data-copy="\.\\OpenClaude\.ps1"/);
+  assert.match(grid, /data-copy="\.\\RouteYard\.ps1"/);
   assert.match(grid, /지금 상태/);
 });
 
@@ -627,7 +627,7 @@ test('flow distinguishes measured token deltas from unavailable usage and preser
   sandbox.render(stats(5,base));
   let html=context.nodes.get('grid').innerHTML;
   assert.match(html, /<svg class="flow-illustration"[^>]*aria-hidden="true"[^>]*focusable="false"/);
-  assert.match(html,/Claude-Cheat 프록시/); assert.match(html,/첫 관측 · 다음 갱신부터 비교/);
+  assert.match(html,/RouteYard 프록시/); assert.match(html,/첫 관측 · 다음 갱신부터 비교/);
   assert.match(html,/Local LLM/); assert.match(html,/Claude Plan/);
   assert.match(html,/첫 관측 · 다음 갱신 대기/);
   sandbox.render(stats(7,{responses:3,inputSamples:3,inputTokens:100,outputSamples:2,outputTokens:520}));
@@ -956,9 +956,18 @@ test('settings default to OpenRouter when every service is configured', async ()
 });
 
 test('the last selection survives a reload', async () => {
-  const store = new Map([['openclaude.provider', 'local']]);
+  const store = new Map([['routeyard.provider', 'local']]);
   const page = await settingsPage({ config: { openrouter: READY_OPENROUTER, local: READY_LOCAL }, store });
   assert.deepEqual(visible(page.nodes), ['local']);
+});
+
+test('a selection stored under the previous name is still read, and the new one wins', async () => {
+  const config = { openrouter: READY_OPENROUTER, local: READY_LOCAL };
+  const old = await settingsPage({ config, store: new Map([['openclaude.provider', 'local']]) });
+  assert.deepEqual(visible(old.nodes), ['local']);
+  const both = await settingsPage({ config,
+    store: new Map([['openclaude.provider', 'local'], ['routeyard.provider', 'openrouter']]) });
+  assert.deepEqual(visible(both.nodes), ['openrouter']);
 });
 
 test('changing the select switches the visible form without re-rendering it', async () => {
@@ -967,7 +976,7 @@ test('changing the select switches the visible form without re-rendering it', as
   page.select.value = 'local';
   page.handlers.change();
   assert.deepEqual(visible(page.nodes), ['local']);
-  assert.equal(page.store.get('openclaude.provider'), 'local');
+  assert.equal(page.store.get('routeyard.provider'), 'local');
   assert.equal(page.nodes.get('settings').innerHTML, before);
   // both forms stay in the DOM, so values typed into the hidden one are not lost
   assert.match(before, /id="card-openrouter"/);
@@ -1204,6 +1213,25 @@ test('CLI model picker passes the selected kind and discards a stale response', 
   await pending;
   assert.equal(target.value, 'manual-model');
   assert.equal(page.sandbox.document.getElementById('picker-list').innerHTML, '');
+});
+
+test('each model field\'s list button fills that field, not the first model field', async () => {
+  const page = await settingsPage({ config: { openrouter: READY_OPENROUTER, local: READY_LOCAL } });
+  const main = page.sandbox.document.getElementById('cfg-local-LOCAL_LLM_MODEL');
+  const second = page.sandbox.document.getElementById('cfg-local-LOCAL_LLM_ALT_MODEL');
+  const html = page.nodes.get('settings').innerHTML;
+  for (const name of ['LOCAL_LLM_MODEL', 'LOCAL_LLM_ALT_MODEL'])
+    assert.match(html, new RegExp(`data-picker="local" data-picker-field="${name}"`));
+  page.sandbox.fetch = async () => ({ ok: true, json: async () => ({ ok: true, models: [{ id: 'picked', name: 'picked' }] }) });
+  // The list is only queried once a connection can be: an unsaved one needs its key typed.
+  page.sandbox.document.getElementById('cfg-local-LOCAL_LLM_URL').value = 'http://127.0.0.1:11434/v1/messages';
+  page.sandbox.document.getElementById('cfg-local-LOCAL_LLM_API_KEY').value = 'synthetic';
+  let choose;
+  page.sandbox.document.getElementById('picker-list').addEventListener = (_type, listener) => { choose = listener; };
+  main.value = 'main-model';
+  await page.sandbox.openModelPicker('local', 'LOCAL_LLM_ALT_MODEL');
+  choose({ target: { closest: () => ({ dataset: { id: 'picked' } }) } });
+  assert.deepEqual([main.value, second.value], ['main-model', 'picked']);
 });
 
 test('the Local model picker uses the saved connection without asking for the key again', async () => {
@@ -1718,7 +1746,7 @@ function loadDashboard() {
 test('the tab title carries a proactive attention badge', () => {
   const { context, sandbox } = loadDashboard();
   sandbox.render(fixture({ alerts: [], insights: [] }));
-  assert.equal(context.document.title, 'Claude-Cheat 라우팅 콘솔');
+  assert.equal(context.document.title, 'RouteYard 라우팅 콘솔');
   sandbox.render(fixture({ alerts: [{ level: 'warn', title: '주의', detail: 'd', code: 'w1' }], insights: [] }));
   assert.match(context.document.title, /^⚠ 1 · /);
   sandbox.render(fixture({ alerts: [{ level: 'critical', title: '위험', detail: 'd', code: 'c1' }], insights: [] }));

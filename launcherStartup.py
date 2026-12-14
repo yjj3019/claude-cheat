@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Startup-only update and dashboard coordination for OpenClaude."""
+"""Startup-only update and dashboard coordination for RouteYard."""
 import subprocess
 import sys
 import time
@@ -21,7 +21,10 @@ _bootstrap_lock = None
 if __name__ == "__main__":
     # Acquire before importing project modules: another launcher may be replacing them.
     try:
-        _bootstrap_lock = open(ROOT / ".openclaude-update.lock", "a+b")
+        lock_file = ROOT / ".routeyard-update.lock"
+        if not lock_file.exists() and (ROOT / ".openclaude-update.lock").exists():
+            lock_file = ROOT / ".openclaude-update.lock"
+        _bootstrap_lock = open(lock_file, "a+b")
         if os.name == "nt":
             import msvcrt
             _bootstrap_lock.seek(0, os.SEEK_END)
@@ -44,9 +47,10 @@ if __name__ == "__main__":
                     raise
                 time.sleep(0.05)
     except OSError:
-        print("OpenClaude: startup lock unavailable.", file=sys.stderr)
+        print("RouteYard: startup lock unavailable.", file=sys.stderr)
         sys.exit(1)
 
+import brandNames
 import routeDashboard as dash
 import routeVersion
 
@@ -81,23 +85,23 @@ def _session_active():
 def update(lock_held=False):
     """Fast-forward the configured origin branch only when the checkout is clean."""
     try:
-        lock = contextlib.nullcontext() if lock_held else dash.routeConfig.Store(ROOT / "openclaude-update")._cross_process_lock()
+        lock = contextlib.nullcontext() if lock_held else dash.routeConfig.Store(ROOT / brandNames.lock_stem(ROOT, "routeyard-update"))._cross_process_lock()
         with lock:
-            if (ROOT / ".openclaude-update-incomplete").exists():
+            if brandNames.data_path(ROOT, ".routeyard-update-incomplete").exists():
                 raise UnsafeUpdate("update_incomplete")
             if not routeVersion._env_flag("ROUTE_UPDATE_CHECK", True):
                 return False
             if (os.environ.get("ROUTE_UPDATE_REMOTE") or "origin") != "origin":
-                print("OpenClaude: automatic update supports origin only; skipped.")
+                print("RouteYard: automatic update supports origin only; skipped.")
                 return False
             if _session_active():
-                print("OpenClaude: active session; automatic update skipped.")
+                print("RouteYard: active session; automatic update skipped.")
                 return False
             return _update_locked(_session_active)
     except (OSError, ValueError, dash.routeConfig.ConfigError):
-        if (ROOT / ".openclaude-update-incomplete").exists():
+        if brandNames.data_path(ROOT, ".routeyard-update-incomplete").exists():
             raise UnsafeUpdate("update_incomplete") from None
-        print("OpenClaude: session or update state unavailable; automatic update skipped.")
+        print("RouteYard: session or update state unavailable; automatic update skipped.")
         return False
 
 
@@ -105,36 +109,36 @@ def _update_locked(session_check=None):
     def git(*args, timeout=None):
         return routeVersion._git(list(args), timeout=timeout)
 
-    marker = ROOT / ".openclaude-update-incomplete"
+    marker = brandNames.data_path(ROOT, ".routeyard-update-incomplete")
     if marker.exists():
         raise UnsafeUpdate("update_incomplete")
     code, dirty, _ = git("status", "--porcelain", "--untracked-files=all")
     if code != 0 or dirty:
-        print("OpenClaude: local changes or unavailable Git; automatic update skipped.")
+        print("RouteYard: local changes or unavailable Git; automatic update skipped.")
         return False
     code, branch, _ = git("symbolic-ref", "--quiet", "--short", "HEAD")
     if code != 0 or not branch:
-        print("OpenClaude: no active branch; automatic update skipped.")
+        print("RouteYard: no active branch; automatic update skipped.")
         return False
     code, initial_head, _ = git("rev-parse", "HEAD")
     if code != 0 or not re.fullmatch(r"[0-9a-f]{40,64}", initial_head):
-        print("OpenClaude: current revision unavailable; automatic update skipped.")
+        print("RouteYard: current revision unavailable; automatic update skipped.")
         return False
     if os.environ.get("ROUTE_UPDATE_BRANCH") not in (None, "", branch):
-        print("OpenClaude: configured update branch differs; automatic update skipped.")
+        print("RouteYard: configured update branch differs; automatic update skipped.")
         return False
     for name in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"):
         code, path, _ = git("rev-parse", "--git-path", name)
         if code != 0 or not path or (ROOT / path).exists():
-            print("OpenClaude: repository operation in progress; automatic update skipped.")
+            print("RouteYard: repository operation in progress; automatic update skipped.")
             return False
     code, upstream, _ = git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
     if code != 0 or upstream != "origin/" + branch:
-        print("OpenClaude: origin tracking branch is not configured; automatic update skipped.")
+        print("RouteYard: origin tracking branch is not configured; automatic update skipped.")
         return False
     code, _, _ = git("fetch", "--no-tags", "origin", branch, timeout=15)
     if code != 0:
-        print("OpenClaude: update check failed; continuing with the current version.")
+        print("RouteYard: update check failed; continuing with the current version.")
         return False
     code, remote, _ = git("rev-parse", "FETCH_HEAD")
     local_code, local, _ = git("rev-parse", "HEAD")
@@ -146,25 +150,25 @@ def _update_locked(session_check=None):
     current_version = re.fullmatch(version_pattern, local_version.strip())
     next_version = re.fullmatch(version_pattern, remote_version.strip())
     if local_version_code != 0 or remote_version_code != 0 or not current_version or not next_version:
-        print("OpenClaude: release versions cannot be compared; automatic update skipped.")
+        print("RouteYard: release versions cannot be compared; automatic update skipped.")
         return False
     if tuple(map(int, next_version.groups())) <= tuple(map(int, current_version.groups())):
         return False
     code, _, _ = git("merge-base", "--is-ancestor", local, remote)
     if code != 0:
-        print("OpenClaude: branches cannot fast-forward; automatic update skipped.")
+        print("RouteYard: branches cannot fast-forward; automatic update skipped.")
         return False
     code, dirty, _ = git("status", "--porcelain", "--untracked-files=all")
     if code != 0 or dirty:
-        print("OpenClaude: local changes detected; automatic update skipped.")
+        print("RouteYard: local changes detected; automatic update skipped.")
         return False
     if session_check is not None and session_check():
-        print("OpenClaude: active session; automatic update skipped.")
+        print("RouteYard: active session; automatic update skipped.")
         return False
     branch_code, current_branch, _ = git("symbolic-ref", "--quiet", "--short", "HEAD")
     head_code, current_head, _ = git("rev-parse", "HEAD")
     if branch_code != 0 or head_code != 0 or current_branch != branch or current_head != initial_head:
-        print("OpenClaude: checkout changed; automatic update skipped.")
+        print("RouteYard: checkout changed; automatic update skipped.")
         return False
     with marker.open("x", encoding="ascii") as handle:
         handle.write("Inspect the checkout before removing this update marker.\n")
@@ -175,10 +179,10 @@ def _update_locked(session_check=None):
         if status_code != 0 or dirty or head_code != 0 or head != local:
             raise UnsafeUpdate("update_incomplete")
         marker.unlink()
-        print("OpenClaude: update could not be applied; continuing with the current version.")
+        print("RouteYard: update could not be applied; continuing with the current version.")
         return False
     marker.unlink()
-    print("OpenClaude: update applied; restarting launcher.")
+    print("RouteYard: update applied; restarting launcher.")
     return True
 
 
@@ -232,7 +236,7 @@ def dashboard(setup=False):
             if not browser_present():
                 open_write_url()
             return True
-        print("OpenClaude: dashboard port is occupied by an unverified process.", file=sys.stderr)
+        print("RouteYard: dashboard port is occupied by an unverified process.", file=sys.stderr)
         return False
     host = "127.0.0.1"  # A newly launched dashboard uses the default IPv4 listener.
     try:
@@ -242,7 +246,7 @@ def dashboard(setup=False):
                          env={**os.environ, "DASHBOARD_TOKEN": dash.TOKEN},
                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except OSError:
-        print("OpenClaude: could not start dashboard.", file=sys.stderr)
+        print("RouteYard: could not start dashboard.", file=sys.stderr)
         return False
     for _ in range(50):
         record = dash._read_pid_record()
@@ -254,7 +258,7 @@ def dashboard(setup=False):
         if process.poll() is not None and not dash._port_open(port):
             break
         time.sleep(0.1)
-    print("OpenClaude: dashboard did not become ready.", file=sys.stderr)
+    print("RouteYard: dashboard did not become ready.", file=sys.stderr)
     return False
 
 
@@ -263,7 +267,7 @@ if __name__ == "__main__":
         try:
             sys.exit(10 if update(lock_held=True) else 0)
         except UnsafeUpdate:
-            print("OpenClaude: update incomplete; inspect the checkout before starting.", file=sys.stderr)
+            print("RouteYard: update incomplete; inspect the checkout before starting.", file=sys.stderr)
             sys.exit(20)
     if sys.argv[1:] == ["--dashboard"]:
         sys.exit(0 if dashboard() else 1)

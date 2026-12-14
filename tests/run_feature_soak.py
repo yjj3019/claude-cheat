@@ -55,7 +55,7 @@ FEATURES = {
             "tests/localAdmission.test.mjs", "tests/localCompat.test.mjs",
             "tests/localLlmIntegration.test.mjs", "tests/localUrlSafety.test.mjs",
             "tests/sharedAdmission.test.mjs", "tests/dualProvider.test.mjs",
-            "tests/laneObserver.test.mjs",
+            "tests/laneObserver.test.mjs", "tests/chatAdapter.test.mjs",
         ],
     },
     "openrouter-gateway": {
@@ -95,7 +95,7 @@ FEATURES = {
     "settings-config": {
         "note": "settings schema, history, local/OpenRouter config and gateway monitoring",
         "python": [
-            "tests.test_route_config", "tests.test_config_history", "tests.test_local_config",
+            "tests.test_brand_names", "tests.test_route_config", "tests.test_config_history", "tests.test_local_config",
             "tests.test_private_ca",
             "tests.test_openrouter_config", "tests.test_gateway_monitoring",
         ],

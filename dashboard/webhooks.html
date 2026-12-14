@@ -23,7 +23,7 @@
 
 <section class="card" aria-labelledby="webhook-add-title">
   <header class="card-h"><div><h2 id="webhook-add-title">훅 추가</h2>
-  <p class="sub">비밀 값은 저장 후 다시 보여주지 않습니다. 재전송 보호를 켠 훅(기본)은 <code>t=&lt;유닉스 초&gt;</code>를 함께 보내고 <code>"&lt;t&gt;.&lt;본문&gt;"</code>에 대한 HMAC-SHA256 hex를 <code>x-openclaude-signature: t=&lt;t&gt;,sha256=&lt;hex&gt;</code> 로 보내세요. 같은 서명은 허용 시간 안에서 한 번만 받습니다.</p></div></header>
+  <p class="sub">비밀 값은 저장 후 다시 보여주지 않습니다. 재전송 보호를 켠 훅(기본)은 <code>t=&lt;유닉스 초&gt;</code>를 함께 보내고 <code>"&lt;t&gt;.&lt;본문&gt;"</code>에 대한 HMAC-SHA256 hex를 <code>x-routeyard-signature: t=&lt;t&gt;,sha256=&lt;hex&gt;</code> 로 보내세요. 같은 서명은 허용 시간 안에서 한 번만 받습니다.</p></div></header>
   <div class="card-b">
     <div class="field"><label for="webhook-id">훅 ID (소문자 슬러그)</label>
       <input class="input" id="webhook-id" maxlength="64" placeholder="ci-failure" autocomplete="off" spellcheck="false"></div>

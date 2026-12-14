@@ -56,21 +56,22 @@ const tokens = row => row ? row.reduce((sum, value) => sum + value, 0) : 0;
 const stateText = {external:'외부 모델 사용 중', plan:'Plan 우회 중', idle:'유휴', unknown:'기록 없음'};
 const statePill = {external:'pill-ok', plan:'pill-warn', idle:'pill-mute', unknown:'pill-mute'};
 const PROVIDERS = {
-  openrouter: {title:'OpenRouter', file:'openclaude.config.yaml › openrouter', fields:[
+  openrouter: {title:'OpenRouter', file:'routeyard.config.yaml › openrouter', fields:[
     ['OPENROUTER_MODEL','모델 ID','text','vendor/model','OpenRouter 모델 목록의 정확한 ID','필수'],
     ['OPENROUTER_UPSTREAM_PROVIDER','OpenRouter 상류 공급자','provider_endpoint','Auto','선택한 모델의 지원 공급자를 고르세요. Auto는 OpenRouter 자동 선택입니다. 직접 입력도 가능하며, 지정하면 다른 공급자로 자동 전환하지 않습니다. 다음 세션부터 적용됩니다.','선택'],
     ['OPENROUTER_REASONING','Reasoning','text','off','off(기본값). 토큰 예산(예: 8192)이나 low|medium|high 같은 effort를 입력하세요. 일반 OpenRouter 세션에서만 적용합니다.','선택'],
     ['ANTHROPIC_AUTH_TOKEN','API 키','password','sk-or-...','비워 두면 저장된 키를 유지합니다','필수']]},
-  local: {title:'Local LLM', file:'openclaude.config.yaml › local', fields:[
+  local: {title:'Local LLM', file:'routeyard.config.yaml › local', fields:[
     ['LOCAL_LLM_URL','Messages URL','text','http://127.0.0.1:11434','Anthropic 호환 주소 — 호스트:포트(예: http://127.0.0.1:11434)나 …/v1까지만 입력해도 /v1/messages가 자동 적용됩니다. 저장된 주소는 일부만 표시됩니다','필수'],
     ['LOCAL_LLM_API_KEY','서버 키','password','선택 사항','필요 시 입력하고 저장 시 비면 기존 키를 유지합니다','선택'],
     ['LOCAL_LLM_MODEL','모델 ID','text','설치된 모델 ID','서버에 실제로 있는 모델 이름. 옆 목록 버튼은 저장된 주소·키로 검색하며, 주소나 연결 설정을 바꿨다면 키를 다시 입력해야 합니다','필수'],
     ['LOCAL_LLM_ALLOW_REMOTE','원격 HTTPS 허용','switch','','루프백이 아닌 HTTPS 서버를 허용합니다','선택'],
     ['LOCAL_LLM_HTTP_URL','내부 HTTP 예외','text','http://host/v1/messages','사내 서버용 예외 주소 (선택). 저장된 주소는 일부만 표시됩니다','선택'],
     ['LOCAL_LLM_MODELS_URL','모델 목록 URL','text','기본: /v1/models','모델 확인에 사용할 같은 출처 주소 (선택). 저장된 주소는 일부만 표시됩니다','선택'],
+    ['LOCAL_LLM_ALT_MODEL','보조 모델 ID','text','비워 두면 모델 하나만 사용','같은 서버·키의 두 번째 모델. 일반 Local 세션의 /model 목록에 추가됩니다. 새 세션부터 적용 (선택)','선택'],
     ['LOCAL_LLM_CONTEXT_WINDOW','컨텍스트 창(토큰)','text','비워 두면 기본값','서버가 실제로 올린 컨텍스트 크기. 80000 이상일 때만 Claude Code가 더 일찍 압축합니다 (Local 전용·호환 세션, 선택)','선택'],
     ['LOCAL_LLM_CA_FILE','사설 CA 인증서(PEM)','text','비워 두면 기본 신뢰 목록','https 서버가 사설 CA나 자체 서명 인증서를 쓸 때 그 PEM 파일의 절대 경로. 검증은 유지하고 신뢰 목록에 더합니다 (선택)','선택']]},
-  cli: {title:'CLI 모델 백엔드', file:'openclaude.config.yaml › cli', fields:[
+  cli: {title:'CLI 모델 백엔드', file:'routeyard.config.yaml › cli', fields:[
     ['CLI_KIND','CLI 종류','select','','Claude Code가 호출할 모델 백엔드. 설치·버전 지원 여부를 확인하세요','필수',['codex','grok','claude']],
     ['CLI_MODEL','모델','text','비워 두면 CLI 기본값','CLI에 넘길 모델 이름 (선택)','선택'],
     ['CLI_BINARY','실행 파일 경로','text','자동 감지','절대 경로로 고정하려면 입력합니다. 파일 이름이 CLI 종류와 정확히 같아야 합니다 (선택)','선택'],

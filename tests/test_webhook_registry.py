@@ -55,7 +55,7 @@ class WebhookTestCase(unittest.TestCase):
         self.temp = self.enterContext(tempfile.TemporaryDirectory())
         self.root = Path(self.temp)
         self.path = self.root / registry.MANIFEST_NAME
-        self.inbox = self.root / ".openclaude-trigger-inbox.jsonl"
+        self.inbox = self.root / ".routeyard-trigger-inbox.jsonl"
 
     def add(self, entry=None, *, enabled=True):
         added = registry.add_hook(entry if entry is not None else hook(), path=self.path,
@@ -266,9 +266,21 @@ class VerificationTest(WebhookTestCase):
     def test_the_signature_header_name_is_case_insensitive(self):
         self.add()
         result = registry.accept("ci-failure", BODY,
-                                 {"X-OpenClaude-Signature": sign(SECRET)}, path=self.path,
+                                 {"X-RouteYard-Signature": sign(SECRET)}, path=self.path,
                                  inbox=self.inbox, now=NOW)
         self.assertTrue(result["ok"])
+
+    def test_senders_still_using_the_old_header_names_are_accepted(self):
+        self.add()
+        headers = {"X-OpenClaude-Signature": sign(SECRET)}
+        self.assertEqual(self.accept(headers=headers)["code"], "accepted")
+
+    def test_the_old_timestamp_header_binds_a_signature(self):
+        self.add(hook(require_timestamp=True))
+        stamp = int(NOW.timestamp())
+        headers = {"x-openclaude-signature": sign_bound(SECRET, timestamp=stamp, embed=False),
+                   "x-openclaude-timestamp": str(stamp)}
+        self.assertEqual(self.accept(headers=headers)["code"], "accepted")
 
     def test_an_oversized_body_is_refused_before_the_signature_matters(self):
         self.add()

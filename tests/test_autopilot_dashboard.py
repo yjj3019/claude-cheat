@@ -235,7 +235,7 @@ class AutopilotPageTest(unittest.TestCase):
 
     def test_the_page_carries_its_title_script_and_navigation(self):
         page = dash.AUTOPILOT_PAGE
-        self.assertIn('<title>Claude-Cheat 오토파일럿</title>', page)
+        self.assertIn('<title>RouteYard 오토파일럿</title>', page)
         self.assertIn('id="autopilot-title"', page)
         self.assertIn("loadAutopilot", page)
         self.assertIn('href="/autopilot" aria-current="page">오토파일럿</a>', page)

@@ -49,7 +49,8 @@ async function fixture(t, handler, config = {}) {
           headers: { 'content-type': 'application/json' },
         }));
       }
-      assert.equal(url, localUrl, 'only the owned loopback upstream can receive a network request');
+      assert.ok(url === localUrl || url === localUrl.replace(/messages$/, 'chat/completions'),
+        'only the owned loopback upstream can receive a network request');
       attempts.push(url);
       return fetch(url, options);
     },
@@ -425,7 +426,7 @@ test('Local context errors expose a fixed diagnosis without leaking provider tex
   assert.equal(f.proCalls.length,0);
 });
 
-test('repeated Local output exhaustion preserves the caller limit and leaves the next request usable', async t => {
+test('repeated Local output exhaustion stops after one larger budget and leaves the next request usable', async t => {
   const f = await fixture(t, (_req, res) => {
     if (f.localCalls.length <= 2) {
       return json(res, { ...message(MODEL, []), stop_reason: 'max_tokens', usage: { input_tokens: 100, output_tokens: 64 } });
@@ -437,7 +438,7 @@ test('repeated Local output exhaustion preserves the caller limit and leaves the
   const error = await response.text();
   assert.match(error, /local_empty_response.*max_tokens/);
   assert.doesNotMatch(error, /check Local recovery/);
-  assert.deepEqual(f.localCalls.map(call => call.body.max_tokens), [64, 64]);
+  assert.deepEqual(f.localCalls.map(call => call.body.max_tokens), [64, 2048]);
   const next = await f.request();
   assert.equal(next.status, 200);
   assert.match(await next.text(), /local fixture answer/);

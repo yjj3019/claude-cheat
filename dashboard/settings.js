@@ -11,7 +11,7 @@ function settingsNotice(provider) {
     return `<div class="notice"><b>설정 파일 오류:</b> ${esc(entry.error.code)}${where}. 파일을 열어 고친 뒤 새로고침하세요.</div>`;
   }
   if (entry.source === 'legacy') {
-    return `<div class="notice"><b>기존 .env 파일에서 읽는 중입니다.</b> 저장하면 값이 openclaude.config.yaml로 옮겨지고 기존 파일은 그대로 남습니다.</div>`;
+    return `<div class="notice"><b>기존 .env 파일에서 읽는 중입니다.</b> 저장하면 값이 routeyard.config.yaml로 옮겨지고 기존 파일은 그대로 남습니다.</div>`;
   }
   return '';
 }
@@ -123,7 +123,7 @@ function renderSettings(force) {
       const effectivePlaceholder = field.secret && field.set
         ? `저장됨 (${field.preview}) — 변경할 때만 입력` : placeholder;
       const picker = name.endsWith('_MODEL')
-        ? `<button class="btn btn-sm btn-ghost" type="button" data-picker="${provider}">목록</button>` : '';
+        ? `<button class="btn btn-sm btn-ghost" type="button" data-picker="${provider}" data-picker-field="${name}">목록</button>` : '';
       const reveal = field.secret && type === 'password'
         ? `<button class="btn btn-sm btn-ghost" type="button" data-reveal="${id}">보기</button>` : '';
       const cleared = CLEAR.has(`${provider}:${name}`);
@@ -195,7 +195,7 @@ let SELECTED = null;
 
 function initialProvider() {
   let saved = null;
-  try { saved = localStorage.getItem('openclaude.provider'); } catch (error) { saved = null; }
+  try { saved = localStorage.getItem('routeyard.provider') || localStorage.getItem('openclaude.provider'); } catch (error) { saved = null; }
   if (saved && PROVIDERS[saved]) return saved;
   const pending = Object.keys(PROVIDERS).filter(provider => provider !== 'cli').find(provider => !providerReady(provider));
   return pending || 'openrouter';
@@ -257,7 +257,7 @@ function wireSettings() {
     });
   });
   document.querySelectorAll('#settings [data-picker]').forEach(button => {
-    button.addEventListener('click', () => openModelPicker(button.dataset.picker));
+    button.addEventListener('click', () => openModelPicker(button.dataset.picker, button.dataset.pickerField));
   });
   document.querySelectorAll('#settings select.input').forEach(select => {
     select.addEventListener('change', () => select.dispatchEvent(new Event('input', {bubbles: true})));
@@ -439,7 +439,7 @@ const providerSelect = document.getElementById('provider-select');
 if (providerSelect) providerSelect.addEventListener('change', () => {
   if (!PROVIDERS[providerSelect.value]) return;
   SELECTED = providerSelect.value;
-  try { localStorage.setItem('openclaude.provider', SELECTED); } catch (error) { /* a per-viewer convenience only */ }
+  try { localStorage.setItem('routeyard.provider', SELECTED); } catch (error) { /* a per-viewer convenience only */ }
   applyVisibility();
 });
 
@@ -451,12 +451,12 @@ const GUIDE = `<section class="card col-12"><header class="card-h">
   <div class="card-b">
     <ol class="steps">
       <li>위에서 <b>사용할 서비스</b>를 고르고, 값을 입력한 뒤 <b>모델 확인</b>으로 검증하고 <b>저장</b>합니다.</li>
-      <li>진행 중인 요청을 마치고 세션을 종료한 뒤 <code>OpenClaude.ps1</code>을 다시 실행합니다.</li>
+      <li>진행 중인 요청을 마치고 세션을 종료한 뒤 <code>RouteYard.ps1</code>을 다시 실행합니다.</li>
       <li>대시보드에서 현재 세션과 최근 경로를 확인합니다. 연결 테스트에는 외부 호출과 비용이 발생할 수 있습니다.</li>
     </ol>
     <div class="hairline"></div>
     <div class="meta-line"><span class="k">보안</span><span>키는 브라우저로 다시 전송되지 않고, 저장에는 세션 토큰이 필요합니다.</span></div>
-    <div class="meta-line"><span class="k">백업</span><span>저장 전 내용은 <span class="mono">openclaude.config.yaml.bak</span>에 남습니다.</span></div>
+    <div class="meta-line"><span class="k">백업</span><span>저장 전 내용은 <span class="mono">routeyard.config.yaml.bak</span>에 남습니다.</span></div>
     <div class="actions"><a class="btn" href="/">대시보드로 이동</a></div>
   </div></section>`;
 
@@ -471,11 +471,12 @@ function cliCatalogError(code) {
     cache_unavailable:'Codex \ubaa8\ub378 \uce90\uc2dc\uac00 \uc5c6\uc2b5\ub2c8\ub2e4.', cache_invalid:'Codex \uce90\uc2dc \ud615\uc2dd\uc774 \uc62c\ubc14\ub974\uc9c0 \uc54a\uc2b5\ub2c8\ub2e4.',
     empty_catalog:'\ud45c\uc2dc\ud560 \ubaa8\ub378\uc774 \uc5c6\uc2b5\ub2c8\ub2e4.', invalid_cli_kind:'CLI \uc885\ub958\ub97c \uba3c\uc800 \uc120\ud0dd\ud558\uc138\uc694.'})[code] || '\ubaa9\ub85d\uc744 \uac00\uc838\uc624\uc9c0 \ubabb\ud588\uc2b5\ub2c8\ub2e4.';
 }
-async function openModelPicker(provider) {
+async function openModelPicker(provider, fieldName) {
   const spec = PROVIDERS[provider];
   const cliKind = provider === 'cli' ? document.getElementById('cfg-cli-CLI_KIND')?.value : null;
   const sequence = ++pickerSequence;
-  const modelField = spec.fields.find(([name]) => name.endsWith('_MODEL'))?.[0];
+  // The pressed button names its own field: a provider can have more than one model.
+  const modelField = fieldName || spec.fields.find(([name]) => name.endsWith('_MODEL'))?.[0];
   const target = modelField ? document.getElementById(`cfg-${provider}-${modelField}`) : null;
   const modal = document.createElement('div');
   modal.className = 'modal-backdrop';
@@ -608,7 +609,7 @@ function renderDefaultProvider() {
   const active = CONFIG && CONFIG.active_session && CONFIG.active_session.provider;
   status.textContent = '저장된 기본값: ' + titles[select.value] +
     (active ? ' · 현재 세션: ' + (titles[active] || active) : '') +
-    ' · 실행 명령: .\\OpenClaude.ps1';
+    ' · 실행 명령: .\\RouteYard.ps1';
 }
 const renderPickerWithSettings = renderPicker;
 renderPicker = function () {

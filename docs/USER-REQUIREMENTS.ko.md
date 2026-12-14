@@ -6,7 +6,7 @@
 
 ## R1. 옵션 없이 지정 모델(OpenRouter)로 라우팅
 
-**요구**: `OpenClaude`를 옵션 없이 실행해 저장된 기본 서비스가 OpenRouter이면, **별도의 `-OpenRouterCompat` 없이** 설정한 OpenRouter 모델로 라우팅되어야 합니다. Plan은 실험적 기능·미지원 요청처럼 외부로 보낼 수 없는 경우에만 폴백으로 사용합니다.
+**요구**: `RouteYard`를 옵션 없이 실행해 저장된 기본 서비스가 OpenRouter이면, **별도의 `-OpenRouterCompat` 없이** 설정한 OpenRouter 모델로 라우팅되어야 합니다. Plan은 실험적 기능·미지원 요청처럼 외부로 보낼 수 없는 경우에만 폴백으로 사용합니다.
 
 **수용 기준**
 
@@ -40,7 +40,7 @@
 | --- | --- | --- |
 | R2 | 대시보드 쓰기 토큰은 재시작해도 유지되어 열어 둔 탭이 계속 동작해야 한다 | `.dashboard.token`, `tests/test_route_dashboard.py::TokenPersistenceTests` |
 | R3 | CLI 자동 검색으로 감지된 CLI 종류·실행 파일 경로를 채울 수 있어야 한다 | `routeDashboard.py`의 `autoDetectCli`, `tests/dashboard_dom.test.mjs` |
-| R4 | 설치 후 어느 폴더에서나 `OpenClaude`·`OpenClaudeDashboard`·`installLauncher`가 동작해야 한다 | `.cmd` 포워더, 사용자 PATH 자동 등록, `tests/test_install_launcher.py` |
+| R4 | 설치 후 어느 폴더에서나 `RouteYard`·`RouteYardDashboard`·`installLauncher`가 동작해야 한다 | `.cmd` 포워더, 사용자 PATH 자동 등록, `tests/test_install_launcher.py` |
 | R5 | PowerShell 실행 정책이 서명을 요구하는 터미널에서도 실행되어야 한다 | `.cmd` 진입점(`-ExecutionPolicy Bypass`), README 실행 정책 절 |
 | R6 | 문제를 기다리지 않고 먼저 알리는 능동형 모니터링(배지·알림·복구·경고)을 유지해야 한다 | `proactive_alerts`, 탭 제목 배지, `tests/dashboard_dom.test.mjs`·`ProactiveReactionTests` |
 | R7 | 프록시 성능·모니터링 개선을 지속적으로 연구하고 기록해야 한다 | `docs/PROXY-PERFORMANCE-MONITORING-RESEARCH.ko.md`, `tests/metrics.test.mjs` |

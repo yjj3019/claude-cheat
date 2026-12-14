@@ -761,7 +761,7 @@ class AlertTests(unittest.TestCase):
 class DiagnosticsTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.path = self.root / "openclaude.config.yaml"
+        self.path = self.root / "routeyard.config.yaml"
         self.store = dash.routeConfig.Store(self.path)
         self.store.write_provider("local", {"LOCAL_LLM_URL": "http://127.0.0.1:11434/v1/messages",
                                             "LOCAL_LLM_MODEL": "fixture-local", "LOCAL_LLM_API_KEY": "private-api-key-fixture"})
@@ -1469,7 +1469,7 @@ class ProxyStaleTests(unittest.TestCase):
             alerts = dash.build_alerts(routing, dash._empty_usage(), {"ok": False}, {"ok": False})
         stale = [alert for alert in alerts if alert["title"] == "실행기 재시작 필요"]
         self.assertEqual(len(stale), 1)
-        self.assertEqual(stale[0]["command"], ".\\OpenClaude.ps1")
+        self.assertEqual(stale[0]["command"], ".\\RouteYard.ps1")
 
     def test_stale_proxy_raises_a_restart_alert(self):
         routing = self.routing("2026-10-25T02:40:00Z")
@@ -1672,7 +1672,7 @@ class ConfigTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(mock.patch.object(dash, "live_sessions", return_value=[]))
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.path = self.root / "openclaude.config.yaml"
+        self.path = self.root / "routeyard.config.yaml"
         self.files = {
             "openrouter": {"path": self.path, "secret": {"ANTHROPIC_AUTH_TOKEN"},
                            "required": ("ANTHROPIC_AUTH_TOKEN", "OPENROUTER_MODEL"),
@@ -1988,7 +1988,7 @@ class ConfigTests(unittest.TestCase):
         self.assertIn("future:\n  kind: codex", text.replace("\r\n", "\n"))
         self.assertEqual(dash.read_settings("openrouter"),
                          {"OPENROUTER_MODEL": "vendor/new", "ANTHROPIC_AUTH_TOKEN": "sk-or-v1-abcdefghijkl"})
-        self.assertTrue((self.root / "openclaude.config.yaml.bak").is_file())
+        self.assertTrue((self.root / "routeyard.config.yaml.bak").is_file())
 
     def test_save_writes_a_new_secret_when_provided(self):
         self.put_openrouter("vendor/a")
@@ -2113,7 +2113,7 @@ class ConfigTests(unittest.TestCase):
         request.assert_not_called()
 
     def test_first_save_seeds_comments_from_the_example_file(self):
-        example = self.root / "openclaude.config.example.yaml"
+        example = self.root / "routeyard.config.example.yaml"
         example.write_text('# shipped comment\nopenrouter:\n  model: ""\n  api_key: ""\n', encoding="utf-8")
         self.assertFalse(self.path.exists())
         dash.save_config("openrouter", {"OPENROUTER_MODEL": "vendor/a",
@@ -2174,7 +2174,7 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaises(dash.routeConfig.ConfigError):
             dash.save_config("openrouter", {"OPENROUTER_MODEL": "vendor/b", "ANTHROPIC_AUTH_TOKEN": "sk-or-v1-abcdefghijkl"})
         self.assertEqual(self.path.read_bytes(), before)
-        self.assertFalse((self.root / "openclaude.config.yaml.bak").exists())
+        self.assertFalse((self.root / "routeyard.config.yaml.bak").exists())
 
 
 class RouteTailTests(unittest.TestCase):
@@ -2414,10 +2414,10 @@ class ModelCatalogTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.files = {
-            "openrouter": {"path": self.root / "openclaude.config.yaml", "secret": {"ANTHROPIC_AUTH_TOKEN"},
+            "openrouter": {"path": self.root / "routeyard.config.yaml", "secret": {"ANTHROPIC_AUTH_TOKEN"},
                            "required": ("ANTHROPIC_AUTH_TOKEN", "OPENROUTER_MODEL"),
                            "fields": ("OPENROUTER_MODEL", "ANTHROPIC_AUTH_TOKEN")},
-            "local": {"path": self.root / "openclaude.config.yaml", "secret": {"LOCAL_LLM_API_KEY"},
+            "local": {"path": self.root / "routeyard.config.yaml", "secret": {"LOCAL_LLM_API_KEY"},
                       "required": ("LOCAL_LLM_URL", "LOCAL_LLM_MODEL"),
                       "fields": ("LOCAL_LLM_URL", "LOCAL_LLM_MODEL", "LOCAL_LLM_API_KEY",
                                  "LOCAL_LLM_ALLOW_REMOTE", "LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL")},
@@ -2425,7 +2425,7 @@ class ModelCatalogTests(unittest.TestCase):
         self.enterContext(mock.patch.object(dash, "CONFIG_FILES", self.files))
         self.enterContext(mock.patch.object(dash, "_MODELS_CACHE", {}))
         self.enterContext(mock.patch.object(dash, "_PROVIDER_ENDPOINTS_CACHE", {}))
-        (self.root / "openclaude.config.yaml").write_text(
+        (self.root / "routeyard.config.yaml").write_text(
             'openrouter:\n  api_key: "sk-or-v1-abcdefghijkl"\n  model: "vendor/a"\n', encoding="utf-8")
 
     def test_openrouter_list_is_parsed_with_pricing_and_context(self):
@@ -2593,7 +2593,7 @@ class ModelCatalogTests(unittest.TestCase):
             dash._models_endpoint("local", {"LOCAL_LLM_URL": "not a url"})
 
     def test_ollama_style_list_is_accepted(self):
-        settings = self.root / "openclaude.config.yaml"
+        settings = self.root / "routeyard.config.yaml"
         settings.write_text(settings.read_text(encoding="utf-8")
                             + 'local:\n  url: "http://127.0.0.1:11434/v1/messages"\n  model: "llama3:8b"\n',
                             encoding="utf-8")
@@ -3499,7 +3499,7 @@ class CliSettingsTests(unittest.TestCase):
         import types
 
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.path = self.root / "openclaude.config.yaml"
+        self.path = self.root / "routeyard.config.yaml"
         files = {name: {**spec, "path": self.path} for name, spec in dash.CONFIG_FILES.items()}
         self.enterContext(mock.patch.object(dash, "CONFIG_FILES", files))
 
@@ -3798,7 +3798,7 @@ class UrlMaskingTests(unittest.TestCase):
 
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.path = self.root / "openclaude.config.yaml"
+        self.path = self.root / "routeyard.config.yaml"
         self.enterContext(mock.patch.object(dash, "CONFIG_FILES", {"local": {
             "path": self.path,
             "secret": {"LOCAL_LLM_API_KEY", "LOCAL_LLM_URL", "LOCAL_LLM_HTTP_URL", "LOCAL_LLM_MODELS_URL"},
@@ -3874,7 +3874,7 @@ class UrlMaskingTests(unittest.TestCase):
                 dash.save_config("local", {"LOCAL_LLM_MODEL": "llama"}, clear=bad)
             self.assertEqual(str(caught.exception), "invalid_clear")
         self.assertEqual(self.path.read_text(encoding="utf-8"), before)
-        self.assertFalse((self.root / "openclaude.config.yaml.bak").exists())
+        self.assertFalse((self.root / "routeyard.config.yaml.bak").exists())
 
     def test_clearing_the_exception_a_url_depends_on_is_rejected(self):
         internal = "http://llm.corp.example/v1/messages"
@@ -3937,7 +3937,7 @@ class LegacyMigrationSaveTests(unittest.TestCase):
 
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.config = self.root / "openclaude.config.yaml"
+        self.config = self.root / "routeyard.config.yaml"
         self.enterContext(mock.patch.object(dash, "CONFIG_FILES", {
             "openrouter": {"path": self.config,
                            "secret": {"ANTHROPIC_AUTH_TOKEN"},
@@ -4710,7 +4710,7 @@ class CliAutoDetectFlowTests(unittest.TestCase):
         import threading
 
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.path = self.root / "openclaude.config.yaml"
+        self.path = self.root / "routeyard.config.yaml"
         files = {name: {**spec, "path": self.path} for name, spec in dash.CONFIG_FILES.items()}
         self.enterContext(mock.patch.object(dash, "CONFIG_FILES", files))
         # A pinned path must be an existing file whose name matches the kind.
@@ -5419,14 +5419,14 @@ class AttentionQueueTests(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         dash.ATTENTION_FILE = self.root / ".dashboard-attention.json"
         self.alert = {"level": "critical", "title": "테스트 주의", "detail": "조치가 필요합니다",
-                      "code": "test_attention", "command": ".\\OpenClaude.ps1"}
+                      "code": "test_attention", "command": ".\\RouteYard.ps1"}
 
     def test_open_ack_snooze_resolve_and_reopen(self):
         first = dash.attention_snapshot([self.alert])
         item_id = first["items"][0]["id"]
         self.assertEqual(first["counts"]["open"], 1)
         self.assertEqual(first["counts"]["critical"], 1)
-        self.assertEqual(first["items"][0]["command"], ".\\OpenClaude.ps1")
+        self.assertEqual(first["items"][0]["command"], ".\\RouteYard.ps1")
 
         dash.attention_action(item_id, "ack")
         acked = dash.attention_snapshot([self.alert])
@@ -5537,6 +5537,20 @@ class AttentionOccurrenceTests(unittest.TestCase):
         self.assertEqual(self.shot([self.alert], self.first, self.later)["items"][0]["age_seconds"], 0)
         again = self.shot([self.alert], self.first, self.later + dash.timedelta(minutes=2))["items"][0]
         self.assertEqual(again["age_seconds"], 120)
+
+
+class SecondLocalModelConfigTests(unittest.TestCase):
+    def test_the_second_local_model_is_saved_and_cleared(self):
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "routeyard.config.yaml"
+        spec = {**dash.CONFIG_FILES["local"], "path": path}
+        self.enterContext(mock.patch.dict(dash.CONFIG_FILES, {"local": spec}))
+        path.write_text('local:\n  url: "http://127.0.0.1:11434/v1/messages"\n  model: "first"\n', encoding="utf-8")
+        dash.save_config("local", {"LOCAL_LLM_ALT_MODEL": "second"})
+        self.assertEqual(dash.read_settings("local")["LOCAL_LLM_ALT_MODEL"], "second")
+        self.assertEqual(dash.config_snapshot()["local"]["fields"]["LOCAL_LLM_ALT_MODEL"]["value"], "second")
+        dash.save_config("local", {}, clear=["LOCAL_LLM_ALT_MODEL"])
+        self.assertEqual(dash.read_settings("local").get("LOCAL_LLM_ALT_MODEL", ""), "")
+        self.assertEqual(dash.read_settings("local")["LOCAL_LLM_MODEL"], "first")
 
 
 class VersionCacheTests(unittest.TestCase):

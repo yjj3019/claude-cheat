@@ -204,7 +204,7 @@ def make_store(tmp, **files):
     for name, content in files.items():
         data = content if isinstance(content, bytes) else content.encode("utf-8")
         (Path(tmp) / name).write_bytes(data)
-    return cfg.Store(Path(tmp) / "openclaude.config.yaml")
+    return cfg.Store(Path(tmp) / "routeyard.config.yaml")
 
 
 class StoreTests(unittest.TestCase):
@@ -220,7 +220,7 @@ class StoreTests(unittest.TestCase):
         # The dashboard snapshot loop re-reads every service every few seconds. The stat
         # cache must be transparent (same values), skip re-reading while unchanged, and
         # invalidate on save so a stored change is never served stale.
-        store = make_store(self.tmp, **{"openclaude.config.yaml": 'openrouter:\n  model: "vendor/a"\n'})
+        store = make_store(self.tmp, **{"routeyard.config.yaml": 'openrouter:\n  model: "vendor/a"\n'})
         first = store.read_provider("openrouter")
         before = store._cache
         with mock.patch.object(Path, "read_bytes", side_effect=AssertionError("unchanged settings were re-read")):
@@ -239,22 +239,22 @@ class StoreTests(unittest.TestCase):
     def test_reset_credentials_sanitizes_primary_backup_and_legacy_without_touching_other_values(self):
         main = 'openrouter:\n  model: "vendor/a"\n  api_key: "SECRET_MAIN" # SECRET_COMMENT\nlocal:\n  model: "keep"\n  api_key: "OTHER_KEY"\nrouting:\n  default_provider: "openrouter"\n'
         backup = main.replace('SECRET_MAIN', 'SECRET_BACKUP')
-        store = make_store(self.tmp, **{"openclaude.config.yaml": main,
-            "openclaude.config.yaml.bak": backup,
+        store = make_store(self.tmp, **{"routeyard.config.yaml": main,
+            "routeyard.config.yaml.bak": backup,
             ".env.openrouter": "ANTHROPIC_AUTH_TOKEN=SECRET_LEGACY\nOPENROUTER_MODEL=vendor/old\nEXTRA=keep\n"})
         store.reset_provider("openrouter", "credential")
         self.assertEqual(store.read_provider("openrouter"), {"OPENROUTER_MODEL": "vendor/a"})
         self.assertEqual(store.read_provider("local")["LOCAL_LLM_API_KEY"], "OTHER_KEY")
         self.assertEqual(store.default_provider(), "openrouter")
-        for name in ("openclaude.config.yaml", "openclaude.config.yaml.bak", ".env.openrouter"):
+        for name in ("routeyard.config.yaml", "routeyard.config.yaml.bak", ".env.openrouter"):
             self.assertNotIn("SECRET_", (Path(self.tmp) / name).read_text(encoding="utf-8"))
         self.assertIn("EXTRA=keep", (Path(self.tmp) / ".env.openrouter").read_text(encoding="utf-8"))
         store.write_provider("openrouter", {"OPENROUTER_MODEL": "vendor/new"})
-        self.assertNotIn("SECRET_", (Path(self.tmp) / "openclaude.config.yaml.bak").read_text(encoding="utf-8"))
+        self.assertNotIn("SECRET_", (Path(self.tmp) / "routeyard.config.yaml.bak").read_text(encoding="utf-8"))
 
     def test_reset_preserves_bom_and_crlf_and_rejects_hardlinks(self):
         raw = b'\xef\xbb\xbfopenrouter:\r\n  api_key: "SECRET"\r\n  model: "vendor/a"\r\n'
-        store = make_store(self.tmp, **{"openclaude.config.yaml": raw})
+        store = make_store(self.tmp, **{"routeyard.config.yaml": raw})
         store.reset_provider("openrouter", "credential")
         result = store.path.read_bytes()
         self.assertTrue(result.startswith(b'\xef\xbb\xbf'))
@@ -280,7 +280,7 @@ class StoreTests(unittest.TestCase):
         self.assertNotIn("LOCAL_SECRET", store.path.read_text(encoding="utf-8"))
 
     def test_credential_reset_preserves_legacy_non_secret_values_when_section_missing(self):
-        store = make_store(self.tmp, **{"openclaude.config.yaml": 'openrouter:\n  model: "vendor/a"\n',
+        store = make_store(self.tmp, **{"routeyard.config.yaml": 'openrouter:\n  model: "vendor/a"\n',
             ".env.local-llm": "LOCAL_LLM_URL=http://127.0.0.1:11434/v1/messages\nLOCAL_LLM_MODEL=llama\nLOCAL_LLM_API_KEY=SECRET\n"})
         store.reset_provider("local", "credential")
         values = store.read_provider("local")
@@ -290,25 +290,25 @@ class StoreTests(unittest.TestCase):
         self.assertNotIn("SECRET", (Path(self.tmp) / ".env.local-llm").read_text(encoding="utf-8"))
 
     def test_reset_rejects_invalid_backups_and_reports_partial_failure(self):
-        store = make_store(self.tmp, **{"openclaude.config.yaml": VALID, "openclaude.config.yaml.bak": "bad yaml"})
+        store = make_store(self.tmp, **{"routeyard.config.yaml": VALID, "routeyard.config.yaml.bak": "bad yaml"})
         with self.assertRaisesRegex(cfg.ConfigError, "reset_invalid_file"):
             store.reset_provider("local", "service")
         self.assertEqual(store.path.read_text(encoding="utf-8"), VALID)
-        (Path(self.tmp) / "openclaude.config.yaml.bak").write_text(VALID, encoding="utf-8")
+        (Path(self.tmp) / "routeyard.config.yaml.bak").write_text(VALID, encoding="utf-8")
         with mock.patch.object(cfg, "_replace_with_retry", side_effect=[True, False]):
             with self.assertRaisesRegex(cfg.ConfigError, "reset_incomplete"):
                 store.reset_provider("local", "credential")
         self.assertEqual(store.path.read_text(encoding="utf-8"), VALID)
 
     def test_reads_environment_style_names(self):
-        store = make_store(self.tmp, **{"openclaude.config.yaml": VALID})
+        store = make_store(self.tmp, **{"routeyard.config.yaml": VALID})
         self.assertEqual(store.read_provider("openrouter"),
                          {"OPENROUTER_MODEL": "vendor/model", "ANTHROPIC_AUTH_TOKEN": "sk-or-v1-abcdefghijkl"})
         self.assertEqual(store.read_provider("local")["LOCAL_LLM_URL"], "http://127.0.0.1:11434/v1/messages")
         self.assertEqual(store.source("local"), "yaml")
 
     def test_upstream_provider_round_trip_and_clear(self):
-        store = make_store(self.tmp, **{"openclaude.config.yaml": VALID})
+        store = make_store(self.tmp, **{"routeyard.config.yaml": VALID})
         store.write_provider("openrouter", {"OPENROUTER_UPSTREAM_PROVIDER": "open-inference/fp4"})
         self.assertEqual(store.read_provider("openrouter")["OPENROUTER_UPSTREAM_PROVIDER"], "open-inference/fp4")
         self.assertIn('provider: "open-inference/fp4"', store.path.read_text(encoding="utf-8"))
@@ -327,26 +327,26 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(store.source("openrouter"), "legacy")
 
     def test_fallback_is_per_service_so_a_partial_file_does_not_hide_legacy_settings(self):
-        store = make_store(self.tmp, **{"openclaude.config.yaml": 'local:\n  model: "l"\n',
+        store = make_store(self.tmp, **{"routeyard.config.yaml": 'local:\n  model: "l"\n',
                                         ".env.openrouter": "OPENROUTER_MODEL=vendor/old\n"})
         self.assertEqual(store.read_provider("local"), {"LOCAL_LLM_MODEL": "l"})
         self.assertEqual(store.read_provider("openrouter"), {"OPENROUTER_MODEL": "vendor/old"})
 
     def test_a_present_section_is_authoritative_even_when_empty(self):
-        store = make_store(self.tmp, **{"openclaude.config.yaml": "openrouter:\n",
+        store = make_store(self.tmp, **{"routeyard.config.yaml": "openrouter:\n",
                                         ".env.openrouter": "OPENROUTER_MODEL=vendor/old\n"})
         self.assertEqual(store.read_provider("openrouter"), {})
 
     def test_empty_values_read_as_unset(self):
-        store = make_store(self.tmp, **{"openclaude.config.yaml": 'local:\n  url: ""\n  model: "m"\n  models_url: ""\n'})
+        store = make_store(self.tmp, **{"routeyard.config.yaml": 'local:\n  url: ""\n  model: "m"\n  models_url: ""\n'})
         self.assertEqual(store.read_provider("local"), {"LOCAL_LLM_MODEL": "m"})
 
     def test_local_context_window_round_trips(self):
-        store = make_store(self.tmp, **{"openclaude.config.yaml": 'local:\n  model: "m"\n  context_window: "128000"\n'})
+        store = make_store(self.tmp, **{"routeyard.config.yaml": 'local:\n  model: "m"\n  context_window: "128000"\n'})
         self.assertEqual(store.read_provider("local")["LOCAL_LLM_CONTEXT_WINDOW"], "128000")
 
     def test_the_shipped_example_is_valid_and_configures_nothing(self):
-        example = Path(__file__).resolve().parents[1] / "openclaude.config.example.yaml"
+        example = Path(__file__).resolve().parents[1] / "routeyard.config.example.yaml"
         doc = cfg.parse(example.read_text(encoding="utf-8"))
         self.assertEqual(doc.errors, [])
         for name in cfg.SECTIONS:
@@ -355,9 +355,9 @@ class StoreTests(unittest.TestCase):
             expected = set(cfg.SECTIONS[name]["keys"])
             self.assertEqual(set(doc.sections[name]["values"]), expected, name)
         # seeding a first save from it must not make an unconfigured service look configured
-        shutil_target = Path(self.tmp) / "openclaude.config.example.yaml"
+        shutil_target = Path(self.tmp) / "routeyard.config.example.yaml"
         shutil_target.write_bytes(example.read_bytes())
-        store = cfg.Store(Path(self.tmp) / "openclaude.config.yaml")
+        store = cfg.Store(Path(self.tmp) / "routeyard.config.yaml")
         store.write_provider("openrouter", {"OPENROUTER_MODEL": "vendor/m"})
         self.assertEqual(store.read_provider("local"), {"LOCAL_LLM_ALLOW_REMOTE": "false"})
         self.assertEqual(store.read_provider("openrouter"), {"OPENROUTER_MODEL": "vendor/m"})
@@ -373,22 +373,22 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(store.read_provider("openrouter"), {"OPENROUTER_MODEL": "vendor/old"})
         with self.assertRaises(cfg.ConfigError):
             store.write_provider("cli", {"NOT_A_KEY": "x"})
-        broken = make_store(tempfile.mkdtemp(dir=self.tmp), **{"openclaude.config.yaml": 'cli:\n  kinds: "x"\n'})
+        broken = make_store(tempfile.mkdtemp(dir=self.tmp), **{"routeyard.config.yaml": 'cli:\n  kinds: "x"\n'})
         with self.assertRaises(cfg.ConfigError):
             broken.read_provider("cli")
 
     def test_error_scope_section_versus_document(self):
-        store = make_store(self.tmp, **{"openclaude.config.yaml": 'openrouter:\n  modle: "x"\nlocal:\n  model: "m"\n'})
+        store = make_store(self.tmp, **{"routeyard.config.yaml": 'openrouter:\n  modle: "x"\nlocal:\n  model: "m"\n'})
         with self.assertRaises(cfg.ConfigError) as caught:
             store.read_provider("openrouter")
         self.assertEqual((caught.exception.code, caught.exception.line), ("unknown_key", 2))
         self.assertEqual(store.read_provider("local"), {"LOCAL_LLM_MODEL": "m"})
-        broken = make_store(self.tmp, **{"openclaude.config.yaml": 'garbage\nlocal:\n  model: "m"\n'})
+        broken = make_store(self.tmp, **{"routeyard.config.yaml": 'garbage\nlocal:\n  model: "m"\n'})
         with self.assertRaises(cfg.ConfigError):
             broken.read_provider("local")
 
     def test_a_save_in_one_service_can_repair_a_file_broken_elsewhere(self):
-        store = make_store(self.tmp, **{"openclaude.config.yaml": 'openrouter:\n  modle: "x"\nlocal:\n  model: "m"\n'})
+        store = make_store(self.tmp, **{"routeyard.config.yaml": 'openrouter:\n  modle: "x"\nlocal:\n  model: "m"\n'})
         store.write_provider("local", {"LOCAL_LLM_MODEL": "n"})
         self.assertEqual(store.read_provider("local"), {"LOCAL_LLM_MODEL": "n"})
 
@@ -396,33 +396,33 @@ class StoreTests(unittest.TestCase):
         # The save gate checks the provider's own section, not just document-level errors:
         # persisting over a broken section would make the save look accepted while the
         # next read rejects the file.
-        store = make_store(self.tmp, **{"openclaude.config.yaml": 'openrouter:\n  modle: "x"\nlocal:\n  model: "m"\n'})
+        store = make_store(self.tmp, **{"routeyard.config.yaml": 'openrouter:\n  modle: "x"\nlocal:\n  model: "m"\n'})
         with self.assertRaises(cfg.ConfigError) as caught:
             store.write_provider("openrouter", {"OPENROUTER_MODEL": "vendor/new"})
         self.assertEqual(caught.exception.code, "unknown_key")
         self.assertEqual(store.read_provider("local"), {"LOCAL_LLM_MODEL": "m"})
 
     def test_undecodable_settings_file_is_never_rewritten(self):
-        store = make_store(self.tmp, **{"openclaude.config.yaml": b'openrouter:\n  model: "\xff"\n'})
-        before = (Path(self.tmp) / "openclaude.config.yaml").read_bytes()
+        store = make_store(self.tmp, **{"routeyard.config.yaml": b'openrouter:\n  model: "\xff"\n'})
+        before = (Path(self.tmp) / "routeyard.config.yaml").read_bytes()
         for action in (lambda: store.read_provider("openrouter"),
                        lambda: store.write_provider("openrouter", {"OPENROUTER_MODEL": "m"})):
             with self.assertRaises(cfg.ConfigError) as caught:
                 action()
             self.assertEqual(caught.exception.code, "config_not_utf8")
-        self.assertEqual((Path(self.tmp) / "openclaude.config.yaml").read_bytes(), before)
-        self.assertEqual(self.names(), ["openclaude.config.yaml"])
+        self.assertEqual((Path(self.tmp) / "routeyard.config.yaml").read_bytes(), before)
+        self.assertEqual(self.names(), ["routeyard.config.yaml"])
 
     def test_first_save_starts_from_the_example_and_keeps_its_comments(self):
         example = '# Example\nopenrouter:\n  model: ""   # vendor/model\n  api_key: ""\nlocal:\n  url: ""\n'
-        store = make_store(self.tmp, **{"openclaude.config.example.yaml": example})
+        store = make_store(self.tmp, **{"routeyard.config.example.yaml": example})
         store.write_provider("openrouter", {"OPENROUTER_MODEL": "vendor/m", "ANTHROPIC_AUTH_TOKEN": "sk-or-x"})
-        text = (Path(self.tmp) / "openclaude.config.yaml").read_text(encoding="utf-8")
+        text = (Path(self.tmp) / "routeyard.config.yaml").read_text(encoding="utf-8")
         self.assertIn("# Example", text)
         self.assertIn("local:", text)
         self.assertEqual(store.read_provider("openrouter"),
                          {"OPENROUTER_MODEL": "vendor/m", "ANTHROPIC_AUTH_TOKEN": "sk-or-x"})
-        self.assertNotIn("openclaude.config.yaml.bak", self.names())  # nothing to back up yet
+        self.assertNotIn("routeyard.config.yaml.bak", self.names())  # nothing to back up yet
 
     def test_first_save_migrates_every_legacy_service_and_leaves_legacy_files_alone(self):
         legacy_or = "ANTHROPIC_AUTH_TOKEN=sk-or-keepme\nOPENROUTER_MODEL=vendor/old\n"
@@ -452,9 +452,9 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(store.read_provider("local")["LOCAL_LLM_API_KEY"], "abc'")
 
     def test_second_save_keeps_a_backup_of_the_previous_text(self):
-        store = make_store(self.tmp, **{"openclaude.config.yaml": VALID})
+        store = make_store(self.tmp, **{"routeyard.config.yaml": VALID})
         store.write_provider("openrouter", {"OPENROUTER_MODEL": "vendor/other"})
-        backup = (Path(self.tmp) / "openclaude.config.yaml.bak").read_text(encoding="utf-8")
+        backup = (Path(self.tmp) / "routeyard.config.yaml.bak").read_text(encoding="utf-8")
         self.assertEqual(backup, VALID)
         self.assertNotIn("vendor/other", backup)
 
@@ -465,8 +465,8 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.names(), [])
 
     def test_a_failed_replace_keeps_the_original_and_removes_the_staging_file(self):
-        store = make_store(self.tmp, **{"openclaude.config.yaml": VALID})
-        before = (Path(self.tmp) / "openclaude.config.yaml").read_bytes()
+        store = make_store(self.tmp, **{"routeyard.config.yaml": VALID})
+        before = (Path(self.tmp) / "routeyard.config.yaml").read_bytes()
         locked = PermissionError(13, "in use")
         locked.winerror = 32
         with mock.patch.object(cfg.os, "replace", side_effect=locked) as replace, \
@@ -474,11 +474,11 @@ class StoreTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 store.write_provider("openrouter", {"OPENROUTER_MODEL": "vendor/other"})
         self.assertEqual(replace.call_count, 4)  # retried, then gave up
-        self.assertEqual((Path(self.tmp) / "openclaude.config.yaml").read_bytes(), before)
+        self.assertEqual((Path(self.tmp) / "routeyard.config.yaml").read_bytes(), before)
         self.assertFalse([n for n in self.names() if n.endswith(".tmp")])
 
     def test_a_transient_sharing_violation_is_retried(self):
-        store = make_store(self.tmp, **{"openclaude.config.yaml": VALID})
+        store = make_store(self.tmp, **{"routeyard.config.yaml": VALID})
         real = os.replace
         calls = []
 
@@ -495,7 +495,7 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(store.read_provider("openrouter")["OPENROUTER_MODEL"], "vendor/other")
 
     def test_concurrent_saves_to_different_services_do_not_lose_each_other(self):
-        store = make_store(self.tmp, **{"openclaude.config.yaml": VALID})
+        store = make_store(self.tmp, **{"routeyard.config.yaml": VALID})
         errors = []
 
         def hammer(provider, name):
@@ -519,7 +519,7 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(store.read_provider("openrouter")["ANTHROPIC_AUTH_TOKEN"], "sk-or-v1-abcdefghijkl")
 
     def test_save_fails_without_cross_process_lock(self):
-        store = make_store(self.tmp, **{"openclaude.config.yaml": VALID})
+        store = make_store(self.tmp, **{"routeyard.config.yaml": VALID})
         before = store.path.read_bytes()
         with mock.patch("builtins.open", side_effect=PermissionError("lock unavailable")):
             with self.assertRaises(cfg.ConfigError) as caught:
@@ -530,8 +530,8 @@ class StoreTests(unittest.TestCase):
     def test_saves_from_two_processes_are_serialised(self):
         # Two dashboards on different ports can save at once; the in-process lock cannot
         # order them, so a lock file must (otherwise one update is lost or a replace fails).
-        make_store(self.tmp, **{"openclaude.config.yaml": VALID})
-        config = Path(self.tmp) / "openclaude.config.yaml"
+        make_store(self.tmp, **{"routeyard.config.yaml": VALID})
+        config = Path(self.tmp) / "routeyard.config.yaml"
         root = Path(__file__).resolve().parents[1]
         template = (
             "import sys\n"
@@ -558,13 +558,13 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(store.read_provider("local")["LOCAL_LLM_MODEL"], "value-24")
         self.assertEqual(store.read_provider("openrouter")["ANTHROPIC_AUTH_TOKEN"], "sk-or-v1-abcdefghijkl")
         self.assertFalse([n for n in self.names() if n.endswith(".tmp")])
-        self.assertTrue((Path(self.tmp) / (".openclaude.config.yaml.lock")).is_file())
+        self.assertTrue((Path(self.tmp) / (".routeyard.config.yaml.lock")).is_file())
 
     def test_a_new_section_migrates_that_services_legacy_values(self):
         # An existing file for another service must not shadow (hide) a credential that is
         # still being read from the deprecated .env file.
         tmp = self.enterContext(tempfile.TemporaryDirectory())
-        config = Path(tmp) / "openclaude.config.yaml"
+        config = Path(tmp) / "routeyard.config.yaml"
         config.write_text('local:\n  model: "keep"\n', encoding="utf-8")
         (Path(tmp) / ".env.openrouter").write_text(
             "ANTHROPIC_AUTH_TOKEN=sk-or-legacy\nOPENROUTER_MODEL=vendor/old\n", encoding="utf-8")
@@ -578,7 +578,7 @@ class StoreTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name != "nt" and hasattr(os, "O_NOFOLLOW"), "POSIX no-follow support required")
     def test_backup_does_not_follow_a_symlink(self):
-        store = make_store(self.tmp, **{"openclaude.config.yaml": VALID})
+        store = make_store(self.tmp, **{"routeyard.config.yaml": VALID})
         victim = Path(self.tmp) / "unrelated.txt"
         victim.write_text("preserve", encoding="utf-8")
         backup = store.path.with_name(store.path.name + ".bak")
@@ -590,7 +590,7 @@ class StoreTests(unittest.TestCase):
 
     def test_a_save_preserves_crlf_bom_comments_and_exact_backup_bytes(self):
         tmp = self.enterContext(tempfile.TemporaryDirectory())
-        config = Path(tmp) / "openclaude.config.yaml"
+        config = Path(tmp) / "routeyard.config.yaml"
         raw = (b"\xef\xbb\xbfopenrouter:\r\n  model: \"vendor/old\"  # keep me\r\n"
                b"  api_key: \"sk-or-old\"\r\nfuture:\r\n  x: \"y\"\r\n")
         config.write_bytes(raw)
@@ -601,7 +601,7 @@ class StoreTests(unittest.TestCase):
         self.assertIn(b"\r\n", written, "CRLF survives")
         self.assertIn(b"# keep me", written, "an inline comment on a managed key survives")
         self.assertIn(b"future:", written)
-        self.assertEqual((Path(tmp) / "openclaude.config.yaml.bak").read_bytes(), raw,
+        self.assertEqual((Path(tmp) / "routeyard.config.yaml.bak").read_bytes(), raw,
                          "the backup is the exact previous bytes")
         self.assertEqual(store.read_provider("openrouter")["OPENROUTER_MODEL"], "vendor/new")
 
@@ -730,25 +730,25 @@ class SecretEncryptionTests(unittest.TestCase):
     def test_api_key_is_encrypted_in_file_and_roundtrips(self):
         store = make_store(self.tmp)
         store.write_provider("openrouter", {"OPENROUTER_MODEL": "v/m", "ANTHROPIC_AUTH_TOKEN": "sk-or-v1-secret-key-0000"})
-        raw = (Path(self.tmp) / "openclaude.config.yaml").read_text(encoding="utf-8")
+        raw = (Path(self.tmp) / "routeyard.config.yaml").read_text(encoding="utf-8")
         self.assertNotIn("sk-or-v1-secret-key-0000", raw)
         self.assertIn(cfg._SECRET_PREFIX, raw)
         self.assertEqual(store.read_provider("openrouter")["ANTHROPIC_AUTH_TOKEN"], "sk-or-v1-secret-key-0000")
 
     def test_plaintext_secret_still_reads_and_next_save_encrypts(self):
         main = 'openrouter:\n  model: "v/m"\n  api_key: "sk-or-v1-legacy-plain-000"\n'
-        store = make_store(self.tmp, **{"openclaude.config.yaml": main})
+        store = make_store(self.tmp, **{"routeyard.config.yaml": main})
         self.assertEqual(store.read_provider("openrouter")["ANTHROPIC_AUTH_TOKEN"], "sk-or-v1-legacy-plain-000")
         # Saving unrelated fields keeps the stored value, and a key save re-encrypts it.
         store.write_provider("openrouter", {"OPENROUTER_MODEL": "v/m2"})
         store.write_provider("openrouter", {"ANTHROPIC_AUTH_TOKEN": "sk-or-v1-legacy-plain-000"})
-        raw = (Path(self.tmp) / "openclaude.config.yaml").read_text(encoding="utf-8")
+        raw = (Path(self.tmp) / "routeyard.config.yaml").read_text(encoding="utf-8")
         self.assertNotIn("sk-or-v1-legacy-plain-000", raw)
         self.assertIn(cfg._SECRET_PREFIX, raw)
 
     def test_corrupt_or_foreign_ciphertext_raises_clear_error(self):
         main = 'openrouter:\n  model: "v/m"\n  api_key: "enc1:AA"\n'
-        store = make_store(self.tmp, **{"openclaude.config.yaml": main})
+        store = make_store(self.tmp, **{"routeyard.config.yaml": main})
         with self.assertRaises(cfg.ConfigError) as ctx:
             store.read_provider("openrouter")
         self.assertEqual(ctx.exception.code, "secret_decrypt_failed")

@@ -16,8 +16,8 @@
 | `webhookRegistry.py` | 훅 정의·검증, HMAC 검증, 훅별 분당 창, 대기열 투입 |
 | `scheduler.py` | 대기열(JSONL). 웹훅은 자기 JSONL을 만들지 않고 같은 대기열에 넣습니다 |
 | `dashboard/webhooks.*` | `/webhooks` 페이지 |
-| `openclaude.webhooks.json` | 훅 정의(git 무시, 비밀 값 포함) |
-| `.openclaude-webhook-state.json` | 누적 카운터와 레이트 창(git 무시) |
+| `routeyard.webhooks.json` | 훅 정의(git 무시, 비밀 값 포함) |
+| `.routeyard-webhook-state.json` | 누적 카운터와 레이트 창(git 무시) |
 
 ## 2. 훅 정의
 
@@ -66,7 +66,7 @@
 요청은 30일 뒤에 타임스탬프 없이 보내거나 현재 시각을 붙여 보내도 통과했습니다.
 `require_timestamp: true`인 훅은 다음을 요구합니다.
 
-- `t=<유닉스 초>`(또는 `x-openclaude-timestamp`)가 **반드시** 있어야 합니다.
+- `t=<유닉스 초>`(또는 `x-routeyard-timestamp`)가 **반드시** 있어야 합니다.
 - 서명은 `HMAC-SHA256(secret, "<t>.<본문>")`입니다. `<t>`는 보낸 헤더의 문자열 그대로입니다.
   본문만 서명한 값은 타임스탬프가 있어도 거절됩니다(그것이 구멍이었습니다).
 - `t`는 현재 시각과 ±300초 안이어야 하고, **같은 서명은 그 창 안에서 한 번만** 받습니다.
@@ -122,7 +122,7 @@ GitHub의 `x-hub-signature-256`처럼 **본문만 서명하고 시각을 못 보
 ```
 POST /hooks/<id>
 content-type: application/json
-x-openclaude-signature: t=1765234800,sha256=<hex>
+x-routeyard-signature: t=1765234800,sha256=<hex>
 
 {"event":"ci","status":"failed"}
 ```
@@ -131,10 +131,10 @@ x-openclaude-signature: t=1765234800,sha256=<hex>
   그대로를 서명하므로, 보내는 쪽과 받는 쪽의 공백·키 순서가 달라도 검증됩니다.
   재전송 보호가 켜진 훅(`require_timestamp: true`, 새 훅의 기본값)은 `"<t>.<원문 바이트>"`를
   서명합니다(2.0절). 아래 예제는 이 방식이며, 레거시 훅은 `<t>.` 없이 본문만 서명합니다.
-- 헤더는 `x-openclaude-signature`를 우선하고, `x-hub-signature-256`·`x-webhook-signature`도
+- 헤더는 `x-routeyard-signature`를 우선하고, `x-hub-signature-256`·`x-webhook-signature`도
   받습니다.
 - 서명 형식은 세 가지를 받습니다: `<hex>`, `sha256=<hex>`, `t=<unix>,sha256=<hex>`.
-- `t=`(또는 `x-openclaude-timestamp`)가 있으면 현재 시각과 **±300초** 안이어야 합니다.
+- `t=`(또는 `x-routeyard-timestamp`)가 있으면 현재 시각과 **±300초** 안이어야 합니다.
   재전송 보호 훅은 `t`가 필수이고 서명이 시각을 덮습니다. 레거시 훅은 `t`가 없으면 창을
   적용하지 않고, 있어도 서명 밖의 값이라 재생을 막지 못합니다.
 - 본문 상한은 64 KiB입니다. 선언된 길이가 넘으면 **읽지 않고** 413으로 거절합니다.
@@ -148,7 +148,7 @@ $t = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 $hmac = [System.Security.Cryptography.HMACSHA256]::new([Text.Encoding]::UTF8.GetBytes($secret))
 $hex = -join ($hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes("$t.$body")) | ForEach-Object { $_.ToString('x2') })
 Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:<포트>/hooks/ci-failure' `
-  -ContentType 'application/json' -Body $body -Headers @{ 'x-openclaude-signature' = "t=$t,sha256=$hex" }
+  -ContentType 'application/json' -Body $body -Headers @{ 'x-routeyard-signature' = "t=$t,sha256=$hex" }
 ```
 
 ## 4. 응답

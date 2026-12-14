@@ -11,7 +11,7 @@ from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[1]
 POWERSHELL = shutil.which("pwsh") or shutil.which("powershell")
-LAUNCHER = ROOT / "OpenClaude.ps1"
+LAUNCHER = ROOT / "RouteYard.ps1"
 
 
 @unittest.skipUnless(os.name == "nt" and POWERSHELL, "Windows with PowerShell required")
@@ -68,7 +68,7 @@ class LauncherEnvironmentTests(unittest.TestCase):
         self.assertIn("Examples:", result.stdout)
         self.assertIn("--provider local", result.stdout)
         self.assertIn("saved default", result.stdout)
-        self.assertIn("Setup: .\\OpenClaude.ps1 -Setup", result.stdout)
+        self.assertIn("Setup: .\\RouteYard.ps1 -Setup", result.stdout)
         self.assertNotIn("connection_check", result.stdout)
 
     def test_interactive_start_checks_update_then_starts_dashboard(self):
@@ -105,11 +105,11 @@ class LauncherEnvironmentTests(unittest.TestCase):
         import tempfile
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "OpenClaude.ps1").write_bytes(LAUNCHER.read_bytes())
+            (root / "RouteYard.ps1").write_bytes(LAUNCHER.read_bytes())
             (root / "launcherStartup.py").write_text(
                 "import os,sys\nassert sys.argv[1:] == ['--setup']\nassert os.environ['ROUTE_STREAM_PASSTHROUGH'] == 'original'\n", encoding="utf-8")
             result = self.run_script("$env:ROUTE_STREAM_PASSTHROUGH = 'original'; "
-                                     f"& '{root / 'OpenClaude.ps1'}' -Setup -Stream")
+                                     f"& '{root / 'RouteYard.ps1'}' -Setup -Stream")
             self.assertEqual(result.returncode, 0, result.stderr[-400:])
 
     def test_stream_switch_restores_a_previous_value(self):
@@ -285,7 +285,7 @@ class WatchdogTaskInstallerSmokeTests(unittest.TestCase):
 class WatchdogTaskInstallerLifecycleTests(unittest.TestCase):
     """Registering a real per-user task. Opt in: it changes the machine's task list."""
 
-    NAME = "OpenClaudeWatchdogSelfTest"
+    NAME = "RouteYardWatchdogSelfTest"
 
     def tearDown(self):
         run_installer("-Action", "Uninstall", "-TaskName", self.NAME)

@@ -2,7 +2,7 @@
   <header class="card-h"><div><h2 id="connectors-title">MCP 커넥터</h2>
   <p class="sub">세션에 넘길 로컬 MCP 서버를 관리하고 도구를 확인합니다.</p></div></header>
   <div class="card-b">
-    <p class="hint">정의는 <code>openclaude.mcp.json</code>에 저장됩니다. 서버는 <code>npx</code>처럼 PATH의 실행 파일로 시작할 수 있고, 자식에게는 런타임 변수만 전달됩니다. 비밀 값은 <code>${환경변수}</code>로 명시한 항목만 전달됩니다.</p>
+    <p class="hint">정의는 <code>routeyard.mcp.json</code>에 저장됩니다. 서버는 <code>npx</code>처럼 PATH의 실행 파일로 시작할 수 있고, 자식에게는 런타임 변수만 전달됩니다. 비밀 값은 <code>${환경변수}</code>로 명시한 항목만 전달됩니다.</p>
     <div class="field"><label><input type="checkbox" id="connectors-apply" onchange="setSessionConnectors(this.checked)"> 새 세션에 커넥터 전달</label>
       <p class="hint">켜면 다음 로컬 세션이 사용 중인 커넥터를 시작할 수 있습니다. 꺼져 있으면 세션은 지금처럼 MCP 없이 시작합니다.</p></div>
     <p class="hint" id="connectors-status" role="status" aria-live="polite">불러오는 중…</p>

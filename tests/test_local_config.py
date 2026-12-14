@@ -50,7 +50,7 @@ class LocalConfigTests(LocalTestCase):
         self.assertEqual(route.provider_config("local")["LOCAL_LLM_API_KEY"], "process-key")
 
     def test_unified_file_empty_values_fall_back_to_defaults_and_environment_still_wins(self):
-        (self.root / "openclaude.config.yaml").write_text(
+        (self.root / "routeyard.config.yaml").write_text(
             'local:\n  url: ""\n  model: "yaml-model"\n  api_key: "yaml-key"\n  allow_remote: false\n'
             '  models_url: ""\n  http_url: ""\n', encoding="utf-8")
         config = route.provider_config("local")
@@ -61,7 +61,7 @@ class LocalConfigTests(LocalTestCase):
         self.assertEqual(route.provider_config("local")["LOCAL_LLM_API_KEY"], "process-key")
 
     def test_a_broken_unified_file_fails_local_closed_without_leaking_values(self):
-        (self.root / "openclaude.config.yaml").write_text(
+        (self.root / "routeyard.config.yaml").write_text(
             'local:\n  model: "m"\n  api_key: "private-key-marker"\n  bogus: 1\n', encoding="utf-8")
         with self.assertRaises(ValueError) as caught:
             route.provider_config("local")
@@ -265,7 +265,7 @@ class LocalCliModeTests(LocalTestCase):
     def launched_settings(self, saved=None, env=None, compat=False):
         """The --settings env of a launched Local-only session; the saved config lives in a temp root."""
         if saved is not None:
-            (self.root / "openclaude.config.yaml").write_text(f'local:\n  context_window: "{saved}"\n', encoding="utf-8")
+            (self.root / "routeyard.config.yaml").write_text(f'local:\n  context_window: "{saved}"\n', encoding="utf-8")
         with contextlib.redirect_stdout(io.StringIO()), mock.patch.dict(os.environ, env or {}), \
                 mock.patch.object(route.shutil, "which", return_value="synthetic-cli"), \
                 mock.patch.object(route.subprocess, "run", return_value=mock.Mock(stdout="2.1.341")), \
@@ -936,7 +936,7 @@ class SessionMcpTest(unittest.TestCase):
 
     def setUp(self):
         self.temp = self.enterContext(tempfile.TemporaryDirectory())
-        self.path = Path(self.temp) / "openclaude.mcp.json"
+        self.path = Path(self.temp) / "routeyard.mcp.json"
         self.fixture = Path(__file__).resolve().parent / "fixtures" / "mcp_echo_server.py"
 
     def store(self, *, apply_to_sessions=True, servers=None):
@@ -1016,8 +1016,8 @@ class SessionSkillsTest(unittest.TestCase):
     def setUp(self):
         self.temp = self.enterContext(tempfile.TemporaryDirectory())
         self.project = Path(self.temp)
-        self.path = self.project / "openclaude.skills.json"
-        self.roots = [self.project / ".openclaude" / "skills"]
+        self.path = self.project / "routeyard.skills.json"
+        self.roots = [self.project / ".routeyard" / "skills"]
 
     def install(self, name="demo", description="Does a demo thing", body="Demo body.\n"):
         target = self.roots[0] / name
@@ -1092,7 +1092,7 @@ class SessionTriggersTest(unittest.TestCase):
     def setUp(self):
         self.temp = self.enterContext(tempfile.TemporaryDirectory())
         self.project = Path(self.temp)
-        self.path = self.project / "openclaude.triggers.json"
+        self.path = self.project / "routeyard.triggers.json"
         self.inbox = self.project / ".openclaude-trigger-inbox.jsonl"
 
     def queue(self, count=1):

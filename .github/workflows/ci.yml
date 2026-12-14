@@ -79,7 +79,7 @@ jobs:
       - name: Node syntax
         run: git ls-files -z '*.mjs' '*.js' | xargs -0 -r -n1 node --check
 
-      # installLauncher.ps1 and the OpenClaude entry points are the only way users
+      # installLauncher.ps1 and the RouteYard entry points are the only way users
       # start this product; a parse error there is a broken install, not a bad session.
       - name: PowerShell syntax
         shell: pwsh

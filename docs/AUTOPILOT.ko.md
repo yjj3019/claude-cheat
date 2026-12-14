@@ -15,8 +15,8 @@
 | `scheduler.py` | 실행 대상이 되는 대기열(JSONL) |
 | `runLedger.py` | 같은 SQLite 파일의 발화 기록. `UNKNOWN` 어휘와 확인 절차를 공유 |
 | `dashboard/autopilot.*` | `/autopilot` 페이지 |
-| `openclaude.autopilot.json` | 정책(git 무시) |
-| `.openclaude-autopilot-approvals.json` | 승인 목록(git 무시) |
+| `routeyard.autopilot.json` | 정책(git 무시) |
+| `.routeyard-autopilot-approvals.json` | 승인 목록(git 무시) |
 
 오토파일럿은 원장 데이터베이스에 자기 테이블(`autopilot_runs`)만 추가합니다. `runLedger`의
 `runs` 테이블과 `PRAGMA user_version`은 건드리지 않으므로, 두 모듈이 같은 파일을 써도 서로의
@@ -59,7 +59,7 @@
 
 ```
 정책 enabled?          아니면 autopilot_disabled
-OPENCLAUDE_AUTOPILOT=1? 아니면 autopilot_not_armed
+ROUTEYARD_AUTOPILOT=1? 아니면 autopilot_not_armed
 허용된 트리거?          아니면 autopilot_trigger_not_allowed
 오늘 예산 남음?         아니면 autopilot_budget_exhausted
 최소 간격 지남?         아니면 autopilot_too_soon
@@ -100,7 +100,7 @@ OPENCLAUDE_AUTOPILOT=1? 아니면 autopilot_not_armed
 - 제한 시간을 넘기면 소유가 확인된 프로세스 트리를 종료합니다(`localProcessTree`).
 - 출력은 `max_output_chars`로 잘립니다. 잘렸다는 사실은 결과에 `truncated`로 남습니다.
 - 실행기는 주입 가능합니다. 테스트는 가짜 실행기를 넣어 실제 CLI를 절대 띄우지 않습니다.
-- `OPENCLAUDE_AUTOPILOT_CLI`로 실행 파일 경로만 바꿀 수 있습니다. 이것은 프로그램 선택이며
+- `ROUTEYARD_AUTOPILOT_CLI`로 실행 파일 경로만 바꿀 수 있습니다. 이것은 프로그램 선택이며
   무장과는 무관합니다.
 
 ## 7. 결과는 추측하지 않습니다
@@ -123,7 +123,7 @@ OPENCLAUDE_AUTOPILOT=1? 아니면 autopilot_not_armed
 | 코드 | 의미 |
 | --- | --- |
 | `autopilot_disabled` | 정책이 없거나 `enabled`가 아님 |
-| `autopilot_not_armed` | `OPENCLAUDE_AUTOPILOT`이 `"1"`이 아님 |
+| `autopilot_not_armed` | `ROUTEYARD_AUTOPILOT`이 `"1"`이 아님 |
 | `autopilot_trigger_not_allowed` | `allowed_triggers`에 없는 트리거 |
 | `autopilot_budget_exhausted` | 하루 상한 도달, 또는 한 틱의 작업 수 초과 |
 | `autopilot_too_soon` | 최소 간격 미충족 |

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""One settings file for every provider: ``openclaude.config.yaml``.
+"""One settings file for every provider: ``routeyard.config.yaml``.
 
 The file is a deliberately small YAML subset so the launcher and the dashboard can share one
 stdlib-only reader and writer (the repo has no third-party dependencies)::
@@ -32,6 +32,7 @@ import re
 import tempfile
 import threading
 import time
+import brandNames
 from pathlib import Path
 
 # --- secret protection ------------------------------------------------------
@@ -80,7 +81,7 @@ def _encrypt_secret(value):
     if os.name != "nt":
         if not _secret_warned:
             _secret_warned = True
-            logging.getLogger("openclaude").warning(
+            logging.getLogger("routeyard").warning(
                 "DPAPI unavailable on this OS; the API key stays plaintext in the settings file.")
         return _LITERAL_SECRET_PREFIX + value if value.startswith(_SECRET_PREFIX) else value
     try:
@@ -102,9 +103,9 @@ def _decrypt_secret(value):
 
 
 ROOT = Path(__file__).resolve().parent
-CONFIG_NAME = "openclaude.config.yaml"
-EXAMPLE_NAME = "openclaude.config.example.yaml"
-CONFIG_PATH = ROOT / CONFIG_NAME
+CONFIG_NAME = "routeyard.config.yaml"
+EXAMPLE_NAME = "routeyard.config.example.yaml"
+CONFIG_PATH = brandNames.data_path(ROOT, CONFIG_NAME)
 
 SECTIONS = {
     "openrouter": {"legacy": ".env.openrouter",
@@ -114,7 +115,7 @@ SECTIONS = {
               "keys": {"url": "LOCAL_LLM_URL", "model": "LOCAL_LLM_MODEL", "api_key": "LOCAL_LLM_API_KEY",
                        "allow_remote": "LOCAL_LLM_ALLOW_REMOTE", "http_url": "LOCAL_LLM_HTTP_URL",
                        "models_url": "LOCAL_LLM_MODELS_URL", "context_window": "LOCAL_LLM_CONTEXT_WINDOW",
-                       "ca_file": "LOCAL_LLM_CA_FILE"}},
+                       "ca_file": "LOCAL_LLM_CA_FILE", "alt_model": "LOCAL_LLM_ALT_MODEL"}},
     # Installed command-line clients (Codex, Grok, Claude Code). New in the unified file, so no legacy .env.
     "cli": {"legacy": None,
             "keys": {"kind": "CLI_KIND", "model": "CLI_MODEL", "binary": "CLI_BINARY", "timeout_s": "CLI_TIMEOUT_S"}},
@@ -136,7 +137,9 @@ HISTORY_FIELDS = {
     "cli": ("kind", "model", "timeout_s"),
     "routing": ("default_provider",),
 }
-_HISTORY_PREFIX = "# openclaude-history-v1: "
+_HISTORY_PREFIX = "# routeyard-history-v1: "
+# Lines written under the previous name stay readable; new ones use the new comment.
+_HISTORY_PREFIXES = (_HISTORY_PREFIX, "# openclaude-history-v1: ")
 HISTORY_MAX_ENTRIES = 200
 HISTORY_MAX_VALUE_LENGTH = 1024
 
@@ -145,13 +148,17 @@ def _history_values_fit(values):
     return all(len(value) <= HISTORY_MAX_VALUE_LENGTH for value in values.values())
 
 
+def _history_payload(line):
+    return line.split(": ", 1)[1]
+
+
 def _history(text):
     entries = []
     for line in _split_lines(text):
-        if not line.startswith(_HISTORY_PREFIX):
+        if not line.startswith(_HISTORY_PREFIXES):
             continue
         try:
-            entry = json.loads(line[len(_HISTORY_PREFIX):])
+            entry = json.loads(_history_payload(line))
             provider = entry["provider"]
             values = entry["values"]
             if (set(entry) != {"id", "provider", "values"} or type(entry["id"]) is not int
@@ -189,7 +196,7 @@ def _history_append(text, entries, provider, values):
         seen = 0
         kept = []
         for line in text.splitlines():
-            if line.startswith(_HISTORY_PREFIX):
+            if line.startswith(_HISTORY_PREFIXES):
                 seen += 1
                 if seen <= drop:
                     continue
@@ -619,8 +626,8 @@ class Store:
             if scope == "service":
                 keep = {entry["id"] for entry in entries if entry["provider"] != provider}
                 text = "".join(line for line in text.splitlines(keepends=True)
-                               if not line.startswith(_HISTORY_PREFIX)
-                               or json.loads(line[len(_HISTORY_PREFIX):])["id"] in keep)
+                               if not line.startswith(_HISTORY_PREFIXES)
+                               or json.loads(_history_payload(line))["id"] in keep)
             document = parse(text)
             if document.errors or any(entry["errors"] for entry in document.sections.values()):
                 raise ConfigError("reset_invalid_file")
@@ -812,7 +819,7 @@ class Store:
         return base
 
     def _atomic_write(self, text, original_bytes, bom=False):
-        descriptor, temporary = tempfile.mkstemp(prefix="." + CONFIG_NAME + ".", suffix=".tmp",
+        descriptor, temporary = tempfile.mkstemp(prefix="." + self.path.name + ".", suffix=".tmp",
                                                  dir=str(self.path.parent))
         try:
             # newline="" keeps the line endings update_text detected from the original text;

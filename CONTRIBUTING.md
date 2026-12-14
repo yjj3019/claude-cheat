@@ -1,6 +1,6 @@
 # 기여 가이드
 
-Claude-Cheat(OpenClaude)는 Claude Code 앞에 서는 로컬 라우팅 프록시입니다. Windows가
+RouteYard(이전 이름 OpenClaude)는 Claude Code 앞에 서는 로컬 라우팅 프록시입니다. Windows가
 지원 플랫폼이고, 제품 자체는 **표준 라이브러리만** 사용합니다. 빌드 단계는 없습니다.
 
 이 문서의 [검증 계약](#검증-계약)이 유일한 기준입니다. `AGENTS.md`, PR 템플릿, CI는
@@ -11,11 +11,11 @@ Claude-Cheat(OpenClaude)는 Claude Code 앞에 서는 로컬 라우팅 프록시
 ```powershell
 git clone https://github.com/yjj3019/claude-cheat
 cd claude-cheat
-.\OpenClaude.ps1                 # 세션 시작
-.\OpenClaudeDashboard.ps1        # 상태 화면
+.\RouteYard.ps1                 # 세션 시작
+.\RouteYardDashboard.ps1        # 상태 화면
 ```
 
-설정 파일은 `openclaude.config.yaml`(예제: `openclaude.config.example.yaml`)이며
+설정 파일은 `routeyard.config.yaml`(예제: `routeyard.config.example.yaml`)이며
 `.gitignore`에 들어 있습니다. 실제 키가 담긴 파일을 커밋하지 마세요.
 
 ## 검증 계약

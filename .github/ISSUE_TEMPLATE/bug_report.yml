@@ -20,7 +20,7 @@ body:
     attributes:
       label: 재현 절차
       placeholder: |
-        1. OpenClaude.ps1 -Provider Local 실행
+        1. RouteYard.ps1 -Provider Local 실행
         2. 대시보드에서 모델 변경
         3. ...
     validations:
@@ -30,7 +30,7 @@ body:
     id: version
     attributes:
       label: 버전
-      description: `VERSION` 파일 값 또는 `OpenClaude.ps1 -Version` 출력
+      description: `VERSION` 파일 값 또는 `RouteYard.ps1 -Version` 출력
     validations:
       required: true
 
