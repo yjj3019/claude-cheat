@@ -58,7 +58,7 @@ if ($Setup) {
 }
 # Startup checks apply only to an interactive routing session.
 if (-not ($CheckLocal -or $DiagnoseLocal -or $Takeover -or $Print)) {
-    if ($env:ROUTEYARD_UPDATED -ne '1') {
+    if ($env:ROUTEYARD_UPDATED -ne '1' -and $env:OPENCLAUDE_UPDATED -ne '1') {
         & python (Join-Path $PSScriptRoot 'launcherStartup.py') --update
         $startupExit = $LASTEXITCODE
         if ($startupExit -eq 10) {

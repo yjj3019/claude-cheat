@@ -39,9 +39,11 @@ function chatMessages(message) {
   return rest.length ? [...results, { role: 'user', content: joined(rest) }] : results;
 }
 
-export function toChatRequest(body) {
+// ``callable`` names the tools loaded so far; a deferred tool is not offered before that.
+export function toChatRequest(body, callable) {
   const system = textOf(body.system);
-  const tools = (body.tools ?? []).map(tool => ({ type: 'function', function: { name: tool.name,
+  const offered = (body.tools ?? []).filter(tool => callable ? callable.has(tool.name) : !tool.defer_loading);
+  const tools = offered.map(tool => ({ type: 'function', function: { name: tool.name,
     ...(tool.description && { description: tool.description }), parameters: tool.input_schema ?? { type: 'object' } } }));
   const choice = body.tool_choice;
   return { model: body.model, max_tokens: body.max_tokens, stream: false,
@@ -62,7 +64,9 @@ export function fromChatReply(reply) {
   if (!message) throw new Error('chat/completions reply has no message');
   const text = textOf(message.content);
   const content = text ? [{ type: 'text', text }] : [];
-  for (const call of message.tool_calls ?? []) {
+  // A reply cut off by the output limit may hold half a call, and a half call must not run.
+  const calls = choice.finish_reason === 'length' ? [] : message.tool_calls ?? [];
+  for (const call of calls) {
     let input;
     try { input = JSON.parse(call.function.arguments || '{}'); }
     catch { throw new Error('chat/completions tool arguments are not JSON'); }
@@ -70,7 +74,7 @@ export function fromChatReply(reply) {
   }
   const cached = reply.usage?.prompt_tokens_details?.cached_tokens ?? 0;
   return { id: String(reply.id ?? 'msg_chat'), type: 'message', role: 'assistant', model: reply.model, content,
-    stop_reason: message.tool_calls?.length ? 'tool_use' : STOP[choice.finish_reason] ?? 'end_turn', stop_sequence: null,
+    stop_reason: calls.length ? 'tool_use' : STOP[choice.finish_reason] ?? 'end_turn', stop_sequence: null,
     usage: { input_tokens: (reply.usage?.prompt_tokens ?? 0) - cached, output_tokens: reply.usage?.completion_tokens ?? 0,
       ...(cached && { cache_read_input_tokens: cached }) } };
 }
@@ -78,11 +82,11 @@ export function fromChatReply(reply) {
 export const chatUrlOf = messagesUrl => messagesUrl.replace(/\/messages$/, '/chat/completions');
 
 /** fetch for a chat-only model: takes a serialized Messages request, answers with a Messages reply. */
-export async function chatFetch(fetchImpl, messagesUrl, options) {
+export async function chatFetch(fetchImpl, messagesUrl, options, callable) {
   const refuse = (status, message) => new Response(JSON.stringify({ type: 'error', error: { type: 'api_error', message } }),
     { status, headers: { 'content-type': 'application/json' } });
   let request;
-  try { request = toChatRequest(JSON.parse(options.body)); }
+  try { request = toChatRequest(JSON.parse(options.body), callable); }
   catch (error) { return refuse(422, error.message); }
   const headers = { ...options.headers };
   delete headers['anthropic-version'];

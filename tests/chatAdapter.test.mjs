@@ -201,3 +201,35 @@ test('learning that a model is chat-only does not count as a retry', async t => 
   assert.equal((await f.request()).status, 200);
   assert.equal((await f.metrics()).retries, 0);
 });
+
+test('a reply cut off by the output limit reports max_tokens and runs no tool', () => {
+  for (const args of ['{"file_path":"a', '', '{"file_path":"a.txt"}']) {
+    const reply = fromChatReply(chatReply(SEEK, { content: 'partial', tool_calls: [{ id: 'c', type: 'function', function: { name: 'Read', arguments: args } }] }, 'length'));
+    assert.equal(reply.stop_reason, 'max_tokens', args);
+    assert.deepEqual(reply.content, [{ type: 'text', text: 'partial' }], args);
+  }
+});
+
+test('a cut-off tool call does not count as a server outage', async t => {
+  const f = await fixture(t, (req, res, body) => req.url === '/v1/chat/completions'
+    ? send(res, 200, chatReply(body.model, { content: 'partial', tool_calls: [{ id: 'c', type: 'function', function: { name: 'Read', arguments: '{"file' } }] }, 'length'))
+    : send(res, 404, {}), { localOnly: true });
+  for (let i = 0; i < 2; i++) {
+    const response = await f.request({ tools: [READ] });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).stop_reason, 'max_tokens');
+  }
+});
+
+test('a chat-only model is offered only the tools that are loaded', async t => {
+  const f = await fixture(t);
+  const later = { ...READ, name: 'Deferred', defer_loading: true };
+  const search = { name: 'ToolSearch', description: 'search', input_schema: { type: 'object' } };
+  await f.request({ tools: [search, later] });
+  assert.deepEqual(f.calls.at(-1).body.tools.map(tool => tool.function.name), ['ToolSearch']);
+  await f.request({ tools: [search, later], messages: [
+    { role: 'user', content: 'find it' },
+    { role: 'assistant', content: [{ type: 'tool_use', id: 's1', name: 'ToolSearch', input: {} }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 's1', content: [{ type: 'tool_reference', tool_name: 'Deferred' }] }] }] });
+  assert.deepEqual(f.calls.at(-1).body.tools.map(tool => tool.function.name), ['ToolSearch', 'Deferred']);
+});

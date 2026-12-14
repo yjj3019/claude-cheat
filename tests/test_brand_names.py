@@ -101,6 +101,29 @@ class OldCommandTests(unittest.TestCase):
                 self.assertEqual(actual.returncode, 0, actual.stderr)
                 self.assertIn(expected.stdout.strip(), actual.stdout)
 
+    def test_an_older_launcher_can_restart_itself_after_updating(self):
+        # The previous OpenClaude.ps1 auto-updates, then runs ``& $PSCommandPath @PSBoundParameters``:
+        # the file it restarts is by then the shim, and the splat is a hashtable.
+        for parameters in ("@{Help=$true}", "@{Provider='Local'; Help=$true}"):
+            with self.subTest(parameters=parameters):
+                result = subprocess.run(
+                    [POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+                     f"$p={parameters}; & .\\OpenClaude.ps1 @p; exit $LASTEXITCODE"],
+                    cwd=str(ROOT), capture_output=True, text=True, timeout=120,
+                    encoding="utf-8", errors="replace")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("usage:", result.stdout)
+
+    def test_a_restart_from_the_older_launcher_does_not_check_for_updates_again(self):
+        text = (ROOT / "RouteYard.ps1").read_text(encoding="utf-8")
+        self.assertIn("$env:OPENCLAUDE_UPDATED -ne '1'", text)
+
+    def test_the_shim_declares_the_same_parameters(self):
+        def declared(name):
+            return [line for line in (ROOT / name).read_text(encoding="utf-8").splitlines()
+                    if line.startswith("param(")]
+        self.assertEqual(declared("OpenClaude.ps1"), declared("RouteYard.ps1"))
+
     def test_old_cmd_files_point_at_the_new_scripts(self):
         for old, new in (("OpenClaude.cmd", "RouteYard.ps1"),
                          ("OpenClaudeDashboard.cmd", "RouteYardDashboard.ps1")):

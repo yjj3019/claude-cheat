@@ -3293,7 +3293,7 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
               beginCall(target.name);
               attemptCounts.external += 1;
               const options = { method: 'POST', headers, body: externalPayload, redirect: 'error', signal: controller.signal };
-              const response = useChat ? await chatFetch(fetchImpl, target.url, options) : await fetchImpl(target.url, options);
+              const response = useChat ? await chatFetch(fetchImpl, target.url, options, allowedTools) : await fetchImpl(target.url, options);
               if (useChat && response.ok) chatOnlyModels.add(target.model);
               if (controller.signal.aborted) {
                 response.body?.cancel().catch(() => {});
