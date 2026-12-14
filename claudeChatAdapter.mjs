@@ -59,6 +59,22 @@ export function toChatRequest(body, callable) {
 
 const STOP = { stop: 'end_turn', length: 'max_tokens', tool_calls: 'tool_use', content_filter: 'refusal' };
 
+// The model's mistake, not the server's: the proxy treats this wording as a rejected request,
+// so the Local circuit stays closed.
+const BAD_CALL = 'Invalid tool input';
+const named = value => typeof value === 'string' && value.trim() !== '';
+
+function toolUse(call) {
+  let input = call?.function?.arguments || {};
+  if (typeof input === 'string') {
+    try { input = JSON.parse(input); }
+    catch { throw new Error(BAD_CALL); }
+  }
+  if (!named(call?.id) || !named(call.function?.name) || !input || typeof input !== 'object' || Array.isArray(input))
+    throw new Error(BAD_CALL);
+  return { type: 'tool_use', id: call.id, name: call.function.name, input };
+}
+
 export function fromChatReply(reply) {
   const choice = reply?.choices?.[0], message = choice?.message;
   if (!message) throw new Error('chat/completions reply has no message');
@@ -66,12 +82,7 @@ export function fromChatReply(reply) {
   const content = text ? [{ type: 'text', text }] : [];
   // A reply cut off by the output limit may hold half a call, and a half call must not run.
   const calls = choice.finish_reason === 'length' ? [] : message.tool_calls ?? [];
-  for (const call of calls) {
-    let input;
-    try { input = JSON.parse(call.function.arguments || '{}'); }
-    catch { throw new Error('chat/completions tool arguments are not JSON'); }
-    content.push({ type: 'tool_use', id: call.id, name: call.function.name, input });
-  }
+  content.push(...calls.map(toolUse));
   const cached = reply.usage?.prompt_tokens_details?.cached_tokens ?? 0;
   return { id: String(reply.id ?? 'msg_chat'), type: 'message', role: 'assistant', model: reply.model, content,
     stop_reason: calls.length ? 'tool_use' : STOP[choice.finish_reason] ?? 'end_turn', stop_sequence: null,
@@ -98,6 +109,7 @@ export async function chatFetch(fetchImpl, messagesUrl, options, callable) {
     return new Response(JSON.stringify(fromChatReply(await response.json())), { headers: { 'content-type': 'application/json' } });
   } catch (error) {
     options.signal?.throwIfAborted();
+    if (error.message === BAD_CALL) throw error;
     return refuse(502, error.message);
   }
 }
