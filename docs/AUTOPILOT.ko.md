@@ -16,7 +16,7 @@
 | `runLedger.py` | 같은 SQLite 파일의 발화 기록. `UNKNOWN` 어휘와 확인 절차를 공유 |
 | `dashboard/autopilot.*` | `/autopilot` 페이지 |
 | `routeyard.autopilot.json` | 정책(git 무시) |
-| `.openclaude-autopilot-approvals.json` | 승인 목록(git 무시) |
+| `.routeyard-autopilot-approvals.json` | 승인 목록(git 무시) |
 
 오토파일럿은 원장 데이터베이스에 자기 테이블(`autopilot_runs`)만 추가합니다. `runLedger`의
 `runs` 테이블과 `PRAGMA user_version`은 건드리지 않으므로, 두 모듈이 같은 파일을 써도 서로의

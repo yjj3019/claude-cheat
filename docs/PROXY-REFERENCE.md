@@ -282,7 +282,7 @@ An interactive `RouteYard` launch checks the current `origin` tracking branch on
 
 An interactive launch also starts the dashboard in the background or reuses its verified instance, then opens the monitoring page. An unverified port occupant is left alone. Help, version, setup, diagnostics, takeover, and print commands do not start the dashboard automatically.
 
-If an interrupted update leaves `.openclaude-update-incomplete`, automatic restarts and ordinary launches stop. Inspect and recover the checkout before removing that marker and starting again.
+If an interrupted update leaves `.routeyard-update-incomplete` (or `.openclaude-update-incomplete` from an earlier version), automatic restarts and ordinary launches stop. Inspect and recover the checkout before removing that marker and starting again.
 
 ```powershell
 python routeDashboard.py --version           # summary plus a live remote check

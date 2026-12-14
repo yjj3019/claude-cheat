@@ -137,7 +137,9 @@ HISTORY_FIELDS = {
     "cli": ("kind", "model", "timeout_s"),
     "routing": ("default_provider",),
 }
-_HISTORY_PREFIX = "# openclaude-history-v1: "
+_HISTORY_PREFIX = "# routeyard-history-v1: "
+# Lines written under the previous name stay readable; new ones use the new comment.
+_HISTORY_PREFIXES = (_HISTORY_PREFIX, "# openclaude-history-v1: ")
 HISTORY_MAX_ENTRIES = 200
 HISTORY_MAX_VALUE_LENGTH = 1024
 
@@ -146,13 +148,17 @@ def _history_values_fit(values):
     return all(len(value) <= HISTORY_MAX_VALUE_LENGTH for value in values.values())
 
 
+def _history_payload(line):
+    return line.split(": ", 1)[1]
+
+
 def _history(text):
     entries = []
     for line in _split_lines(text):
-        if not line.startswith(_HISTORY_PREFIX):
+        if not line.startswith(_HISTORY_PREFIXES):
             continue
         try:
-            entry = json.loads(line[len(_HISTORY_PREFIX):])
+            entry = json.loads(_history_payload(line))
             provider = entry["provider"]
             values = entry["values"]
             if (set(entry) != {"id", "provider", "values"} or type(entry["id"]) is not int
@@ -190,7 +196,7 @@ def _history_append(text, entries, provider, values):
         seen = 0
         kept = []
         for line in text.splitlines():
-            if line.startswith(_HISTORY_PREFIX):
+            if line.startswith(_HISTORY_PREFIXES):
                 seen += 1
                 if seen <= drop:
                     continue
@@ -620,8 +626,8 @@ class Store:
             if scope == "service":
                 keep = {entry["id"] for entry in entries if entry["provider"] != provider}
                 text = "".join(line for line in text.splitlines(keepends=True)
-                               if not line.startswith(_HISTORY_PREFIX)
-                               or json.loads(line[len(_HISTORY_PREFIX):])["id"] in keep)
+                               if not line.startswith(_HISTORY_PREFIXES)
+                               or json.loads(_history_payload(line))["id"] in keep)
             document = parse(text)
             if document.errors or any(entry["errors"] for entry in document.sections.values()):
                 raise ConfigError("reset_invalid_file")

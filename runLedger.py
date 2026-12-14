@@ -28,9 +28,11 @@ import threading
 import time
 import uuid
 
+import brandNames
+
 SCHEMA_VERSION = 1
 ROOT = Path(__file__).resolve().parent
-DEFAULT_PATH_NAME = ".openclaude-trigger-runs.sqlite3"
+DEFAULT_PATH_NAME = ".routeyard-trigger-runs.sqlite3"
 LEASE_SECONDS = 120.0
 MAX_RESULT_CHARS = 4096
 MAX_OPERATOR_CHARS = 120
@@ -131,7 +133,7 @@ def _decode_result(text):
 def _resolve(path):
     """Expand ``~`` and environment variables; the default lives at the repository root."""
     if path is None:
-        return ROOT / DEFAULT_PATH_NAME
+        return brandNames.data_path(ROOT, DEFAULT_PATH_NAME)
     try:
         raw = os.fspath(path)
     except TypeError:

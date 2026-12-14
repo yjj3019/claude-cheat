@@ -195,7 +195,7 @@ let SELECTED = null;
 
 function initialProvider() {
   let saved = null;
-  try { saved = localStorage.getItem('openclaude.provider'); } catch (error) { saved = null; }
+  try { saved = localStorage.getItem('routeyard.provider') || localStorage.getItem('openclaude.provider'); } catch (error) { saved = null; }
   if (saved && PROVIDERS[saved]) return saved;
   const pending = Object.keys(PROVIDERS).filter(provider => provider !== 'cli').find(provider => !providerReady(provider));
   return pending || 'openrouter';
@@ -439,7 +439,7 @@ const providerSelect = document.getElementById('provider-select');
 if (providerSelect) providerSelect.addEventListener('change', () => {
   if (!PROVIDERS[providerSelect.value]) return;
   SELECTED = providerSelect.value;
-  try { localStorage.setItem('openclaude.provider', SELECTED); } catch (error) { /* a per-viewer convenience only */ }
+  try { localStorage.setItem('routeyard.provider', SELECTED); } catch (error) { /* a per-viewer convenience only */ }
   applyVisibility();
 });
 

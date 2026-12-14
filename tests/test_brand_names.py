@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: MIT
 """RouteYard is the product name; an OpenClaude installation keeps working unchanged."""
+import contextlib
+import json
 import os
 import shutil
 import subprocess
@@ -10,10 +12,14 @@ from unittest.mock import patch
 
 import autopilot
 import brandNames
+import launcherStartup
 import mcpRegistry
 import routeConfig
+import runLedger
+import scheduler
 import skillRegistry
 import triggerRegistry
+import watchdog
 import webhookRegistry
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -132,3 +138,67 @@ class OldCommandTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class InternalFileNameTests(unittest.TestCase):
+    """Hidden state files follow the same rule: new name, old file read where it is."""
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.manifest = self.root / "routeyard.triggers.json"
+
+    def resolvers(self):
+        return (
+            (".routeyard-autopilot-approvals.json", lambda: autopilot.approval_file(None), autopilot),
+            (".routeyard-trigger-runs.sqlite3", lambda: runLedger._resolve(None), runLedger),
+            (".routeyard-trigger-runs.sqlite3", lambda: autopilot._ledger_file(None), runLedger),
+            (".routeyard-trigger-runs.sqlite3", lambda: watchdog._cli_ledger(self.manifest), None),
+            (".routeyard-trigger-inbox.jsonl", lambda: scheduler.inbox_path(self.manifest), None),
+            (".routeyard-webhook-state.json",
+             lambda: webhookRegistry.state_path(self.root / "routeyard.webhooks.json"), None),
+        )
+
+    def check(self, create, expected):
+        for name, resolve, module in self.resolvers():
+            files = [self.root / item for item in create(name)]
+            for item in files:
+                item.write_text("", encoding="utf-8")
+            redirect = patch.object(module, "ROOT", self.root) if module else contextlib.nullcontext()
+            with self.subTest(name=name, create=create(name)), redirect:
+                self.assertEqual(resolve(), self.root / expected(name))
+            for item in files:
+                item.unlink()
+
+    def test_a_new_installation_gets_the_new_names(self):
+        self.check(lambda name: [], lambda name: name)
+
+    def test_old_state_files_stay_in_use(self):
+        old = lambda name: name.replace("routeyard", "openclaude")
+        self.check(lambda name: [old(name)], old)
+
+    def test_the_new_state_file_wins(self):
+        self.check(lambda name: [name, name.replace("routeyard", "openclaude")], lambda name: name)
+
+    def test_the_update_lock_is_shared_with_an_older_launcher(self):
+        self.assertEqual(brandNames.lock_stem(self.root, "routeyard-update"), "routeyard-update")
+        (self.root / ".openclaude-update.lock").write_bytes(b"\0")
+        self.assertEqual(brandNames.lock_stem(self.root, "routeyard-update"), "openclaude-update")
+
+    def test_an_interrupted_update_is_seen_under_either_name(self):
+        for name in (".routeyard-update-incomplete", ".openclaude-update-incomplete"):
+            marker = self.root / name
+            marker.write_text("incomplete", encoding="utf-8")
+            with self.subTest(name=name), patch.object(launcherStartup, "ROOT", self.root), \
+                    patch.object(launcherStartup.routeVersion, "_env_flag", return_value=False):
+                with self.assertRaises(launcherStartup.UnsafeUpdate):
+                    launcherStartup.update(lock_held=True)
+            marker.unlink()
+
+    def test_history_written_under_the_old_comment_is_still_read(self):
+        entry = {"id": 1, "provider": "local",
+                 "values": {key: "" for key in routeConfig.HISTORY_FIELDS["local"]}}
+        old = "# openclaude-history-v1: " + json.dumps(entry) + "\n"
+        self.assertEqual(routeConfig._history(old), [entry])
+        written = routeConfig._history_append(old, [entry], "local", entry["values"])
+        self.assertIn("# routeyard-history-v1: ", written)
+        self.assertEqual([item["id"] for item in routeConfig._history(written)], [1, 2])

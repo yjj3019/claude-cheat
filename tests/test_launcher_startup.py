@@ -117,7 +117,7 @@ class StartupTests(unittest.TestCase):
         with mock.patch.object(startup.routeVersion, "_git", side_effect=git):
             with self.assertRaises(startup.UnsafeUpdate):
                 startup._update_locked()
-        self.assertTrue((self.root / ".openclaude-update-incomplete").is_file())
+        self.assertTrue((self.root / ".routeyard-update-incomplete").is_file())
 
     def test_new_dashboard_never_takes_over_existing_process(self):
         process = mock.Mock(pid=1234)

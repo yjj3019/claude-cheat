@@ -21,7 +21,10 @@ _bootstrap_lock = None
 if __name__ == "__main__":
     # Acquire before importing project modules: another launcher may be replacing them.
     try:
-        _bootstrap_lock = open(ROOT / ".openclaude-update.lock", "a+b")
+        lock_file = ROOT / ".routeyard-update.lock"
+        if not lock_file.exists() and (ROOT / ".openclaude-update.lock").exists():
+            lock_file = ROOT / ".openclaude-update.lock"
+        _bootstrap_lock = open(lock_file, "a+b")
         if os.name == "nt":
             import msvcrt
             _bootstrap_lock.seek(0, os.SEEK_END)
@@ -47,6 +50,7 @@ if __name__ == "__main__":
         print("RouteYard: startup lock unavailable.", file=sys.stderr)
         sys.exit(1)
 
+import brandNames
 import routeDashboard as dash
 import routeVersion
 
@@ -81,9 +85,9 @@ def _session_active():
 def update(lock_held=False):
     """Fast-forward the configured origin branch only when the checkout is clean."""
     try:
-        lock = contextlib.nullcontext() if lock_held else dash.routeConfig.Store(ROOT / "openclaude-update")._cross_process_lock()
+        lock = contextlib.nullcontext() if lock_held else dash.routeConfig.Store(ROOT / brandNames.lock_stem(ROOT, "routeyard-update"))._cross_process_lock()
         with lock:
-            if (ROOT / ".openclaude-update-incomplete").exists():
+            if brandNames.data_path(ROOT, ".routeyard-update-incomplete").exists():
                 raise UnsafeUpdate("update_incomplete")
             if not routeVersion._env_flag("ROUTE_UPDATE_CHECK", True):
                 return False
@@ -95,7 +99,7 @@ def update(lock_held=False):
                 return False
             return _update_locked(_session_active)
     except (OSError, ValueError, dash.routeConfig.ConfigError):
-        if (ROOT / ".openclaude-update-incomplete").exists():
+        if brandNames.data_path(ROOT, ".routeyard-update-incomplete").exists():
             raise UnsafeUpdate("update_incomplete") from None
         print("RouteYard: session or update state unavailable; automatic update skipped.")
         return False
@@ -105,7 +109,7 @@ def _update_locked(session_check=None):
     def git(*args, timeout=None):
         return routeVersion._git(list(args), timeout=timeout)
 
-    marker = ROOT / ".openclaude-update-incomplete"
+    marker = brandNames.data_path(ROOT, ".routeyard-update-incomplete")
     if marker.exists():
         raise UnsafeUpdate("update_incomplete")
     code, dirty, _ = git("status", "--porcelain", "--untracked-files=all")

@@ -499,7 +499,7 @@ def _cli_ledger(path):
     """``--path`` names one folder, so that symbol's ledger sits beside its manifest."""
     if path is None:
         return None
-    return Path(path).parent / runLedger.DEFAULT_PATH_NAME
+    return brandNames.data_path(Path(path).parent, runLedger.DEFAULT_PATH_NAME)
 
 
 def _print_line(payload):

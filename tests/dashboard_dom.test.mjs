@@ -956,9 +956,18 @@ test('settings default to OpenRouter when every service is configured', async ()
 });
 
 test('the last selection survives a reload', async () => {
-  const store = new Map([['openclaude.provider', 'local']]);
+  const store = new Map([['routeyard.provider', 'local']]);
   const page = await settingsPage({ config: { openrouter: READY_OPENROUTER, local: READY_LOCAL }, store });
   assert.deepEqual(visible(page.nodes), ['local']);
+});
+
+test('a selection stored under the previous name is still read, and the new one wins', async () => {
+  const config = { openrouter: READY_OPENROUTER, local: READY_LOCAL };
+  const old = await settingsPage({ config, store: new Map([['openclaude.provider', 'local']]) });
+  assert.deepEqual(visible(old.nodes), ['local']);
+  const both = await settingsPage({ config,
+    store: new Map([['openclaude.provider', 'local'], ['routeyard.provider', 'openrouter']]) });
+  assert.deepEqual(visible(both.nodes), ['openrouter']);
 });
 
 test('changing the select switches the visible form without re-rendering it', async () => {
@@ -967,7 +976,7 @@ test('changing the select switches the visible form without re-rendering it', as
   page.select.value = 'local';
   page.handlers.change();
   assert.deepEqual(visible(page.nodes), ['local']);
-  assert.equal(page.store.get('openclaude.provider'), 'local');
+  assert.equal(page.store.get('routeyard.provider'), 'local');
   assert.equal(page.nodes.get('settings').innerHTML, before);
   // both forms stay in the DOM, so values typed into the hidden one are not lost
   assert.match(before, /id="card-openrouter"/);

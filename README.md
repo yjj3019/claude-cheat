@@ -15,7 +15,7 @@ Claude Code를 실행하면서 호환되는 Sonnet 요청을 **Local LLM, OpenRo
 | **CLI** | 지원되는 Claude Code·Codex·Grok CLI를 모델 백엔드로 사용 | 설치·로그인과 지원 버전 확인. Grok 1.0.77 검증(웹검색·서브에이전트 차단, 파일시스템·터미널 도구 제거, 구조화 출력) |
 | **원본 Sonnet** | Claude Code를 프록시 없이 직접 실행 | Claude 로그인과 계정 정책 적용 |
 
-> 이전 이름은 OpenClaude입니다. `OpenClaude.ps1`·`OpenClaudeDashboard.ps1` 명령, `openclaude.config.yaml`을 비롯한 기존 설정 파일, `OPENCLAUDE_*` 환경 변수는 그대로 동작합니다. 기존 파일은 옮기지 않고 그 자리에서 읽고 씁니다. 전역 명령 `RouteYard`를 만들려면 `.\installLauncher.ps1`을 다시 실행하세요.
+> 이전 이름은 OpenClaude입니다. `OpenClaude.ps1`·`OpenClaudeDashboard.ps1` 명령, `openclaude.config.yaml`을 비롯한 기존 설정 파일과 `.openclaude-*` 상태 파일, `OPENCLAUDE_*` 환경 변수는 그대로 동작합니다. 기존 파일은 옮기지 않고 그 자리에서 읽고 씁니다. 전역 명령 `RouteYard`를 만들려면 `.\installLauncher.ps1`을 다시 실행하세요.
 
 ## 빠른 시작
 
@@ -523,7 +523,7 @@ Claude Code 2.1.304 이상에서 플러그인·스킬·MCP·hooks·하위 에이
 
 ### 대시보드 트리거
 
-대시보드의 **트리거** 화면은 사람이 없을 때 실행할 작업을 예약하고, 다음 `-LocalMode` 세션이 받을 대기열을 보여줍니다. 예약은 `routeyard.triggers.json`, 발화 기록은 SQLite 원장, 대기열은 `.openclaude-trigger-inbox.jsonl`(모두 git 무시)에 남습니다.
+대시보드의 **트리거** 화면은 사람이 없을 때 실행할 작업을 예약하고, 다음 `-LocalMode` 세션이 받을 대기열을 보여줍니다. 예약은 `routeyard.triggers.json`, 발화 기록은 SQLite 원장, 대기열은 `.routeyard-trigger-inbox.jsonl`(모두 git 무시)에 남습니다.
 
 - 한 슬롯은 **한 번만** 발화합니다(원장의 조건부 INSERT가 뮤텍스). 틱이 두 번 돌아도 중복되지 않습니다.
 - 오래 꺼져 있었어도 놓친 슬롯은 **가장 최근 1개**만 처리합니다. 몰아서 실행하지 않습니다.

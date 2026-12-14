@@ -51,7 +51,7 @@ import triggerRegistry
 
 ROOT = Path(__file__).resolve().parent
 POLICY_NAME = "routeyard.autopilot.json"
-APPROVAL_NAME = ".openclaude-autopilot-approvals.json"
+APPROVAL_NAME = ".routeyard-autopilot-approvals.json"
 POLICY_VERSION = 1
 ARMED_ENV = "ROUTEYARD_AUTOPILOT"
 ARMED_VALUE = "1"
@@ -161,7 +161,7 @@ def policy_path(path=None):
 
 
 def approval_file(path=None):
-    return Path(path) if path is not None else ROOT / APPROVAL_NAME
+    return Path(path) if path is not None else brandNames.data_path(ROOT, APPROVAL_NAME)
 
 
 def normalize_policy(raw):
@@ -360,7 +360,7 @@ def _slot_text(fields):
 def _ledger_file(path=None):
     """Expand ``~`` and environment variables the way ``runLedger`` does; default shared."""
     if path is None:
-        return runLedger.ROOT / runLedger.DEFAULT_PATH_NAME
+        return brandNames.data_path(runLedger.ROOT, runLedger.DEFAULT_PATH_NAME)
     try:
         raw = os.fspath(path)
     except TypeError:

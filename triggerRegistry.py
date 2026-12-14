@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parent
 MANIFEST_NAME = "routeyard.triggers.json"
 EXAMPLE_NAME = "routeyard.triggers.example.json"
 MANIFEST_VERSION = 1
-INBOX_NAME = ".openclaude-trigger-inbox.jsonl"
+INBOX_NAME = ".routeyard-trigger-inbox.jsonl"
 
 MAX_TRIGGERS = 32
 MAX_NAME = 64

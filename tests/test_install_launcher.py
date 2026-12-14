@@ -314,6 +314,9 @@ if ($env:ROUTEYARD_TEST_USERPATH -cne $initial) { throw 'reinstalled entry not r
             with self.subTest(arguments=arguments):
                 gate = checkout / f"release-{run}"
                 processes = []
+                if arguments:
+                    # A receipt written by the previous installer still proves the entry is ours.
+                    (target / ".routeyard-user-path").rename(target / ".openclaude-user-path")
                 try:
                     for index, extra in enumerate(([], arguments)):
                         ready = checkout / f"ready-{run}-{index}"
@@ -345,7 +348,8 @@ if ($env:ROUTEYARD_TEST_USERPATH -cne $initial) { throw 'reinstalled entry not r
                 expected = [initial] if arguments else [initial, str(target)]
                 self.assertEqual([os.path.normcase(os.path.realpath(entry)) for entry in entries],
                                  [os.path.normcase(os.path.realpath(entry)) for entry in expected])
-                self.assertEqual((target / ".openclaude-user-path").exists(), not arguments)
+                self.assertEqual((target / ".routeyard-user-path").exists(), not arguments)
+                self.assertFalse((target / ".openclaude-user-path").exists())
                 for name in FORWARDERS:
                     self.assertEqual((target / name).exists(), not arguments, name)
 

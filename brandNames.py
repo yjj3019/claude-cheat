@@ -16,6 +16,11 @@ def data_path(root, name):
     return old if not new.exists() and old.exists() else new
 
 
+def lock_stem(root, stem):
+    """The ``Store`` name whose ``.<name>.lock`` file an older version would also take."""
+    return data_path(root, f".{stem}.lock").name[1:-len(".lock")]
+
+
 def env(source, name, default=None):
     """``source[name]``, falling back to the variable's old prefix when it is unset."""
     value = source.get(name)

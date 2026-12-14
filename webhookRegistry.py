@@ -49,7 +49,7 @@ import scheduler
 
 ROOT = Path(__file__).resolve().parent
 MANIFEST_NAME = "routeyard.webhooks.json"
-STATE_NAME = ".openclaude-webhook-state.json"
+STATE_NAME = ".routeyard-webhook-state.json"
 MANIFEST_VERSION = 1
 STATE_VERSION = 1
 
@@ -146,7 +146,7 @@ def manifest_path(path=None):
 
 def state_path(path=None):
     """The rate-limit/counter file sits beside its manifest, under its own lock."""
-    return manifest_path(path).with_name(STATE_NAME)
+    return brandNames.data_path(manifest_path(path).parent, STATE_NAME)
 
 
 # ---------------------------------------------------------------------------

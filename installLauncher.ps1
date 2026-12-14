@@ -132,7 +132,10 @@ function Remove-LegacyForwarders() {
     }
 }
 
-$pathReceipt = Join-Path $destination '.openclaude-user-path'
+$pathReceipt = Join-Path $destination '.routeyard-user-path'
+$oldReceipt = Join-Path $destination '.openclaude-user-path'
+# An entry recorded by the previous installer is still ours to remove.
+if (-not (Test-Path -LiteralPath $pathReceipt) -and (Test-Path -LiteralPath $oldReceipt)) { $pathReceipt = $oldReceipt }
 $receiptText = "$marker - user PATH: $destination"
 function Test-PathReceipt {
     return (Test-Path -LiteralPath $pathReceipt -PathType Leaf) -and

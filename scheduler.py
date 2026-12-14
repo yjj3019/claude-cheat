@@ -21,6 +21,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+import brandNames
 import manifestStore
 import runLedger
 import triggerRegistry
@@ -41,7 +42,7 @@ class SchedulerError(Exception):
 
 def inbox_path(manifest=None):
     """The inbox lives beside the trigger manifest, so one folder holds the whole feature."""
-    return triggerRegistry.manifest_path(manifest).parent / triggerRegistry.INBOX_NAME
+    return brandNames.data_path(triggerRegistry.manifest_path(manifest).parent, triggerRegistry.INBOX_NAME)
 
 
 def _entry_from_line(line):

@@ -410,7 +410,7 @@ def version_report(refresh: bool = False, include_update: bool = True,
                    async_update: bool = True, blocking: bool = False) -> dict:
     """One document for the dashboard, the CLI and the launcher banner."""
     local = local_info(refresh=refresh, blocking=blocking)
-    report = {"layout": "openclaude-version-1", "local": local,
+    report = {"layout": "routeyard-version-1", "local": local,
               "generated_at": _iso(_now())}
     if include_update:
         report["update"] = update_status(refresh=refresh, async_refresh=async_update, local=local)

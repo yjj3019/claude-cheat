@@ -49,6 +49,7 @@ from urllib.parse import parse_qs, urlsplit
 from pathlib import Path
 
 import autopilot
+import brandNames
 import routeConfig
 import mcpRegistry
 import scheduler
@@ -74,8 +75,8 @@ except (ImportError, ValueError):
 
 
 ROOT = Path(__file__).resolve().parent
-UPDATE_LOCK_PATH = ROOT / "openclaude-update"
-UPDATE_INCOMPLETE = ROOT / ".openclaude-update-incomplete"
+UPDATE_LOCK_PATH = ROOT / brandNames.lock_stem(ROOT, "routeyard-update")
+UPDATE_INCOMPLETE = brandNames.data_path(ROOT, ".routeyard-update-incomplete")
 ROUTE_LOG = ROOT / ".route.log"
 METRICS_FILE = ROOT / ".proxy-metrics.json"
 PROXY_FILE = ROOT / "claudeRouteProxy.mjs"

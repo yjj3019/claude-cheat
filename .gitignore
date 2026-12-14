@@ -54,11 +54,17 @@ openclaude.triggers.json
 .openclaude.triggers.json.lock
 routeyard.triggers.json.*.tmp
 openclaude.triggers.json.*.tmp
+.routeyard-trigger-runs.sqlite3
 .openclaude-trigger-runs.sqlite3
+.routeyard-trigger-runs.sqlite3-wal
 .openclaude-trigger-runs.sqlite3-wal
+.routeyard-trigger-runs.sqlite3-shm
 .openclaude-trigger-runs.sqlite3-shm
+.routeyard-trigger-inbox.jsonl
 .openclaude-trigger-inbox.jsonl
+..routeyard-trigger-inbox.jsonl.lock
 ..openclaude-trigger-inbox.jsonl.lock
+.routeyard-trigger-inbox.jsonl.*.tmp
 .openclaude-trigger-inbox.jsonl.*.tmp
 # The skill manifest records which local skills a session may see.
 routeyard.skills.json
@@ -75,8 +81,11 @@ openclaude.autopilot.json
 .openclaude.autopilot.json.lock
 routeyard.autopilot.json.*.tmp
 openclaude.autopilot.json.*.tmp
+.routeyard-autopilot-approvals.json
 .openclaude-autopilot-approvals.json
+..routeyard-autopilot-approvals.json.lock
 ..openclaude-autopilot-approvals.json.lock
+.routeyard-autopilot-approvals.json.*.tmp
 .openclaude-autopilot-approvals.json.*.tmp
 # Webhooks: the hook definitions carry signing secrets, and the state file records
 # per-hook counters and the sliding rate window.
@@ -86,15 +95,20 @@ openclaude.webhooks.json
 .openclaude.webhooks.json.lock
 routeyard.webhooks.json.*.tmp
 openclaude.webhooks.json.*.tmp
+.routeyard-webhook-state.json
 .openclaude-webhook-state.json
+..routeyard-webhook-state.json.lock
 ..openclaude-webhook-state.json.lock
+.routeyard-webhook-state.json.*.tmp
 .openclaude-webhook-state.json.*.tmp
 .dashboard.session
 .dashboard-attention.json
 .dashboard-attention.json.*.tmp
 .update-cache.json
 .update-cache.json.*.tmp
+.routeyard-update.lock
 .openclaude-update.lock
+.routeyard-update-incomplete
 .openclaude-update-incomplete
 # Test runner scratch reports (deleted on success, kept only after a crash)
 .shard-*.json

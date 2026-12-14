@@ -387,7 +387,7 @@ python routeDashboard.py --status --offline  # 외부 호출·현재 프록시 �
 
 일반 실행은 대시보드를 백그라운드에서 시작하거나 기존 인스턴스를 재사용하고 모니터링 페이지를 엽니다. 포트의 소유자를 확인할 수 없으면 다른 프로세스를 건드리지 않고 건너뜁니다. `-Help`, `-Version`, `-Setup`, 진단, `-Takeover`, `-Print`는 이 자동 실행 대상이 아닙니다.
 
-업데이트가 중단되어 `.openclaude-update-incomplete` 표시가 남으면 자동 재기동과 일반 실행이 중단됩니다. 저장소 상태와 파일을 확인해 복구한 뒤에만 이 표시 파일을 제거하고 다시 실행하세요.
+업데이트가 중단되어 `.routeyard-update-incomplete`(이전 버전이 남긴 것은 `.openclaude-update-incomplete`) 표시가 남으면 자동 재기동과 일반 실행이 중단됩니다. 저장소 상태와 파일을 확인해 복구한 뒤에만 이 표시 파일을 제거하고 다시 실행하세요.
 
 ```powershell
 python routeDashboard.py --version           # 요약 + 지금 원격 확인

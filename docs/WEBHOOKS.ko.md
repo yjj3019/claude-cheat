@@ -17,7 +17,7 @@
 | `scheduler.py` | 대기열(JSONL). 웹훅은 자기 JSONL을 만들지 않고 같은 대기열에 넣습니다 |
 | `dashboard/webhooks.*` | `/webhooks` 페이지 |
 | `routeyard.webhooks.json` | 훅 정의(git 무시, 비밀 값 포함) |
-| `.openclaude-webhook-state.json` | 누적 카운터와 레이트 창(git 무시) |
+| `.routeyard-webhook-state.json` | 누적 카운터와 레이트 창(git 무시) |
 
 ## 2. 훅 정의
 

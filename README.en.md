@@ -15,7 +15,7 @@ A local router that preserves the existing Claude Code Plan login and settings w
 Check the installed Claude Code, Node.js, and Python versions for compatibility. No personal development-machine configuration or minimum-version matrix is published.
 - See the [public history guide](docs/HISTORY.ko.md); private environment records are excluded.
 
-> Formerly OpenClaude. The `OpenClaude.ps1` and `OpenClaudeDashboard.ps1` commands, existing settings files such as `openclaude.config.yaml`, and `OPENCLAUDE_*` variables keep working; existing files are read and written where they are. Re-run `.\installLauncher.ps1` to add the global `RouteYard` command.
+> Formerly OpenClaude. The `OpenClaude.ps1` and `OpenClaudeDashboard.ps1` commands, existing settings files such as `openclaude.config.yaml`, `.openclaude-*` state files, and `OPENCLAUDE_*` variables keep working; existing files are read and written where they are. Re-run `.\installLauncher.ps1` to add the global `RouteYard` command.
 
 ## Setup and execution
 
@@ -225,7 +225,7 @@ The dashboard's **Skills** page finds the `SKILL.md` folders on this machine, sh
 
 ### Dashboard triggers
 
-The **Triggers** page schedules work for when nobody is watching and shows the queue the next `-LocalMode` session will receive. Schedules live in `routeyard.triggers.json`, fires are recorded in a SQLite ledger, and the queue is `.openclaude-trigger-inbox.jsonl` (all git-ignored).
+The **Triggers** page schedules work for when nobody is watching and shows the queue the next `-LocalMode` session will receive. Schedules live in `routeyard.triggers.json`, fires are recorded in a SQLite ledger, and the queue is `.routeyard-trigger-inbox.jsonl` (all git-ignored).
 
 - One slot fires once: the ledger claims it with a single conditional insert, so a double tick or a second dashboard cannot duplicate it.
 - A missed slot is caught up as the newest one only. A machine that was off all day produces one task, not a burst.

@@ -13,8 +13,8 @@
 | `scheduler.py` | 틱 루프, 대기열(JSONL), 세션에 넘길 텍스트 |
 | `dashboard/triggers.*` | `/triggers` 페이지 |
 | `routeyard.triggers.json` | 예약 정의(git 무시) |
-| `.openclaude-trigger-runs.sqlite3` | 발화 기록(git 무시) |
-| `.openclaude-trigger-inbox.jsonl` | 다음 세션이 받을 작업(git 무시) |
+| `.routeyard-trigger-runs.sqlite3` | 발화 기록(git 무시) |
+| `.routeyard-trigger-inbox.jsonl` | 다음 세션이 받을 작업(git 무시) |
 
 ## 2. 예약 정의
 

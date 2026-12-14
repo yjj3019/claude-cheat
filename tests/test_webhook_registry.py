@@ -55,7 +55,7 @@ class WebhookTestCase(unittest.TestCase):
         self.temp = self.enterContext(tempfile.TemporaryDirectory())
         self.root = Path(self.temp)
         self.path = self.root / registry.MANIFEST_NAME
-        self.inbox = self.root / ".openclaude-trigger-inbox.jsonl"
+        self.inbox = self.root / ".routeyard-trigger-inbox.jsonl"
 
     def add(self, entry=None, *, enabled=True):
         added = registry.add_hook(entry if entry is not None else hook(), path=self.path,
