@@ -1820,6 +1820,7 @@ def prepare_blackbox_hook(env, native_args):
     User-supplied settings and resumed sessions are left untouched. The helper's
     argv form avoids shell interpretation of executable and workspace paths.
     """
+    env.pop("ROUTEYARD_BLACKBOX_TOKEN", None)
     env.pop("CLAUDE_CHEAT_BLACKBOX_TOKEN", None)
     try:
         import blackbox
@@ -1842,7 +1843,7 @@ def prepare_blackbox_hook(env, native_args):
         if token is None:
             print("[RouteYard] 상세 블랙박스가 이 새 세션에 연결되지 않았습니다. 기존 기록 상태를 확인하세요.", file=sys.stderr)
             return None
-        env["CLAUDE_CHEAT_BLACKBOX_TOKEN"] = token
+        env["ROUTEYARD_BLACKBOX_TOKEN"] = token
         hook = {"SessionStart": [{"hooks": [{"type": "command", "command": sys.executable,
                                                "args": [str(helper)], "timeout": 3}]}]}
         return session_id, hook
@@ -2342,7 +2343,7 @@ Exit codes: 0 = success, 2 = usage/service choice required, others = failure.
             print("[RouteYard] 원본 Sonnet 직접 실행을 확인할 수 없습니다. Claude 설정과 환경변수의 제공자 주소·인증·모델 덮어쓰기 또는 --model/--settings 인자를 확인하세요. 값은 표시하지 않았으며 설정을 변경하지 않았습니다.", file=sys.stderr)
         return 2
     except PlanLoginError:
-        if os.environ.get("CLAUDE_CHEAT_HUMAN_GUIDANCE") != "1":
+        if brandNames.env(os.environ, "ROUTEYARD_HUMAN_GUIDANCE") != "1":
             print(json.dumps({"event": "claude_login_required", "project": "RouteYard", "code": "plan_login_required",
                               "action": "login_front_claude", "command": "claude auth login"}), file=sys.stderr)
         print("\n[RouteYard] Claude Code 로그인이 필요하여 세션을 시작하지 않았습니다.", file=sys.stderr)

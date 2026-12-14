@@ -43,7 +43,7 @@ async function waitRows(path, count) {
 }
 
 async function setup(t, options = {}) {
-  const dir = await mkdtemp(join(tmpdir(), 'claude-cheat-skill-'));
+  const dir = await mkdtemp(join(tmpdir(), 'routeyard-skill-'));
   const skills = join(dir, 'skills.jsonl'), instanceId = randomUUID();
   const server = createProxy({ nonce: 'nonce-fixture', provider: 'local',
     localUrl: 'http://127.0.0.1:11434/v1/messages', localModel: model, retryDelayMs: 1,

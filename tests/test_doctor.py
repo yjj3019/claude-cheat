@@ -27,8 +27,8 @@ class RedactionTest(unittest.TestCase):
         self.redactor = doctor.Redactor(home=r"C:\Users\alice", hostname="WORKSTATION-7")
 
     def test_personal_facts_are_removed(self):
-        text = (r"config C:\Users\alice\claude-cheat\routeyard.config.yaml "
-                "and C:/Users/alice/claude-cheat, run by alice on WORKSTATION-7 "
+        text = (r"config C:\Users\alice\routeyard\routeyard.config.yaml "
+                "and C:/Users/alice/routeyard, run by alice on WORKSTATION-7 "
                 "at 192.168.0.12 mac 00:1A:2B:3C:4D:5E")
         out = self.redactor.text(text)
         for secret in ("alice", "WORKSTATION-7", "192.168.0.12", "00:1A:2B:3C:4D:5E"):

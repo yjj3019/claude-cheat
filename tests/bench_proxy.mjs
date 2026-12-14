@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Reproducible performance harness for the claude-cheat request path.
+// Reproducible performance harness for the routeyard request path.
 //
 //   node tests/bench_proxy.mjs --quick
 //   node tests/bench_proxy.mjs --workers 5 --rounds 20
@@ -972,7 +972,7 @@ export async function main(argv = process.argv.slice(2)) {
   const retryGroups = [];
   let passedResponses = 0;
 
-  console.log(`claude-cheat perf harness · node ${env.node} · ${git.shortCommit || 'unknown commit'}` +
+  console.log(`routeyard perf harness · node ${env.node} · ${git.shortCommit || 'unknown commit'}` +
     `${git.dirty ? ' (dirty tree)' : ''} · ${env.cpus} cpus`);
   console.log(`${config.quick ? 'quick' : 'standard'} profile · ${config.workers} fresh processes × ` +
     `${config.rounds} rounds (warmup ${config.warmup}) · sizes ${config.sizes.join(',')}KB · ` +
@@ -1041,7 +1041,7 @@ export async function main(argv = process.argv.slice(2)) {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const outPath = config.out ? resolve(process.cwd(), config.out) :
     join(REPO_ROOT, '.bench', `proxy-${stamp}.json`);
-  const result = { schema: 'claude-cheat/bench-proxy/1', generatedAt: new Date().toISOString(),
+  const result = { schema: 'routeyard/bench-proxy/1', generatedAt: new Date().toISOString(),
     durationMs, quick: config.quick, config,
     env, source, git,
     correctness: { ok: correctnessFailures.length === 0, validatedResponses: passedResponses,
@@ -1059,7 +1059,7 @@ export async function main(argv = process.argv.slice(2)) {
     ? { ...verdict, exitCode: EXIT.fail, pass: false, failures: [...(verdict.failures ?? []), ...driftFailures] }
     : verdict;
   mkdirSync(dirname(outPath), { recursive: true });
-  writeFileSync(outPath, `${JSON.stringify({ schema: 'claude-cheat/bench-proxy/1', generatedAt: new Date().toISOString(),
+  writeFileSync(outPath, `${JSON.stringify({ schema: 'routeyard/bench-proxy/1', generatedAt: new Date().toISOString(),
     durationMs, quick: config.quick, config, verdict: verdictOut,
     env, source, git,
     correctness: { ok: correctnessFailures.length === 0, validatedResponses: passedResponses,

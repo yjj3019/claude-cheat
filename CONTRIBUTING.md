@@ -9,8 +9,8 @@ RouteYard(이전 이름 OpenClaude)는 Claude Code 앞에 서는 로컬 라우�
 ## 빠른 시작
 
 ```powershell
-git clone https://github.com/yjj3019/claude-cheat
-cd claude-cheat
+git clone https://github.com/yjj3019/routeyard
+cd routeyard
 .\RouteYard.ps1                 # 세션 시작
 .\RouteYardDashboard.ps1        # 상태 화면
 ```
@@ -47,7 +47,7 @@ node tests/run_node_tests.mjs --shards 2 --shard-index 1
 초록으로 넘어가던 경우를 잡기 위한 것이므로, 원인을 확인하기 전에 무시하지 마세요.
 
 전체 스위트 규모는 2026-12 측정 기준 **Python 987개(샤딩 3개, 10개 skip, 약 15분)**, **Node 907개(샤딩 2개, 약 2분)** 입니다.
-네트워크·모델·키가 필요한 검사는 `CLAUDE_CHEAT_LIVE=1`을 설정할 때만 실행되며, 기본값은
+네트워크·모델·키가 필요한 검사는 `ROUTEYARD_LIVE=1`을 설정할 때만 실행되며, 기본값은
 건너뜁니다. 그 플래그를 켜면 실제 토큰이 과금될 수 있으니 PR 검증에는 쓰지 마세요.
 
 ### 지원 리포트

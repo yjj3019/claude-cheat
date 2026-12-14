@@ -7,6 +7,8 @@ when that file exists or when neither does.
 from pathlib import Path
 
 NEW, OLD = "routeyard", "openclaude"
+# Variables were also prefixed with the repository's old name, claude-cheat.
+OLD_ENV_PREFIXES = (OLD.upper(), "CLAUDE_CHEAT")
 
 
 def data_path(root, name):
@@ -22,8 +24,9 @@ def lock_stem(root, stem):
 
 
 def env(source, name, default=None):
-    """``source[name]``, falling back to the variable's old prefix when it is unset."""
+    """``source[name]``, falling back to the variable's old prefixes when it is unset."""
     value = source.get(name)
-    if value is None:
-        value = source.get(name.replace(NEW.upper(), OLD.upper(), 1))
+    for prefix in OLD_ENV_PREFIXES:
+        if value is None:
+            value = source.get(name.replace(NEW.upper(), prefix, 1))
     return default if value is None else value

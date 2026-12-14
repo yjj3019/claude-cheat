@@ -63,7 +63,7 @@ MAX_TIMEOUT_SECONDS = 120.0
 PROBE_TIMEOUT_SECONDS = 20.0
 CLOSE_TIMEOUT_SECONDS = 5.0
 PROTOCOL_VERSION = "2024-11-05"
-CLIENT_NAME = "claude-cheat"
+CLIENT_NAME = "routeyard"
 
 # Runtime variables a child needs to start, and nothing that carries a credential.
 BASE_ENV = (

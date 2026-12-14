@@ -10,6 +10,8 @@ import sys
 import tempfile
 import time
 import unittest
+
+import brandNames
 import urllib.request
 
 
@@ -50,8 +52,8 @@ with advisor.routed_session("openrouter"):
 """
 
 
-@unittest.skipUnless(os.environ.get("CLAUDE_CHEAT_SLOW") == "1" and shutil.which("node"),
-                     "requires Node and CLAUDE_CHEAT_SLOW=1")
+@unittest.skipUnless(brandNames.env(os.environ, "ROUTEYARD_SLOW") == "1" and shutil.which("node"),
+                     "requires Node and ROUTEYARD_SLOW=1")
 class HandoverTests(unittest.TestCase):
     def test_takeover_rebinds_the_same_port_with_the_same_token(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))

@@ -563,9 +563,9 @@ document.addEventListener('visibilitychange', () => {
 poll();
 
 const BASE_TITLE = document.title;
-const NOTIFY_KEY = 'claude-cheat-notify';
+const NOTIFY_KEY = 'routeyard-notify';
 let notifyEnabled = false;
-try { notifyEnabled = localStorage.getItem(NOTIFY_KEY) === '1'; } catch (error) {}
+try { notifyEnabled = (localStorage.getItem(NOTIFY_KEY) ?? localStorage.getItem('claude-cheat-notify')) === '1'; } catch (error) {}
 let notifySeen = new Set();
 function attentionCounts(data) {
   const items = [...(data.alerts || []), ...(data.insights || [])];

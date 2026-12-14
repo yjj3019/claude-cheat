@@ -44,7 +44,7 @@ Claude Code, Node.js, Python을 설치하고 [준비 사항](#2-준비와-설정
 어느 폴더에서나 `RouteYard`·`RouteYardDashboard`로 실행하려면 **체크아웃 폴더에서 한 번만** 설치합니다. 포워더 생성과 사용자 PATH 등록이 자동으로 처리되고, 이후에는 `installLauncher`로 어느 폴더에서나 갱신할 수 있습니다([전역 실행기 설치와 자동 PATH](#전역-실행기-설치와-자동-path)).
 
 ```powershell
-cd D:\AI-Codding\Claude\claude-cheat
+cd D:\AI-Codding\Claude\routeyard
 .\installLauncher.cmd
 ```
 
@@ -100,8 +100,8 @@ Claude Code·Node.js·Python을 설치하고 각 버전과 호환성을 직접 �
 
 ```powershell
 # 처음 내려받는 경우에만 실행
-git clone https://github.com/yjj3019/claude-cheat.git
-cd claude-cheat
+git clone https://github.com/yjj3019/routeyard.git
+cd routeyard
 
 # 도구 설치와 일반 Claude 로그인 상태 확인
 node --version
@@ -126,7 +126,7 @@ claude auth status
 **어느 폴더에서나 이름만으로 실행하려면** 먼저 **체크아웃 폴더에서** 한 번 설치합니다.
 
 ```powershell
-cd D:\AI-Codding\Claude\claude-cheat
+cd D:\AI-Codding\Claude\routeyard
 .\installLauncher.cmd            # 실행 정책과 무관. 포워더 생성 + 사용자 PATH 자동 등록
 .\installLauncher.cmd -Remove    # 설치한 포워더 전부 삭제
 .\installLauncher.cmd -NoPath    # PATH는 건드리지 않고 포워더만 설치
@@ -677,7 +677,7 @@ CLI는 포트를 바꾸지 않으므로 재연결만 하면 계속 동작합니�
 공개 저장소에는 개인 PC 구성, 계정 사용량, 청구 내역, 실제 세션 로그를 보관하지 않습니다. 아래 명령은 합성 데이터와 로컬 모의 서버로 검사하며 외부 모델을 호출하지 않습니다.
 
 ```powershell
-$env:CLAUDE_CHEAT_LIVE = '0'               # 기본 검증에서는 실제 CLI·제공자 추론을 비활성화
+$env:ROUTEYARD_LIVE = '0'               # 기본 검증에서는 실제 CLI·제공자 추론을 비활성화
 node tests/run_node_tests.mjs              # 전체 Node 검사(샤딩 가능)
 python -B tests/run_tests.py               # 전체 Python 검사(샤딩 가능)
 python openrouterAdvisor.py --self-test
@@ -691,11 +691,11 @@ python tests/live_smoke.py --dry-run       # 설정 존재 여부만 확인(무�
 
 현재 저장소 기준 회귀 검사 수는 **Node 907개**, **Python 987개**(10개는 환경 의존 검사로 skip)입니다(2026-12-08 측정). 테스트 수는 릴리스마다 달라지므로 위 명령으로 직접 확인하세요. PR 전 필수 검사와 표면별 선택 기준은 [`CONTRIBUTING.md`의 검증 계약](CONTRIBUTING.md#검증-계약)에 있습니다.
 
-- Windows 프로세스 트리 테스트(`test_local_lifecycle`)와 동시성 스트레스(`test_dashboard_concurrency`)는 **기본 스위트에서 건너뜁니다**. 실제 프로세스 트리를 띄우거나 서버에 12스레드를 걸기 때문에 느리고 부하에 민감합니다. 필요할 때만 `$env:CLAUDE_CHEAT_SLOW = '1'`로 켜세요.
+- Windows 프로세스 트리 테스트(`test_local_lifecycle`)와 동시성 스트레스(`test_dashboard_concurrency`)는 **기본 스위트에서 건너뜁니다**. 실제 프로세스 트리를 띄우거나 서버에 12스레드를 걸기 때문에 느리고 부하에 민감합니다. 필요할 때만 `$env:ROUTEYARD_SLOW = '1'`로 켜세요.
 - 프로세스 트리 테스트는 **Git Bash**가 필요합니다. `C:\Windows\System32\bash.exe`(WSL)는 Windows 파이썬 경로를 실행하지 못해 자동으로 건너뜁니다.
 - 대시보드는 **Host 허용목록**(127.0.0.1·localhost·::1)으로 DNS 리바인딩을 막고, `nosniff`·`no-referrer`·`frame-ancestors DENY`(X-Frame-Options) 헤더를 보냅니다. 쓰기 API는 세션 토큰 + 동일 출처를 함께 요구합니다.
 - 실제 제공자 추론은 기본 스위트에서 제외되어 있습니다. 설정 변경 후 한 번 확인하려면 `python tests/live_smoke.py`를 사용할 수 있으며, 실제 호출과 모델 요금 정책에 따라 비용이 발생합니다.
-- 실행기에는 **비대화형 `--print "프롬프트"`** 모드가 있습니다(기본 JSON 출력, `--print-text`로 사람용). `python openrouterAdvisor.py --print "Reply with exactly OK"` 또는 `$env:CLAUDE_CHEAT_LIVE = '1'; python -m unittest discover -s tests -p test_cli_integration.py`는 실제 CLI·제공자를 호출하며 비용이 발생할 수 있습니다.
+- 실행기에는 **비대화형 `--print "프롬프트"`** 모드가 있습니다(기본 JSON 출력, `--print-text`로 사람용). `python openrouterAdvisor.py --print "Reply with exactly OK"` 또는 `$env:ROUTEYARD_LIVE = '1'; python -m unittest discover -s tests -p test_cli_integration.py`는 실제 CLI·제공자를 호출하며 비용이 발생할 수 있습니다.
 - `node --test tests/cli_smoke.test.mjs`는 합성 CLI·모의 제공자로 실험용 스모크 하네스만 검증합니다. 별도 `node tests/cli_smoke.mjs`는 사용자 설정과 실제 CLI·제공자를 사용하는 **실험용 유료 가능 검사**이며 실제 호환성은 미검증입니다. Windows의 `.cmd` 셸 래퍼 실행은 지원하지 않으며, 시간 초과 시 직접 자식 프로세스만 종료하므로 손자 프로세스 정리는 보장하지 않습니다.
 
 검사 대상은 요청·응답 보존, 인증 격리, 도구 결과 왕복, 최초 요청과 재시도 3회, Plan fallback, 회로 복구, 취소·타임아웃·빈 응답 처리입니다. 합성 테스트 통과를 실제 서비스나 모든 Claude Code 기능의 통과로 해석하면 안 됩니다.

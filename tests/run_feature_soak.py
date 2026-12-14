@@ -234,6 +234,7 @@ def child_env():
     environment["PYTHONPATH"] = os.pathsep.join([str(ROOT), str(ROOT / "tests")])
     environment["PYTHONDONTWRITEBYTECODE"] = "1"
     # Live providers cost money; the soak never opts in.
+    environment.pop("ROUTEYARD_LIVE", None)
     environment.pop("CLAUDE_CHEAT_LIVE", None)
     # The console variant that found the code-page decoding bug: with this set, children
     # write UTF-8 to a pipeline instead of the code page their parent decodes with.

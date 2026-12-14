@@ -28,7 +28,7 @@ async function waitRows(path, count) {
 }
 
 async function setup(t, impl, options = {}) {
-  const dir = await mkdtemp(join(tmpdir(), 'claude-cheat-usage-'));
+  const dir = await mkdtemp(join(tmpdir(), 'routeyard-usage-'));
   const events = join(dir, 'events.jsonl'), instanceId = randomUUID();
   const server = createProxy({ nonce: 'nonce-fixture', provider: 'local', localUrl: 'http://127.0.0.1:11434/v1/messages',
     localModel: model, retryDelayMs: 1, cooldownMs: 0, attemptTimeoutMs: 1000,

@@ -3,7 +3,10 @@
 import json
 import tempfile
 import threading
+import os
 import unittest
+
+import brandNames
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -12,8 +15,8 @@ from unittest import mock
 import routeDashboard as dash
 
 
-@unittest.skipUnless(__import__("os").environ.get("CLAUDE_CHEAT_SLOW") == "1",
-                     "hammers the server with 12 threads; set CLAUDE_CHEAT_SLOW=1 to run")
+@unittest.skipUnless(brandNames.env(os.environ, "ROUTEYARD_SLOW") == "1",
+                     "hammers the server with 12 threads; set ROUTEYARD_SLOW=1 to run")
 class DashboardConcurrencyTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(mock.patch.object(dash, "_live_session", return_value=(None, None)))

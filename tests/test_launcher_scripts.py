@@ -6,6 +6,8 @@ import json
 import shutil
 import subprocess
 import unittest
+
+import brandNames
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -280,8 +282,8 @@ class WatchdogTaskInstallerSmokeTests(unittest.TestCase):
 
 @unittest.skipUnless(os.name == "nt" and POWERSHELL and shutil.which("schtasks"),
                      "Windows with PowerShell and schtasks required")
-@unittest.skipUnless(os.environ.get("CLAUDE_CHEAT_TASK_INSTALL") == "1",
-                     "set CLAUDE_CHEAT_TASK_INSTALL=1 to register a real task")
+@unittest.skipUnless(brandNames.env(os.environ, "ROUTEYARD_TASK_INSTALL") == "1",
+                     "set ROUTEYARD_TASK_INSTALL=1 to register a real task")
 class WatchdogTaskInstallerLifecycleTests(unittest.TestCase):
     """Registering a real per-user task. Opt in: it changes the machine's task list."""
 
