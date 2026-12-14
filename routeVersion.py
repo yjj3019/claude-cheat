@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Version identity and update notices for OpenClaude.
+"""Version identity and update notices for RouteYard.
 
 The product version comes from ``VERSION``; the exact revision comes from git, so a
 dashboard or launcher can always say which build is running. Update checks use
@@ -423,7 +423,7 @@ def notice(report: dict) -> str:
     label = local.get("label") or f"v{local.get('version') or FALLBACK_VERSION}"
     update = report.get("update")
     if update is None:
-        return f"OpenClaude {label} · 업데이트 확인 안 함"
+        return f"RouteYard {label} · 업데이트 확인 안 함"
     state = update.get("state")
     tail = {
         "current": "최신 상태",
@@ -440,14 +440,14 @@ def notice(report: dict) -> str:
         tail += " (마지막 확인 기준)"
     branch = local.get("branch")
     where = f" · {branch}" if branch else ""
-    return f"OpenClaude {label}{where} · {tail}"
+    return f"RouteYard {label}{where} · {tail}"
 
 
 def summarize(report: dict) -> str:
     """Plain text for `--version`, using the same facts the badge shows."""
     local = report.get("local") or {}
     update = report.get("update") or {}
-    lines = [f"OpenClaude {local.get('label') or FALLBACK_VERSION}"]
+    lines = [f"RouteYard {local.get('label') or FALLBACK_VERSION}"]
     if local.get("branch"):
         lines.append(f"브랜치: {local['branch']}")
     if local.get("commit"):

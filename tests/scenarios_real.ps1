@@ -67,7 +67,7 @@ function Wait-Port {
 # ---------------------------------------------------------------- S01 version
 $out = Join-Path $tmp 's01.out'; $err = Join-Path $tmp 's01.err'
 $r = Start-Captured -FilePath 'python' -ArgList @('openrouterAdvisor.py', '--version') -OutFile $out -ErrFile $err
-$line = (Get-Content $out -ErrorAction SilentlyContinue | Select-String -Pattern 'OpenClaude\s+\d+\.\d+\.\d+' | Select-Object -First 1)
+$line = (Get-Content $out -ErrorAction SilentlyContinue | Select-String -Pattern 'RouteYard\s+\d+\.\d+\.\d+' | Select-Object -First 1)
 if ($r.ExitCode -eq 0 -and $line) { Add-Report 'S01' '버전 응답(openrouterAdvisor --version)' 'PASS' $line.Line }
 else { Add-Report 'S01' '버전 응답(openrouterAdvisor --version)' 'FAIL' ("rc=$($r.ExitCode) out=$((Get-Content $out -ErrorAction SilentlyContinue) -join ' ')") }
 
@@ -224,7 +224,7 @@ $cfgScript = @'
 import sys
 sys.path.insert(0, '.')
 from routeConfig import Store
-store = Store('openclaude.config.yaml')
+store = Store('routeyard.config.yaml')
 doc = store.load()
 print('config_loaded', 'openrouter' in doc.data or 'local' in doc.data or 'cli' in doc.data)
 print('first_error', store.first_error('openrouter'))
@@ -234,8 +234,8 @@ Set-Content -Path $cfgFile -Value $cfgScript -Encoding UTF8
 $out = Join-Path $tmp 's11.out'; $err = Join-Path $tmp 's11.err'
 $r = Start-Captured -FilePath 'python' -ArgList @($cfgFile) -OutFile $out -ErrFile $err -TimeoutSec 60
 $text = (Get-Content $out -Raw -ErrorAction SilentlyContinue)
-if ($r.ExitCode -eq 0 -and $text -match 'config_loaded') { Add-Report 'S11' '구성 저장/로드 실측(openclaude.config.yaml 실제 로드)' 'PASS' ($text -replace '\s+', ' ') }
-else { Add-Report 'S11' '구성 저장/로드 실측(openclaude.config.yaml 실제 로드)' 'FAIL' "rc=$($r.ExitCode) $text $((Get-Content $err -Raw -ErrorAction SilentlyContinue))" }
+if ($r.ExitCode -eq 0 -and $text -match 'config_loaded') { Add-Report 'S11' '구성 저장/로드 실측(routeyard.config.yaml 실제 로드)' 'PASS' ($text -replace '\s+', ' ') }
+else { Add-Report 'S11' '구성 저장/로드 실측(routeyard.config.yaml 실제 로드)' 'FAIL' "rc=$($r.ExitCode) $text $((Get-Content $err -Raw -ErrorAction SilentlyContinue))" }
 
 # ------------------------------------------------- S15 blackbox real module run
 $out = Join-Path $tmp 's15.out'; $err = Join-Path $tmp 's15.err'

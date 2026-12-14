@@ -31,19 +31,28 @@ SESSION_LOG.md
 .agent/
 .blackbox/
 .usage-stats/
+routeyard.config.yaml
 openclaude.config.yaml
+routeyard.config.yaml.*
 openclaude.config.yaml.*
+.routeyard.config.yaml.*
 .openclaude.config.yaml.*
 # The connector manifest names local executables and may carry environment values.
+routeyard.mcp.json
 openclaude.mcp.json
+.routeyard.mcp.json.lock
 .openclaude.mcp.json.lock
+routeyard.mcp.json.*.tmp
 openclaude.mcp.json.*.tmp
 # The per-session MCP configuration is generated for Claude Code and can carry values.
 .mcp-session.json
 .mcp-session.json.*.tmp
 # Triggers: the schedule, the fire ledger, the queue a session receives.
+routeyard.triggers.json
 openclaude.triggers.json
+.routeyard.triggers.json.lock
 .openclaude.triggers.json.lock
+routeyard.triggers.json.*.tmp
 openclaude.triggers.json.*.tmp
 .openclaude-trigger-runs.sqlite3
 .openclaude-trigger-runs.sqlite3-wal
@@ -52,21 +61,30 @@ openclaude.triggers.json.*.tmp
 ..openclaude-trigger-inbox.jsonl.lock
 .openclaude-trigger-inbox.jsonl.*.tmp
 # The skill manifest records which local skills a session may see.
+routeyard.skills.json
 openclaude.skills.json
+.routeyard.skills.json.lock
 .openclaude.skills.json.lock
+routeyard.skills.json.*.tmp
 openclaude.skills.json.*.tmp
 # The autopilot policy decides whether a queued trigger may run unattended,
 # and the approval list names the tasks a human already released.
+routeyard.autopilot.json
 openclaude.autopilot.json
+.routeyard.autopilot.json.lock
 .openclaude.autopilot.json.lock
+routeyard.autopilot.json.*.tmp
 openclaude.autopilot.json.*.tmp
 .openclaude-autopilot-approvals.json
 ..openclaude-autopilot-approvals.json.lock
 .openclaude-autopilot-approvals.json.*.tmp
 # Webhooks: the hook definitions carry signing secrets, and the state file records
 # per-hook counters and the sliding rate window.
+routeyard.webhooks.json
 openclaude.webhooks.json
+.routeyard.webhooks.json.lock
 .openclaude.webhooks.json.lock
+routeyard.webhooks.json.*.tmp
 openclaude.webhooks.json.*.tmp
 .openclaude-webhook-state.json
 ..openclaude-webhook-state.json.lock

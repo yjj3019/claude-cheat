@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: MIT
-# Compatibility shim: the command is now OpenClaudeDashboard.ps1.
+# Compatibility shim: the command is now RouteYardDashboard.ps1.
 # Kept so existing shortcuts and notes keep working; it forwards every argument.
 $ErrorActionPreference = 'Stop'
-Write-Warning 'startClaudeDashboard.ps1 is now OpenClaudeDashboard.ps1 - this shim forwards to it.'
+Write-Warning 'startClaudeDashboard.ps1 is now RouteYardDashboard.ps1 - this shim forwards to it.'
 try {
-    & (Join-Path $PSScriptRoot 'OpenClaudeDashboard.ps1') @args
+    & (Join-Path $PSScriptRoot 'RouteYardDashboard.ps1') @args
     $code = $LASTEXITCODE
 } catch {
     Write-Error $_.Exception.Message

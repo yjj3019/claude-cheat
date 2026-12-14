@@ -23,7 +23,7 @@ let createProxy, redactDiagnostic;
 try { ({ createProxy, redactDiagnostic } = await import('../claudeRouteProxy.mjs')); }
 finally { if (savedRouteLog !== undefined) process.env.ROUTE_LOG_PATH = savedRouteLog; }
 
-// The settings live in openclaude.config.yaml (or the deprecated .env.openrouter).
+// The settings live in routeyard.config.yaml (or the deprecated .env.openrouter).
 function readSettings(provider) {
   const run = spawnSync(process.platform === 'win32' ? 'python' : 'python3',
     ['-c', 'import json, routeConfig; print(json.dumps(routeConfig.read_provider(__import__("sys").argv[1])))', provider],

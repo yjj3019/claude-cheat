@@ -5,7 +5,7 @@ The scheduler already answers "which slot is due now". This module answers a dif
 question: a CI job, a chat message, or a cron on another machine just said *run this now*.
 It is the receiving half of that bridge and nothing more:
 
-* A local manifest (``openclaude.webhooks.json``) lists the hooks. Each hook carries a
+* A local manifest (``routeyard.webhooks.json``) lists the hooks. Each hook carries a
   shared secret, the trigger name it feeds, the task text to queue, its own rate limit, and
   an ``enabled`` switch so one noisy hook can be stopped without touching the receiver.
   A hook may also carry a ``template`` that names a scalar from the JSON body, so an event
@@ -43,11 +43,12 @@ import secrets
 from datetime import datetime
 from pathlib import Path
 
+import brandNames
 import manifestStore
 import scheduler
 
 ROOT = Path(__file__).resolve().parent
-MANIFEST_NAME = "openclaude.webhooks.json"
+MANIFEST_NAME = "routeyard.webhooks.json"
 STATE_NAME = ".openclaude-webhook-state.json"
 MANIFEST_VERSION = 1
 STATE_VERSION = 1
@@ -103,11 +104,11 @@ HOOK_KEYS = frozenset({"id", "secret", "trigger", "task", "template",
                        "require_timestamp"})
 DOCUMENT_KEYS = frozenset({"version", "enabled", "hooks"})
 
-SIGNATURE_HEADER = "x-openclaude-signature"
-TIMESTAMP_HEADER = "x-openclaude-timestamp"
+SIGNATURE_HEADER = "x-routeyard-signature"
+TIMESTAMP_HEADER = "x-routeyard-timestamp"
 # GitHub-style and generic names are accepted too; the value format is the same.
-SIGNATURE_HEADERS = (SIGNATURE_HEADER, "x-hub-signature-256", "x-webhook-signature")
-TIMESTAMP_HEADERS = (TIMESTAMP_HEADER, "x-webhook-timestamp")
+SIGNATURE_HEADERS = (SIGNATURE_HEADER, "x-openclaude-signature", "x-hub-signature-256", "x-webhook-signature")
+TIMESTAMP_HEADERS = (TIMESTAMP_HEADER, "x-openclaude-timestamp", "x-webhook-timestamp")
 
 REFUSAL_CODES = frozenset({
     "webhook_disabled", "webhook_hook_disabled", "webhook_unknown_hook",
@@ -140,7 +141,7 @@ class _Outcome:
 
 
 def manifest_path(path=None):
-    return Path(path) if path is not None else ROOT / MANIFEST_NAME
+    return Path(path) if path is not None else brandNames.data_path(ROOT, MANIFEST_NAME)
 
 
 def state_path(path=None):

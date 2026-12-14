@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""One settings file for every provider: ``openclaude.config.yaml``.
+"""One settings file for every provider: ``routeyard.config.yaml``.
 
 The file is a deliberately small YAML subset so the launcher and the dashboard can share one
 stdlib-only reader and writer (the repo has no third-party dependencies)::
@@ -32,6 +32,7 @@ import re
 import tempfile
 import threading
 import time
+import brandNames
 from pathlib import Path
 
 # --- secret protection ------------------------------------------------------
@@ -80,7 +81,7 @@ def _encrypt_secret(value):
     if os.name != "nt":
         if not _secret_warned:
             _secret_warned = True
-            logging.getLogger("openclaude").warning(
+            logging.getLogger("routeyard").warning(
                 "DPAPI unavailable on this OS; the API key stays plaintext in the settings file.")
         return _LITERAL_SECRET_PREFIX + value if value.startswith(_SECRET_PREFIX) else value
     try:
@@ -102,9 +103,9 @@ def _decrypt_secret(value):
 
 
 ROOT = Path(__file__).resolve().parent
-CONFIG_NAME = "openclaude.config.yaml"
-EXAMPLE_NAME = "openclaude.config.example.yaml"
-CONFIG_PATH = ROOT / CONFIG_NAME
+CONFIG_NAME = "routeyard.config.yaml"
+EXAMPLE_NAME = "routeyard.config.example.yaml"
+CONFIG_PATH = brandNames.data_path(ROOT, CONFIG_NAME)
 
 SECTIONS = {
     "openrouter": {"legacy": ".env.openrouter",
@@ -812,7 +813,7 @@ class Store:
         return base
 
     def _atomic_write(self, text, original_bytes, bom=False):
-        descriptor, temporary = tempfile.mkstemp(prefix="." + CONFIG_NAME + ".", suffix=".tmp",
+        descriptor, temporary = tempfile.mkstemp(prefix="." + self.path.name + ".", suffix=".tmp",
                                                  dir=str(self.path.parent))
         try:
             # newline="" keeps the line endings update_text detected from the original text;

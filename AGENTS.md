@@ -14,11 +14,12 @@ Claude Code 앞에 서서 요청을 OpenRouter·Local LLM·CLI 백엔드로 라�
 
 | 경로 | 역할 |
 | --- | --- |
-| `OpenClaude.ps1`, `OpenClaude.cmd` | 세션 진입점(정책 우회 실행) |
+| `RouteYard.ps1`, `RouteYard.cmd` | 세션 진입점(정책 우회 실행) |
 | `installLauncher.ps1` | 전역 실행기 설치·PATH 등록 |
 | `openrouterAdvisor.py` | 세션 오케스트레이션·프로바이더 선택·env 구성 |
 | `claudeRouteProxy.mjs` | HTTP 프록시: 모델별 라우팅, 검증, 재시도, SSE |
 | `claudeChatAdapter.mjs` | `/v1/messages`가 404인 Local 모델용 chat/completions 변환 |
+| `brandNames.py` | 옛 이름(OpenClaude) 설정 파일·환경 변수를 그대로 읽는 호환 규칙 |
 | `routeConfig.py` | 설정 읽기·검증·원자적 저장 |
 | `routeDashboard.py` | 대시보드·설정/사용량 API |
 | `mcpRegistry.py` | MCP 커넥터 정의·검증·stdio 클라이언트·세션 설정 생성 |
@@ -67,7 +68,7 @@ Claude Code 앞에 서서 요청을 OpenRouter·Local LLM·CLI 백엔드로 라�
 ## 피해야 할 것
 
 - **사용자 설정을 테스트에서 건드리지 마세요.** `%APPDATA%`, `~/.claude`, 실제
-  `openclaude.config.yaml`을 읽거나 쓰는 테스트는 임시 디렉터리로 리디렉션해야 합니다.
+  `routeyard.config.yaml`을 읽거나 쓰는 테스트는 임시 디렉터리로 리디렉션해야 합니다.
 - **소유를 증명하지 않은 프로세스를 죽이지 마세요.** 포트를 잡고 있는 프로세스가 우리
   것인지 확인한 뒤에만 종료합니다.
 - **비밀을 로그에 남기지 마세요.** 요청·응답·에러 문자열은 기존 redaction 경로를

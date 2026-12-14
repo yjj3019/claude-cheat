@@ -36,7 +36,7 @@ function renderAlerts(data) {
   const guide = data.configured ? '' :
     `<div class="alert info"><span class="icon">i</span><div><b>처음 설정하기</b>
       <span class="txt">아래 설정에서 모델과 키를 입력하고 <b>모델 확인</b> → <b>저장</b>을 누른 뒤
-      <code>OpenClaude.ps1</code>로 세션을 시작하세요. 저장한 값은 새 세션부터 적용됩니다.</span></div></div>`;
+      <code>RouteYard.ps1</code>로 세션을 시작하세요. 저장한 값은 새 세션부터 적용됩니다.</span></div></div>`;
   // An insight with the same code already explains the banner in place, so show it once.
   const explained = new Set((data.insights || []).map(item => item.code));
   const shown = alerts.filter(alert => alert.code !== 'plan_state' && !explained.has(alert.code));
@@ -292,7 +292,7 @@ function renderGrid(data) {
       </svg>
       <div class="flow-endpoint"><span class="flow-step">요청</span><b>Claude Code</b><small>요청 → · ← 응답</small></div>
       <div class="flow-track${animate && inflight > 0 ? " flow-live" : ""}" aria-hidden="true"><span class="flow-rail"></span>${particles}</div>
-      <div class="flow-proxy${pulseLevel ? ` flow-reacting flow-intensity-${pulseLevel}` : ''}"${pulseLevel ? ` style="--pulse-delay:${pulseDelay}ms;--pulse-duration:${pulseDuration}ms"` : ''}><b>Claude-Cheat 프록시</b><span>${esc(flowState)}</span><div class="flow-turbine ${turbinePhase}${turbineSpinning ? ' spinning' : ''}${animate && newRequests > 0 ? ' request-pulse' : ''}${pulseLevel ? ` batch-${pulseLevel}` : ''}${animate && Math.max(flowDelta?.inputSamples > 0 ? flowDelta.inputTokens : 0, flowDelta?.outputSamples > 0 ? flowDelta.outputTokens : 0) >= 10000 ? ' batch-heat' : ''}" style="--turbine-speed:${turbineSpeed}ms;--turbine-offset:${turbineOffset}ms;--turbine-delay:${pulseDelay}ms;--turbine-duration:${pulseDuration}ms;--turbine-turns:${pulseLevel}turn" aria-hidden="true"><div class="flow-core-bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div><strong class="flow-active">프록시 진행 요청 ${inflight === null ? '미보고' : `${num(inflight)}건`}</strong>${activityText ? `<span class="flow-queue">${activityText}</span>` : ''}${queueText ? `<span class="flow-queue${queuedSlots > 0 ? ' waiting' : ''}">${queueText}</span>` : ''}</div>
+      <div class="flow-proxy${pulseLevel ? ` flow-reacting flow-intensity-${pulseLevel}` : ''}"${pulseLevel ? ` style="--pulse-delay:${pulseDelay}ms;--pulse-duration:${pulseDuration}ms"` : ''}><b>RouteYard 프록시</b><span>${esc(flowState)}</span><div class="flow-turbine ${turbinePhase}${turbineSpinning ? ' spinning' : ''}${animate && newRequests > 0 ? ' request-pulse' : ''}${pulseLevel ? ` batch-${pulseLevel}` : ''}${animate && Math.max(flowDelta?.inputSamples > 0 ? flowDelta.inputTokens : 0, flowDelta?.outputSamples > 0 ? flowDelta.outputTokens : 0) >= 10000 ? ' batch-heat' : ''}" style="--turbine-speed:${turbineSpeed}ms;--turbine-offset:${turbineOffset}ms;--turbine-delay:${pulseDelay}ms;--turbine-duration:${pulseDuration}ms;--turbine-turns:${pulseLevel}turn" aria-hidden="true"><div class="flow-core-bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div><strong class="flow-active">프록시 진행 요청 ${inflight === null ? '미보고' : `${num(inflight)}건`}</strong>${activityText ? `<span class="flow-queue">${activityText}</span>` : ''}${queueText ? `<span class="flow-queue${queuedSlots > 0 ? ' waiting' : ''}">${queueText}</span>` : ''}</div>
       <div class="flow-track flow-return-track${animate && flowDelta?.responses > 0 ? " flow-completed" : ""}" style="--response-delay:${responseStart}ms" aria-hidden="true"><span class="flow-rail"></span>${responses}</div>
       <div class="flow-endpoint flow-destinations"><span class="flow-step">모델 서비스</span><b class="flow-provider${routing.state === 'external' && lastFlowProvider ? ' selected' : ''}">${esc(providerLabel)}</b><b class="flow-plan${routing.state === 'plan' ? ' selected' : ''}">Claude Plan</b><small>마지막 경로 · ${esc(routingStateText(routing) || '미확인')}</small></div></div>
     <div class="flow-direction"><span><i class="flow-key flow-key-input"></i>입력 토큰 → 프록시</span><span><i class="flow-key flow-key-output"></i>모델 응답 → 프록시</span><span>진행 요청 · 외부 완료 응답 표시 / 토큰 입자는 완료 응답 기준</span></div>
@@ -578,7 +578,7 @@ function attentionCounts(data) {
 }
 function renderAttention(data) {
   const counts = attentionCounts(data);
-  const base = BASE_TITLE || 'Claude-Cheat 라우팅 콘솔';
+  const base = BASE_TITLE || 'RouteYard 라우팅 콘솔';
   if (counts.critical) document.title = '⛔ ' + counts.critical + ' · ' + base;
   else if (counts.warn) document.title = '⚠ ' + counts.warn + ' · ' + base;
   else document.title = base;
@@ -618,7 +618,7 @@ function maybeNotify(data) {
     current.add(code);
     if (notifySeen.has(code)) continue;
     try {
-      const notice = new window.Notification('Claude-Cheat: ' + item.title, {body: item.detail || '', tag: code});
+      const notice = new window.Notification('RouteYard: ' + item.title, {body: item.detail || '', tag: code});
       notice.onclick = () => { window.focus(); notice.close(); };
     } catch (error) {}
   }

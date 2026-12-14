@@ -16,7 +16,7 @@ wrote:
 3. At most ``plan["allowed"]`` of those tasks go through ``autopilot.run_task``. The
    watchdog never overrides a refusal and never retries an ``UNKNOWN``: the autopilot's two
    gates are the authority, so an unattended run stays off unless the policy file and
-   ``OPENCLAUDE_AUTOPILOT`` both say so.
+   ``ROUTEYARD_AUTOPILOT`` both say so.
 
 The policy file is the autopilot's own manifest beside the trigger manifest, i.e.
 ``Path(path).parent / autopilot.POLICY_NAME`` when a manifest path is injected, and the
@@ -44,6 +44,7 @@ import threading
 import time
 from pathlib import Path
 
+import brandNames
 import autopilot
 import runLedger
 import scheduler
@@ -57,7 +58,7 @@ MAX_LAST_CODES = 16
 # autopilot consumes a task when it can; this bounded memory is the second line of defence
 # for the one failure mode that would otherwise replay a run that may already have happened.
 MAX_UNKNOWN_TASKS = 200
-THREAD_NAME = "openclaude-watchdog"
+THREAD_NAME = "routeyard-watchdog"
 
 # Stable error codes. Everything else lives in ``last_error``/``last_codes`` as a value.
 INTERVAL_INVALID = "interval_invalid"
@@ -127,7 +128,7 @@ def _policy_target(manifest):
     """The autopilot policy beside the trigger manifest; ``None`` means its default file."""
     if manifest is None:
         return None
-    return Path(manifest).parent / autopilot.POLICY_NAME
+    return brandNames.data_path(Path(manifest).parent, autopilot.POLICY_NAME)
 
 
 def _fault(step, error):
@@ -511,7 +512,7 @@ def main(argv=None):
 
     The dashboard starts this module as a thread; this entry point is for a machine that
     keeps the dashboard closed. Nothing here decides whether a task may run: the autopilot's
-    policy file and ``OPENCLAUDE_AUTOPILOT`` still gate every execution, so a standalone
+    policy file and ``ROUTEYARD_AUTOPILOT`` still gate every execution, so a standalone
     ticker queues work without becoming a way to bypass those two gates.
     """
     parser = argparse.ArgumentParser(

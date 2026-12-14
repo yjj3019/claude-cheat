@@ -5,7 +5,7 @@
 // CLI and is only enabled when both gates are open and the plan says allowed.
 const AUTOPILOT_TEXT = {
   autopilot_disabled: '정책이 사용 중지되어 있습니다',
-  autopilot_not_armed: '환경 변수 OPENCLAUDE_AUTOPILOT=1 이 없습니다',
+  autopilot_not_armed: '환경 변수 ROUTEYARD_AUTOPILOT=1 이 없습니다',
   autopilot_budget_exhausted: '오늘 실행 한도를 다 썼습니다',
   autopilot_too_soon: '마지막 실행에서 최소 간격이 지나지 않았습니다',
   autopilot_trigger_not_allowed: '허용 목록에 없는 트리거입니다',
@@ -110,7 +110,7 @@ function renderAutopilotGate(data) {
   const text = document.getElementById('autopilot-gate-text');
   if (text) {
     const parts = ['정책 ' + (data && data.enabled === true ? '사용' : '중지'),
-                   'OPENCLAUDE_AUTOPILOT ' + (data && data.armed === true ? '설정됨' : '설정 안 됨')];
+                   'ROUTEYARD_AUTOPILOT ' + (data && data.armed === true ? '설정됨' : '설정 안 됨')];
     if (reason) parts.push(autopilotCodeText(reason) + ' (' + reason + ')');
     text.textContent = parts.join(' · ');
     text.classList.toggle('error', Boolean(reason));

@@ -41,7 +41,7 @@ class ProviderChoiceTests(unittest.TestCase):
             route.configured_provider()
 
     def set_default(self, provider):
-        route.routeConfig.Store(self.root / "openclaude.config.yaml").write_provider(
+        route.routeConfig.Store(self.root / "routeyard.config.yaml").write_provider(
             "routing", {"ROUTE_DEFAULT_PROVIDER": provider})
 
     def test_saved_default_resolves_a_dual_install(self):
@@ -79,7 +79,7 @@ class ProviderChoiceTests(unittest.TestCase):
         self.assertNotIn("private-invalid-value", text)
         payload = json.loads(text.splitlines()[0])
         self.assertEqual(payload["event"], "routing_configuration_invalid")
-        self.assertEqual(payload["command"], ".\\OpenClaude.ps1 -Setup")
+        self.assertEqual(payload["command"], ".\\RouteYard.ps1 -Setup")
 
     def test_missing_preferred_service_does_not_use_the_other_service(self):
         self.write_openrouter()
@@ -103,7 +103,7 @@ class ProviderChoiceTests(unittest.TestCase):
             route.configured_provider()
 
     def test_a_broken_local_section_points_at_local_not_openrouter(self):
-        (self.root / "openclaude.config.yaml").write_text(
+        (self.root / "routeyard.config.yaml").write_text(
             'local:\n  url: "http://127.0.0.1:11434/v1/messages"\n  model: ""\n', encoding="utf-8")
         with self.assertRaises(route.LocalStartupError) as caught:
             route.configured_provider()
@@ -136,13 +136,13 @@ class ProviderChoiceTests(unittest.TestCase):
         self.assertEqual(code, 2)
         text = stderr.getvalue()
         self.assertIn("Choose one explicitly", text)
-        self.assertIn("OpenClaude.ps1 -Provider OpenRouter", text)
-        self.assertIn("OpenClaude.ps1 -Provider Local", text)
+        self.assertIn("RouteYard.ps1 -Provider OpenRouter", text)
+        self.assertIn("RouteYard.ps1 -Provider Local", text)
         payload = json.loads([line for line in text.splitlines() if line.startswith("{")][-1])
         self.assertEqual(payload["event"], "provider_choice_required")
         self.assertEqual(payload["providers"], ["openrouter", "local"])
         self.assertEqual(payload["action"], "choose_provider")
-        self.assertIn("OpenClaude.ps1 -Provider Local", payload["commands"])
+        self.assertIn("RouteYard.ps1 -Provider Local", payload["commands"])
         self.assertIn("옵션 없이 실행할 수 있습니다", text)
         self.assertIn("CLI 백엔드", text)
         self.assertIn("세션은 시작하지 않았습니다", text)

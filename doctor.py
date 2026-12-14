@@ -178,7 +178,7 @@ def collect():
 
 def render(report):
     lines = [
-        "OpenClaude doctor report",
+        "RouteYard doctor report",
         f"generated: {report.get('generated_at')}",
         f"version  : {report.get('version') or 'unknown'}",
         f"platform : {report.get('platform')}",

@@ -12,7 +12,7 @@ It does not execute anything: a skill is prose, so the risk is context, not code
 Security posture:
 
 * Roots are explicit. Discovery never reads a home directory unless a caller asks for it
-  through ``OPENCLAUDE_SKILL_PATH``, so a test cannot pick up a user's real skills.
+  through ``ROUTEYARD_SKILL_PATH``, so a test cannot pick up a user's real skills.
 * A broken skill is reported, not fatal: one bad file must not hide the rest.
 * Frontmatter is a small, fixed subset of YAML. Anything else is refused instead of
   guessed at, because a mis-parsed ``allowed-tools`` would read as permission.
@@ -24,15 +24,16 @@ import os
 import re
 from pathlib import Path
 
+import brandNames
 import manifestStore
 
 ROOT = Path(__file__).resolve().parent
-MANIFEST_NAME = "openclaude.skills.json"
-EXAMPLE_NAME = "openclaude.skills.example.json"
+MANIFEST_NAME = "routeyard.skills.json"
+EXAMPLE_NAME = "routeyard.skills.example.json"
 MANIFEST_VERSION = 1
 SKILL_FILE = "SKILL.md"
-ROOT_ENV = "OPENCLAUDE_SKILL_PATH"
-PROJECT_ROOTS = ((".openclaude", "skills"), (".claude", "skills"))
+ROOT_ENV = "ROUTEYARD_SKILL_PATH"
+PROJECT_ROOTS = ((".routeyard", "skills"), (".openclaude", "skills"), (".claude", "skills"))
 
 MAX_SKILL_BYTES = 256 * 1024
 MAX_FRONTMATTER_BYTES = 8 * 1024
@@ -122,18 +123,18 @@ class SkillError(Exception):
 
 
 def manifest_path(path=None):
-    return Path(path) if path is not None else ROOT / MANIFEST_NAME
+    return Path(path) if path is not None else brandNames.data_path(ROOT, MANIFEST_NAME)
 
 
 def default_roots(project=None):
     """The skill folders to scan: the project's, then any the environment adds.
 
-    ``OPENCLAUDE_SKILL_PATH`` is the only way a user-level folder is read, so a caller that
+    ``ROUTEYARD_SKILL_PATH`` is the only way a user-level folder is read, so a caller that
     passes ``roots`` (every test does) never picks up a real home directory.
     """
     project = Path(project) if project is not None else Path.cwd()
     roots = [project / first / second for first, second in PROJECT_ROOTS]
-    for entry in os.environ.get(ROOT_ENV, "").split(os.pathsep):
+    for entry in brandNames.env(os.environ, ROOT_ENV, "").split(os.pathsep):
         if entry.strip():
             roots.append(Path(entry.strip()))
     return roots

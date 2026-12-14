@@ -1,4 +1,4 @@
-# Claude-Cheat · Claude Code Sonnet replacement with native Plan exceptions
+# RouteYard · Claude Code Sonnet replacement with native Plan exceptions
 
 > **Compatibility status:** retaining the Claude Code frontend is not proof of full feature parity. Agent Teams, parallel subagents, Local admission/fallback, reasoning and streaming still need end-to-end validation. See the [DeepSeek Harness / OpenCode source review (Korean)](docs/HARNESS-COMPATIBILITY-REVIEW.ko.md) for evidence and proposed work; those proposals are not runtime changes. For the Claude Code version baseline and release checklist, see the [compatibility baseline (Korean)](docs/CLAUDE-CODE-COMPATIBILITY.ko.md).
 
@@ -15,17 +15,19 @@ A local router that preserves the existing Claude Code Plan login and settings w
 Check the installed Claude Code, Node.js, and Python versions for compatibility. No personal development-machine configuration or minimum-version matrix is published.
 - See the [public history guide](docs/HISTORY.ko.md); private environment records are excluded.
 
+> Formerly OpenClaude. The `OpenClaude.ps1` and `OpenClaudeDashboard.ps1` commands, existing settings files such as `openclaude.config.yaml`, and `OPENCLAUDE_*` variables keep working; existing files are read and written where they are. Re-run `.\installLauncher.ps1` to add the global `RouteYard` command.
+
 ## Setup and execution
 
 Install Node.js, Python, and Claude Code separately, and sign in to Claude Code with the existing Plan subscription. The current authentication gate accepts `subscriptionType` `pro` or `max`; other plans do not start a session. No npm or pip packages are required by the checked-in source.
 
-All settings live in one file, `openclaude.config.yaml`, in this checkout's root. Saving from the settings page creates it; to start by hand, copy the example (an existing file is never overwritten):
+All settings live in one file, `routeyard.config.yaml`, in this checkout's root. Saving from the settings page creates it; to start by hand, copy the example (an existing file is never overwritten):
 
 ```powershell
-if (-not (Test-Path -LiteralPath 'openclaude.config.yaml')) {
-    Copy-Item -LiteralPath 'openclaude.config.example.yaml' -Destination 'openclaude.config.yaml'
+if (-not (Test-Path -LiteralPath 'routeyard.config.yaml')) {
+    Copy-Item -LiteralPath 'routeyard.config.example.yaml' -Destination 'routeyard.config.yaml'
 }
-notepad openclaude.config.yaml
+notepad routeyard.config.yaml
 ```
 
 For OpenRouter, fill in this section:
@@ -36,11 +38,11 @@ openrouter:
   api_key: "YOUR_OPENROUTER_API_KEY"
 ```
 
-Replace the placeholder with a real OpenRouter key. The file is read next to `openrouterAdvisor.py`, not relative to the current working directory. The format is a **strict YAML subset**: `section:` lines with two-space `key: "value"` lines and `#` comments only; quote your values. Tabs, anchors (`&` `*`), lists, `|` blocks and multi-line values are rejected with a line number, and an error never contains a value. A problem in one service's section does not block the other, and unknown top-level sections are preserved. No YAML library is needed. The key is read only by the router. It does not replace the CLI's subscription login. `openclaude.config.yaml` (and its `.bak`) is ignored by Git; do not publish credentials.
+Replace the placeholder with a real OpenRouter key. The file is read next to `openrouterAdvisor.py`, not relative to the current working directory. The format is a **strict YAML subset**: `section:` lines with two-space `key: "value"` lines and `#` comments only; quote your values. Tabs, anchors (`&` `*`), lists, `|` blocks and multi-line values are rejected with a line number, and an error never contains a value. A problem in one service's section does not block the other, and unknown top-level sections are preserved. No YAML library is needed. The key is read only by the router. It does not replace the CLI's subscription login. `routeyard.config.yaml` (and its `.bak`) is ignored by Git; do not publish credentials.
 
 The old `.env.openrouter` / `.env.local-llm` files are **deprecated**. They are read, read-only, only for a service that has no section in the new file; the first save from the settings page moves both services' values into the new file and leaves the old files untouched. When the new file has a section for a service, only the new file is used for it.
 
-**Saving from the dashboard:** the settings page saves only when it is opened through the token-backed `#token=…` write_url that the dashboard prints and auto-opens (`OpenClaude` and the launcher both open it now). Visiting `http://127.0.0.1:8787/` directly is read-only and rejects saves with `token_required`. Model lists load with only the API key entered; until a model is selected the check reports `model_not_selected`, and a blocked network shows `connection_failed`.
+**Saving from the dashboard:** the settings page saves only when it is opened through the token-backed `#token=…` write_url that the dashboard prints and auto-opens (`RouteYard` and the launcher both open it now). Visiting `http://127.0.0.1:8787/` directly is read-only and rejects saves with `token_required`. Model lists load with only the API key entered; until a model is selected the check reports `model_not_selected`, and a blocked network shows `connection_failed`.
 
 Set `model` to a concrete ID from the [OpenRouter model list](https://openrouter.ai/models). Existing key-only files must add it. Missing, empty, malformed or placeholder models fail startup without default-model selection or Plan fallback. Optionally set `provider` to an upstream slug such as `open-inference/fp4`; blank means Auto. A specified slug uses `only` and disables fallback to other OpenRouter providers. An unavailable or unsupported provider may fail; provider failures do not trigger Claude Plan fallback. Changes apply to new sessions or takeover. Model-list checks do not verify provider availability. File settings are proxy-only; inherited OpenRouter environment values do not override this file.
 
@@ -54,27 +56,27 @@ From the checkout root:
 
 ```powershell
 # Use the default service saved in the dashboard
-.\OpenClaude.ps1
+.\RouteYard.ps1
 # Local Messages API, after configuring a real local service
-.\OpenClaude.ps1 -Provider Local
+.\RouteYard.ps1 -Provider Local
 ```
 
-`-Provider` defaults to **Auto**: it first uses `routing.default_provider` from `openclaude.config.yaml`. If the preference is absent or `auto`, exactly one configured service is selected automatically. With multiple services configured and no explicit preference, it exits with code 2 and actionable guidance:
+`-Provider` defaults to **Auto**: it first uses `routing.default_provider` from `routeyard.config.yaml`. If the preference is absent or `auto`, exactly one configured service is selected automatically. With multiple services configured and no explicit preference, it exits with code 2 and actionable guidance:
 
 ```text
 Both OpenRouter and Local settings are configured. Choose one explicitly:
-  OpenClaude.ps1 -Provider OpenRouter
-  OpenClaude.ps1 -Provider Local
+  RouteYard.ps1 -Provider OpenRouter
+  RouteYard.ps1 -Provider Local
 ```
 
 The settings editor selector marks whether each service is configured. The default launch section displays the saved preference and the service a live session is using; runtime state is also exposed as `providers` and `active_session` in `/api/status` and `/api/snapshot`. `-Takeover` without `-Provider` follows the provider recorded for the session it takes over.
 
 ### Save a default service and launch without flags
 
-1. Run `.\OpenClaude.ps1 -Setup`.
+1. Run `.\RouteYard.ps1 -Setup`.
 2. Under **설정할 서비스** (service to edit), choose OpenRouter, Local LLM or CLI, enter its settings and save them.
 3. Under **기본 실행 서비스** (default launch service), choose the service and press **기본값 저장** (save default).
-4. Run `.\OpenClaude.ps1` to start a new session. Repeating `-Provider` is no longer necessary.
+4. Run `.\RouteYard.ps1` to start a new session. Repeating `-Provider` is no longer necessary.
 
 The settings editor selection is remembered in the browser; the launch default is saved in the shared settings file, so other browsers and terminals using this checkout read the same default. Editing another service does not change the default. Neither save action starts a session or changes a running one.
 
@@ -87,11 +89,11 @@ An explicit `-Provider OpenRouter`, `-Provider Local`, or `-Provider CLI` overri
 
 CLI is also a saved default service. Claude Code stays the front end; the selected CLI serves only as the model backend. See the backend section below for verified versions and restrictions.
 
-Run `.\OpenClaude.ps1 -Help` or `python openrouterAdvisor.py --help` for options, runnable examples and exit codes without starting a session. The old `startOpenClaude.ps1` command remains a forwarding shim. A provider-choice usage error retains exit code 2 and no longer produces a redundant PowerShell error stack.
+Run `.\RouteYard.ps1 -Help` or `python openrouterAdvisor.py --help` for options, runnable examples and exit codes without starting a session. The old `startOpenClaude.ps1` command remains a forwarding shim. A provider-choice usage error retains exit code 2 and no longer produces a redundant PowerShell error stack.
 
 The authenticated `POST /api/default-provider` endpoint accepts `{"provider":"local"}` (also `auto`, `openrouter` and `cli`). `GET /api/config` reports `default_provider` and `default_provider_error`. Existing Host, token, Origin, request-size and rate checks protect writes. Provider settings and the default have separate save actions; a failed default save leaves the previous preference intact.
 
-This workflow follows the relevant [CLI design guidance](https://github.com/cursor/plugins/blob/main/cli-for-agent/skills/cli-for-agents/SKILL.md) and [documentation reliability guidance](https://github.com/cursor/plugins/blob/main/agent-compatibility/agents/docs-reliability-review.md): explicit flags, practical examples, actionable errors and docs matching actual behavior. Claude-Cheat is not a Cursor plugin or a port of the entire repository, and this work does not implement CLI-backed request routing.
+This workflow follows the relevant [CLI design guidance](https://github.com/cursor/plugins/blob/main/cli-for-agent/skills/cli-for-agents/SKILL.md) and [documentation reliability guidance](https://github.com/cursor/plugins/blob/main/agent-compatibility/agents/docs-reliability-review.md): explicit flags, practical examples, actionable errors and docs matching actual behavior. RouteYard is not a Cursor plugin or a port of the entire repository, and this work does not implement CLI-backed request routing.
 
 ### Two models on one Local server
 
@@ -109,7 +111,7 @@ A reasoning model can spend a small output budget before answering. When a budge
 
 ### Using both services in one session (opt-in)
 
-With `routing: dual_provider: true` in `openclaude.config.yaml` and **both services configured**, an ordinary session lists the other service as one extra entry in Claude Code's `/model` picker (model id `claude-route-local` or `claude-route-openrouter`, for example `Local (qwen3-coder:latest)`).
+With `routing: dual_provider: true` in `routeyard.config.yaml` and **both services configured**, an ordinary session lists the other service as one extra entry in Claude Code's `/model` picker (model id `claude-route-local` or `claude-route-openrouter`, for example `Local (qwen3-coder:latest)`).
 
 - The session's own provider (the one `-Provider` chose) stays the default. **Only requests** sent while the extra entry is selected go to the other provider.
 - Native features can still use Plan. Provider failures return an error without Plan fallback. A failure opens **that provider's own circuit breaker**, independently of the other service.
@@ -121,7 +123,7 @@ With `routing: dual_provider: true` in `openclaude.config.yaml` and **both servi
 
 If you install a global launcher separately, configuration is read beside its target script. Cloning this repository neither installs a global command nor changes an existing launcher target. Run the script in the intended checkout explicitly.
 
-> Scripts use the **product-name form**: `OpenClaude.ps1` (routing session) and `OpenClaudeDashboard.ps1` (dashboard). The previous names `startClaudeOpenRouter.ps1`, `startOpenClaude.ps1`, `startClaudeDashboard.ps1` and `startDashboard.ps1` remain as **compatibility shims**, so existing shortcuts and aliases keep working (they forward every argument and print a one-line notice). In a terminal whose policy requires signatures, use the equivalent `OpenClaude.cmd` / `OpenClaudeDashboard.cmd` entry points.
+> Scripts use the **product-name form**: `RouteYard.ps1` (routing session) and `RouteYardDashboard.ps1` (dashboard). The previous names `startClaudeOpenRouter.ps1`, `startOpenClaude.ps1`, `startClaudeDashboard.ps1` and `startDashboard.ps1` remain as **compatibility shims**, so existing shortcuts and aliases keep working (they forward every argument and print a one-line notice). In a terminal whose policy requires signatures, use the equivalent `RouteYard.cmd` / `RouteYardDashboard.cmd` entry points.
 >
 > To run them as bare commands from any folder, install the forwarders once **from the checkout folder**:
 >
@@ -135,29 +137,29 @@ If you install a global launcher separately, configuration is read beside its ta
 > `.\installLauncher.ps1` behaves the same where the execution policy allows `.ps1`. After that first install, these work from any folder:
 >
 > ```powershell
-> OpenClaude                 # routing session
-> OpenClaudeDashboard        # dashboard
+> RouteYard                 # routing session
+> RouteYardDashboard        # dashboard
 > installLauncher            # re-run the installation refresh from anywhere
-> OpenClaude -Help           # options without starting a session
+> RouteYard -Help           # options without starting a session
 > ```
 >
-> From another folder, type **`OpenClaude` or `OpenClaudeDashboard`** (no extension). The `.ps1` scripts exist only in the checkout, so `openClaude.ps1` or `installLauncher.ps1` (or a bare filename without `.\`) cannot be found on PATH. The forwarders are `.cmd` files, so the PowerShell execution policy never applies to them; each one re-launches the real `.ps1` with `-ExecutionPolicy Bypass`. Same-named `.ps1` forwarders written by earlier versions are removed on install, because PowerShell would otherwise resolve those first. They embed this checkout's path, so re-run the installer if the repository moves. If the default folder is missing from the user PATH, the installer now **adds it automatically**; terminals that were already open need to be reopened to see it.
+> From another folder, type **`RouteYard` or `RouteYardDashboard`** (no extension). The `.ps1` scripts exist only in the checkout, so `RouteYard.ps1` or `installLauncher.ps1` (or a bare filename without `.\`) cannot be found on PATH. The forwarders are `.cmd` files, so the PowerShell execution policy never applies to them; each one re-launches the real `.ps1` with `-ExecutionPolicy Bypass`. Same-named `.ps1` forwarders written by earlier versions are removed on install, because PowerShell would otherwise resolve those first. They embed this checkout's path, so re-run the installer if the repository moves. If the default folder is missing from the user PATH, the installer now **adds it automatically**; terminals that were already open need to be reopened to see it.
 >
-> Verify with `Get-Command OpenClaude, OpenClaudeDashboard, installLauncher | Select-Object Name, Source` (they should resolve to `%USERPROFILE%\.local\bin\*.cmd`). If it does not resolve, open a new terminal first (PATH changes apply to new processes), then re-run the installer from the checkout, or use `.\installLauncher.cmd` when the policy blocks `.ps1`. `-Remove` deletes the forwarders but leaves the PATH entry, so remove that entry in Windows Environment Variables if you want it gone too.
+> Verify with `Get-Command RouteYard, RouteYardDashboard, installLauncher | Select-Object Name, Source` (they should resolve to `%USERPROFILE%\.local\bin\*.cmd`). If it does not resolve, open a new terminal first (PATH changes apply to new processes), then re-run the installer from the checkout, or use `.\installLauncher.cmd` when the policy blocks `.ps1`. `-Remove` deletes the forwarders but leaves the PATH entry, so remove that entry in Windows Environment Variables if you want it gone too.
 
 >
-> **If the execution policy blocks `.ps1` files**: the scripts are unsigned, so `AllSigned` (or a managed policy that requires signatures) fails with "the file is not digitally signed". Use the `.cmd` entry points instead — `.\installLauncher.cmd` to install, `.\OpenClaude.cmd` / `.\OpenClaudeDashboard.cmd` in the checkout, and the installed `OpenClaude`/`OpenClaudeDashboard` commands all work regardless of policy. If something still blocks, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\installLauncher.ps1`, or set the current-user policy to `RemoteSigned` (`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, no admin required). A GPO that enforces `AllSigned` overrides the bypass; contact your administrator in that case.
+> **If the execution policy blocks `.ps1` files**: the scripts are unsigned, so `AllSigned` (or a managed policy that requires signatures) fails with "the file is not digitally signed". Use the `.cmd` entry points instead — `.\installLauncher.cmd` to install, `.\RouteYard.cmd` / `.\RouteYardDashboard.cmd` in the checkout, and the installed `RouteYard`/`RouteYardDashboard` commands all work regardless of policy. If something still blocks, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\installLauncher.ps1`, or set the current-user policy to `RemoteSigned` (`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, no admin required). A GPO that enforces `AllSigned` overrides the bypass; contact your administrator in that case.
 
 Configure OpenRouter once in the web console — it runs without a routing session and shows setup guidance while the settings are empty:
 
 ```powershell
-.\OpenClaudeDashboard.ps1        # http://127.0.0.1:8787/ (use the printed write_url for writes)
-.\OpenClaude.ps1 -Setup           # starts the same dashboard and opens its settings page in the browser
+.\RouteYardDashboard.ps1        # http://127.0.0.1:8787/ (use the printed write_url for writes)
+.\RouteYard.ps1 -Setup           # starts the same dashboard and opens its settings page in the browser
 ```
 
-`-Setup` never creates or edits `openclaude.config.yaml` or any legacy `.env.*` file and does not start a session; you save the values on the web page yourself. The `[setup required]` hint printed by `OpenClaude.ps1` when settings are missing also mentions this command.
+`-Setup` never creates or edits `routeyard.config.yaml` or any legacy `.env.*` file and does not start a session; you save the values on the web page yourself. The `[setup required]` hint printed by `RouteYard.ps1` when settings are missing also mentions this command.
 
-Pick OpenRouter, Local LLM or CLI in the **service** select box at the top; only that service's fields are shown (each option is tagged `configured` / `setup needed`, and the last choice is remembered in the browser). For OpenRouter, fill in a **model ID** and **API key**, press **Model check**, then **Save**, and start the session. The check also runs on unsaved values, and saving without an existing `openclaude.config.yaml` seeds the file from `openclaude.config.example.yaml` so its comments stay. API keys and server addresses are shown only in part and the stored original is never sent back to the browser, so type the full value only when changing it (empty keeps it; the optional HTTP-exception and model-list addresses have a **Clear** button). Starting the launcher with missing or invalid settings exits with the console address instead of opening a session. Editing the files by hand still works exactly as before.
+Pick OpenRouter, Local LLM or CLI in the **service** select box at the top; only that service's fields are shown (each option is tagged `configured` / `setup needed`, and the last choice is remembered in the browser). For OpenRouter, fill in a **model ID** and **API key**, press **Model check**, then **Save**, and start the session. The check also runs on unsaved values, and saving without an existing `routeyard.config.yaml` seeds the file from `routeyard.config.example.yaml` so its comments stay. API keys and server addresses are shown only in part and the stored original is never sent back to the browser, so type the full value only when changing it (empty keeps it; the optional HTTP-exception and model-list addresses have a **Clear** button). Starting the launcher with missing or invalid settings exits with the console address instead of opening a session. Editing the files by hand still works exactly as before.
 
 Ordinary CLI-backend sessions ask Claude Code to disable experimental betas to reduce unnecessary Plan routing, without overriding explicit Advisor settings. The effect depends on the installed Claude Code version and requires live verification. Ordinary OpenRouter sessions disable experimental betas and the Advisor tool; ordinary Local sessions preserve the existing settings. The proxy does not silently convert unsupported native requests, which retain the existing Plan route. Explicit compatibility and restricted profiles have separate policies.
 
@@ -178,7 +180,7 @@ Detailed routing, circuit, dashboard, troubleshooting and validation content now
 ## Local compatibility mode
 
 ```powershell
-.\OpenClaude.ps1 -Provider Local -LocalCompat
+.\RouteYard.ps1 -Provider Local -LocalCompat
 ```
 
 This separate opt-in mode restores normal plugin, skill, MCP, hook, subagent, project-instruction and thinking/effort settings on Claude Code 2.1.304 or later. Default permissions and deny/ask rules remain active. The API-key helper stays disabled; per-launch settings pin the loopback route and temporary authentication above saved environment settings. Existing commands and `-LocalMode` retain their behavior. Do not combine `-LocalCompat` with `-LocalMode` or diagnostics.
@@ -190,7 +192,7 @@ The current server returns an SSE model identifier that does not match the confi
 ## Local-only Claude CLI mode
 
 ```powershell
-.\OpenClaude.ps1 -Provider Local -LocalMode
+.\RouteYard.ps1 -Provider Local -LocalMode
 ```
 
 This opt-in mode launches the real Claude CLI with `--safe-mode`, Sonnet as the routing alias, and Bash/Read/Edit/Write/Glob/Grep. Claude Code **2.1.304 or later** is required; verification uses 2.1.304. Older versions are rejected before the proxy or session starts. Standard permission prompts (`default`) and existing user/project deny/ask rules stay enabled; this mode does not enable bypassPermissions or auto mode. Existing launch commands without `-LocalMode` are unchanged.
@@ -203,7 +205,7 @@ The session disables native beta integrations, advisor, and thinking. Safe mode 
 
 ### Dashboard connectors (MCP)
 
-The dashboard's **Connectors** page registers local MCP servers, probes their tools and can call one, and — when switched on — hands those servers to the next `-LocalMode` session. Definitions live in `openclaude.mcp.json` beside the launcher (git-ignored); the [example](openclaude.mcp.example.json) ships with every connector and session delivery switched off.
+The dashboard's **Connectors** page registers local MCP servers, probes their tools and can call one, and — when switched on — hands those servers to the next `-LocalMode` session. Definitions live in `routeyard.mcp.json` beside the launcher (git-ignored); the [example](routeyard.mcp.example.json) ships with every connector and session delivery switched off.
 
 - A child server inherits runtime variables such as `PATH` and `SYSTEMROOT` only. Provider credentials held by the proxy are not inherited; the sole exception is a value the manifest forwards with `${NAME}`.
 - The page shows environment variable **names** and an argument count, never values or argument text. An edit that leaves arguments or environment blank keeps the stored values.
@@ -214,7 +216,7 @@ The dashboard's **Connectors** page registers local MCP servers, probes their to
 
 The dashboard's **Skills** page finds the `SKILL.md` folders on this machine, shows their name, description and when-to-use line, and pins the ones a session should see. A `-LocalMode` session starts in safe mode, which skips user and project skill discovery, so a skill reaches a session only through this page.
 
-- Search order is the project's `.openclaude/skills`, then `.claude/skills`; the earlier root wins. A name that appears again in a later root is reported as shadowed and is never offered.
+- Search order is the project's `.routeyard/skills`, then `.claude/skills`; the earlier root wins. A name that appears again in a later root is reported as shadowed and is never offered.
 - Session delivery is off by default. When enabled, the next `-LocalMode` session receives the index (about one line per skill) and only pinned skills contribute their body. The whole block is capped (4,000 characters for the index, 8,000 for pinned bodies), so a large skill cannot spend the context window.
 - A malformed `SKILL.md` stays visible as an error and the other skills are still listed. The body viewer resolves a name to the file discovery already found, so it cannot be used as an arbitrary file read.
 - A description or body that matches a prompt-injection pattern ("ignore previous instructions", `curl | sh`, hidden control characters, credential shapes) is kept out of the **session** only. The skill stays installed and the page marks it `excluded from sessions · reason`; the session block just says how many were withheld.
@@ -223,7 +225,7 @@ The dashboard's **Skills** page finds the `SKILL.md` folders on this machine, sh
 
 ### Dashboard triggers
 
-The **Triggers** page schedules work for when nobody is watching and shows the queue the next `-LocalMode` session will receive. Schedules live in `openclaude.triggers.json`, fires are recorded in a SQLite ledger, and the queue is `.openclaude-trigger-inbox.jsonl` (all git-ignored).
+The **Triggers** page schedules work for when nobody is watching and shows the queue the next `-LocalMode` session will receive. Schedules live in `routeyard.triggers.json`, fires are recorded in a SQLite ledger, and the queue is `.openclaude-trigger-inbox.jsonl` (all git-ignored).
 
 - One slot fires once: the ledger claims it with a single conditional insert, so a double tick or a second dashboard cannot duplicate it.
 - A missed slot is caught up as the newest one only. A machine that was off all day produces one task, not a burst.
@@ -238,7 +240,7 @@ The **Triggers** page schedules work for when nobody is watching and shows the q
 
 The **Autopilot** page runs queued tasks without a person present. Triggers queue the work; autopilot executes it, and two separate gates have to pass first so a mistake cannot spend money on its own.
 
-- The policy file (`openclaude.autopilot.json`) must say `enabled` **and** the environment variable `OPENCLAUDE_AUTOPILOT` must equal `1`. Either one alone starts nothing.
+- The policy file (`routeyard.autopilot.json`) must say `enabled` **and** the environment variable `ROUTEYARD_AUTOPILOT` must equal `1`. Either one alone starts nothing.
 - The daily cap and the minimum interval are counted from SQLite rows, not from memory, so a crash cannot refund a run and two processes racing for the last slot of the day still produce one run.
 - An approval covers one task, is single use, and expires. The page's dry run answers "would this be allowed now" without ever calling the runner.
 - A run whose outcome cannot be confirmed (a timeout) stays `UNKNOWN` and is never retried automatically; running it again needs a fresh approval.
@@ -247,7 +249,7 @@ The **Autopilot** page runs queued tasks without a person present. Triggers queu
 
 ### Dashboard webhooks
 
-The **Webhooks** page wakes the queue from an external event. A hook listens at `/hooks/<id>` and its definition lives in `openclaude.webhooks.json` (git-ignored).
+The **Webhooks** page wakes the queue from an external event. A hook listens at `/hooks/<id>` and its definition lives in `routeyard.webhooks.json` (git-ignored).
 
 - A request has to prove itself with an **HMAC-SHA256 signature**. The signature covers the raw body, so whitespace and key order cannot break verification.
 - When the signature carries `t=` (a timestamp) it must fall inside a 300-second window, which blocks replay. The body cap is 64 KiB.
@@ -298,7 +300,7 @@ Use a new Local session rather than resuming a native Plan conversation. This mo
 ## Local inference diagnostic mode
 
 ```powershell
-.\OpenClaude.ps1 -Provider Local -DiagnoseLocal
+.\RouteYard.ps1 -Provider Local -DiagnoseLocal
 ```
 
 This separate mode sends one fixed synthetic Messages request directly to the configured Local server. It does not launch Claude Code, load CLI hooks/MCP/history, send beta headers or tools, retry, or call Plan. The request has a 512-token output limit and a 60-second deadline; redirects remain blocked. The existing endpoint restrictions and explicit HTTP pin still apply. An actual inference may consume server resources.
@@ -309,18 +311,18 @@ Success requires `local_diagnostic`, `inference_checked`, `model_confirmed` and 
 
 Real Local inference requires a separately configured service and remains a separate validation step.
 
-Configure the `local:` section of `openclaude.config.yaml` **next to the launcher**, or set the corresponding process environment variables. The configuration directory is not necessarily the working directory. Matching process environment variables override file values. Fill in the real server URL and model ID later. Only Anthropic-compatible `/v1/messages` is supported; no OpenAI-only `/v1/chat/completions` adapter is implemented.
+Configure the `local:` section of `routeyard.config.yaml` **next to the launcher**, or set the corresponding process environment variables. The configuration directory is not necessarily the working directory. Matching process environment variables override file values. Fill in the real server URL and model ID later. Only Anthropic-compatible `/v1/messages` is supported; no OpenAI-only `/v1/chat/completions` adapter is implemented.
 
 ```powershell
 # Run in the checkout root; preserve an existing configuration.
-if (-not (Test-Path -LiteralPath 'openclaude.config.yaml')) {
-    Copy-Item -LiteralPath 'openclaude.config.example.yaml' -Destination 'openclaude.config.yaml'
+if (-not (Test-Path -LiteralPath 'routeyard.config.yaml')) {
+    Copy-Item -LiteralPath 'routeyard.config.example.yaml' -Destination 'routeyard.config.yaml'
 }
-notepad openclaude.config.yaml
+notepad routeyard.config.yaml
 # Model metadata only; no inference or Plan login is used.
-.\OpenClaude.ps1 -CheckLocal
+.\RouteYard.ps1 -CheckLocal
 # Normal launch still checks the saved Plan authentication.
-.\OpenClaude.ps1 -Provider Local
+.\RouteYard.ps1 -Provider Local
 ```
 
 ```yaml
@@ -341,7 +343,7 @@ The setting names below are the environment-variable names; in the file they are
 | `LOCAL_LLM_MODEL` | Required at normal launch; exact server model ID |
 | `LOCAL_LLM_API_KEY` | Optional server-specific Bearer credential |
 | `LOCAL_LLM_ALLOW_REMOTE` | `false`; remote access needs explicit `true` and HTTPS |
-| `LOCAL_LLM_HTTP_URL` | Optional exact HTTP Messages URL pin; empty by default. Plaintext HTTP is allowed only when it exactly matches `LOCAL_LLM_URL`. Keep real values in the ignored `openclaude.config.yaml`; prefer HTTPS. |
+| `LOCAL_LLM_HTTP_URL` | Optional exact HTTP Messages URL pin; empty by default. Plaintext HTTP is allowed only when it exactly matches `LOCAL_LLM_URL`. Keep real values in the ignored `routeyard.config.yaml`; prefer HTTPS. |
 | `LOCAL_LLM_MODELS_URL` | Same-origin `/v1/models`; metadata only |
 
 For an existing remote service, for example:
@@ -360,7 +362,7 @@ By default, only literal loopback (`127.0.0.1` or `::1`) HTTP/HTTPS endpoints ar
 
 `-CheckLocal` sends only a GET to the same-origin model-list endpoint. It disables environment proxies and redirects, uses only the Local key in a fresh `Authorization: Bearer` header, and limits responses to 1 MiB with a five-second socket timeout. Output contains only model counts, configured-model presence, and fixed error categories. Model metadata success does not establish Messages inference or tool compatibility. If the server has no model-list API, skip that optional check and validate inference separately. A failed check never invokes Plan fallback.
 
-Local mode does not read the OpenRouter key. Real `openclaude.config.yaml` / `.env*` settings are ignored by Git; only the credential-free `openclaude.config.example.yaml` template is distributed (the old `.env.*.example` files are deprecated). The server and model still need real validation later.
+Local mode does not read the OpenRouter key. Real `routeyard.config.yaml` / `.env*` settings are ignored by Git; only the credential-free `routeyard.config.example.yaml` template is distributed (the old `.env.*.example` files are deprecated). The server and model still need real validation later.
 
 Run real loopback HTTP integration tests with `node --test tests/*.test.mjs` and configuration/metadata tests with `python -m unittest discover -s tests -p 'test_*.py' -v`. Their servers and Plan responses are synthetic; they do not contact real LLM providers or accounts.
 
@@ -369,12 +371,12 @@ Independent validation after these Local additions passed Node tests, Python tes
 ## OpenRouter compatibility mode and startup checks
 
 ```powershell
-.\OpenClaude.ps1 -Provider OpenRouter -OpenRouterCompat
+.\RouteYard.ps1 -Provider OpenRouter -OpenRouterCompat
 ```
 
-Requires Claude Code 2.1.304 or newer and the same two `openclaude.config.yaml` OpenRouter settings. All Claude model roles use the selected `OPENROUTER_MODEL`, without Plan login or fallback. The LocalCompat profile retains client plugins, skills, MCP, hooks, subagents, thinking and effort settings, ordinary configuration sources and default permissions. API-key helpers are disabled; the proxy route and temporary authentication are pinned in launch settings. Provider credentials stay in the proxy. Unknown native fields/betas and token counting are rejected. Ordinary routing and both Local modes remain available.
+Requires Claude Code 2.1.304 or newer and the same two `routeyard.config.yaml` OpenRouter settings. All Claude model roles use the selected `OPENROUTER_MODEL`, without Plan login or fallback. The LocalCompat profile retains client plugins, skills, MCP, hooks, subagents, thinking and effort settings, ordinary configuration sources and default permissions. API-key helpers are disabled; the proxy route and temporary authentication are pinned in launch settings. Provider credentials stay in the proxy. Unknown native fields/betas and token counting are rejected. Ordinary routing and both Local modes remain available.
 
-**Ordinary OpenRouter sessions also work without an extra option.** A session started with `OpenClaude` (or `-Provider OpenRouter`) routes supported requests to the configured OpenRouter model. `-OpenRouterCompat` also blocks native Plan exceptions.
+**Ordinary OpenRouter sessions also work without an extra option.** A session started with `RouteYard` (or `-Provider OpenRouter`) routes supported requests to the configured OpenRouter model. `-OpenRouterCompat` also blocks native Plan exceptions.
 
 > A regression in `e075542` (CLI backend integration) narrowed that stable-protocol setup to compat mode only, so ordinary OpenRouter sessions diverted every request to Plan. It is restored here, with tests pinned against a repeat.
 
@@ -387,7 +389,7 @@ Every interactive launch now makes one minimal provider-only inference check bef
 ## Restarting the proxy without losing the session
 
 ```powershell
-OpenClaude -Takeover        # run in a second terminal
+RouteYard -Takeover        # run in a second terminal
 ```
 
 The new launcher reads the live port and token from `.session-handoff.json`, asks the running proxy to drain (`POST /api/handover`, session token required), answers new requests with 503 + `Retry-After: 1`, and waits for in-flight turns (default cap **120 s**, `ROUTE_HANDOVER_TIMEOUT_MS`) before rebinding the same port with the same token. If the cap expires while a turn is still active, the proxy does **not** exit: it reverts to serving and replies HTTP **409** with `{"drained": false, "reverted": true, …}`; the launcher then aborts the replacement and reports a retryable error instead of truncating the live response. Concurrent handover requests share one drain run and the exit hook fires once. The CLI keeps its base URL and simply reconnects; new requests during the drain get 503.
@@ -396,7 +398,7 @@ The new launcher reads the live port and token from `.session-handoff.json`, ask
 
 | File | Purpose |
 | --- | --- |
-| `OpenClaude.ps1` | PowerShell provider selector and launcher |
+| `RouteYard.ps1` | PowerShell provider selector and launcher |
 | `openrouterAdvisor.py` | Plan authentication checks, environment isolation, proxy lifecycle, self-tests |
 | `localProcessTree.py` | Windows Local CLI Job ownership and process-tree guardian |
 | `claudeRouteProxy.mjs` | Routing, response validation, retries, fallback, recovery |
@@ -404,7 +406,7 @@ The new launcher reads the live port and token from `.session-handoff.json`, ask
 | `tests/localLlmIntegration.test.mjs` | Real loopback HTTP tests with synthetic Messages servers and Plan responses |
 | `tests/test_local_config.py` | Configuration policy and model-metadata checks using synthetic HTTP servers |
 | `tests/test_local_lifecycle.py` | Windows synthetic CLI/launcher termination, proxy and connection cleanup |
-| `openclaude.config.example.yaml` | Credential-free unified configuration template (OpenRouter and Local) |
+| `routeyard.config.example.yaml` | Credential-free unified configuration template (OpenRouter and Local) |
 | `.env.local-llm.example` | Credential-free Local template (deprecated; replaced by the file above) |
 | `docs/HISTORY.ko.md` | Historical investigation notes, separate from current policy |
 

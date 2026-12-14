@@ -26,17 +26,17 @@ class AuditRegressionTests(unittest.TestCase):
         return mock.patch.object(dash, "CONFIG_FILES", {"openrouter": spec})
 
     def test_a_read_error_never_rewrites_the_settings_file(self):
-        path = self.root / "openclaude.config.yaml"
+        path = self.root / "routeyard.config.yaml"
         original = 'openrouter:\n  api_key: "sk-or-v1-abcdefghijkl"\n  model: "v/a"\n# comment\n'
         path.write_text(original, encoding="utf-8")
         with mock.patch.object(dash.Path, "read_bytes", side_effect=PermissionError("locked")):
             with self.assertRaises(OSError):
                 dash.routeConfig.Store(path).write_provider("openrouter", {"OPENROUTER_MODEL": "v/b"})
         self.assertEqual(path.read_text(encoding="utf-8"), original)
-        self.assertFalse((self.root / "openclaude.config.yaml.bak").exists())
+        self.assertFalse((self.root / "routeyard.config.yaml.bak").exists())
 
     def test_a_non_utf8_settings_file_is_reported_without_raising_and_never_rewritten(self):
-        path = self.root / "openclaude.config.yaml"
+        path = self.root / "routeyard.config.yaml"
         broken = b'openrouter:\n  model: "v/a"\n# \xff\xfe broken comment\n'
         path.write_bytes(broken)
         with self.settings_files(path):
@@ -48,7 +48,7 @@ class AuditRegressionTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), broken)
 
     def test_saving_only_a_new_key_keeps_the_stored_model(self):
-        path = self.root / "openclaude.config.yaml"
+        path = self.root / "routeyard.config.yaml"
         path.write_text('openrouter:\n  api_key: "sk-or-v1-aaaaaaaaaaaa"\n  model: "v/a"\n', encoding="utf-8")
         with self.settings_files(path):
             saved = dash.save_config("openrouter", {"ANTHROPIC_AUTH_TOKEN": "sk-or-v1-bbbbbbbbbbbb"})

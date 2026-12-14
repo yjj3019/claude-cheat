@@ -1,6 +1,6 @@
 # Claude Code 기능 보존: DeepSeek Harness·OpenCode 비교 분석
 
-분석일: 2026-10-29. 설치된 Claude Code: **2.1.312**. Claude-Cheat 기준은 `aa2504f`와 현재 작업 트리입니다. 이 문서의 보완안은 설계 제안이며, 런타임에 적용한 변경이 아닙니다.
+분석일: 2026-10-29. 설치된 Claude Code: **2.1.312**. RouteYard 기준은 `aa2504f`와 현재 작업 트리입니다. 이 문서의 보완안은 설계 제안이며, 런타임에 적용한 변경이 아닙니다.
 
 ## 1. 결론과 요구사항 정정
 
@@ -16,7 +16,7 @@
 | --- | --- | --- |
 | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/tree/f3803c96974ad4a94195fb97e5c637e9c2a3afe3) | `f3803c96974ad4a94195fb97e5c637e9c2a3afe3` | core agent-loop/tools, subagent, llm/deepseek/retry, architecture, MCP/skill/SSH 문서, 관련 테스트 |
 | [OpenCode](https://github.com/anomalyco/opencode/tree/c1b5f1b416c2bff799a4be6a75d640e9ba28d42f) | `c1b5f1b416c2bff799a4be6a75d640e9ba28d42f` | v2 packages/core, ai, server, schema, sdk의 관련 경로와 테스트 |
-| Claude-Cheat | `aa2504f` + 작업 트리 | 런처 환경·모드, Local admission, 재시도·회로 차단, 메시지 검증·thinking 변환, 기존 요구사항·실사용 검증 기록 |
+| RouteYard | `aa2504f` + 작업 트리 | 런처 환경·모드, Local admission, 재시도·회로 차단, 메시지 검증·thinking 변환, 기존 요구사항·실사용 검증 기록 |
 
 두 저장소를 별도 임시 체크아웃에서 읽었습니다. 패키지 설치, 외부 저장소 코드 실행, 해당 저장소 테스트 실행, 실제 모델 추론은 하지 않았습니다. 테스트 파일을 확인했다는 것은 그 테스트를 실행해 통과했다는 의미가 아닙니다. 전체 파일 전수 보안 감사도 아닙니다. 두 저장소의 LICENSE는 MIT이며, 향후 코드를 직접 가져올 경우 원문 라이선스·저작권 고지가 필요합니다.
 
@@ -30,7 +30,7 @@
 - [도구 실행 pool](https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/core/tools/src/batch.ts#L186)
 - [제한 전달 테스트](https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/core/agent-loop/tests/tool-executors.spec.ts#L284)
 
-Claude-Cheat 적용점: 에이전트 생성 수, 도구 실행 수, LLM 추론 수를 같은 제한으로 취급하지 않습니다. Claude의 도구 실행을 프록시에서 다시 구현하지 않고, 요청 대기와 취소의 수명만 명확히 관리합니다. DSH의 10은 도구 병렬값이며 Local 서버의 적정 동시 추론 수가 아닙니다.
+RouteYard 적용점: 에이전트 생성 수, 도구 실행 수, LLM 추론 수를 같은 제한으로 취급하지 않습니다. Claude의 도구 실행을 프록시에서 다시 구현하지 않고, 요청 대기와 취소의 수명만 명확히 관리합니다. DSH의 10은 도구 병렬값이며 Local 서버의 적정 동시 추론 수가 아닙니다.
 
 ### 3.2 자식 에이전트는 명시적인 생명주기를 가짐
 
@@ -39,7 +39,7 @@ Claude-Cheat 적용점: 에이전트 생성 수, 도구 실행 수, LLM 추론 �
 - [subagent manager 종료 처리](https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/subagent/subagent/src/manager.ts#L1125)
 - [동시 자식 식별 검증](https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/subagent/subagent/tests/structured.spec.ts#L743)
 
-Claude-Cheat 적용점: 큐 취소, 업스트림 연결 취소, Local 서버 계산 종료를 각각 검증해야 합니다. HTTP 연결 종료만으로 GPU 계산도 취소됐다고 표시하면 안 됩니다. 기존 실사용 기록 역시 실제 서버 계산 중단은 미검증으로 남겨 두었습니다.
+RouteYard 적용점: 큐 취소, 업스트림 연결 취소, Local 서버 계산 종료를 각각 검증해야 합니다. HTTP 연결 종료만으로 GPU 계산도 취소됐다고 표시하면 안 됩니다. 기존 실사용 기록 역시 실제 서버 계산 중단은 미검증으로 남겨 두었습니다.
 
 ### 3.3 빈 응답과 미완료 스트림을 구분
 
@@ -48,7 +48,7 @@ DeepSeek 어댑터는 reasoning·tool block·usage·종료 사유를 누적하�
 - [스트림 변환·종료 검사](https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/llm/llm-deepseek/src/translate.ts#L104)
 - [빈 응답·EOF 테스트](https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/llm/llm-deepseek/tests/stream.spec.ts#L61)
 
-Claude-Cheat 적용점: 현재 `200:empty_response`를 혼잡으로 단정하지 않습니다. 본문·reasoning 내용 없이 HTTP 상태, content type, body 길이, block 종류·개수, 종료 사유, 도구 수, 실제 보고된 usage와 모델 일치 여부만 수집하는 진단을 우선합니다. 본문 0바이트, reasoning-only, 잘린 stream, 토큰 예산 소진, 잘못된 tool JSON을 분리해야 합니다.
+RouteYard 적용점: 현재 `200:empty_response`를 혼잡으로 단정하지 않습니다. 본문·reasoning 내용 없이 HTTP 상태, content type, body 길이, block 종류·개수, 종료 사유, 도구 수, 실제 보고된 usage와 모델 일치 여부만 수집하는 진단을 우선합니다. 본문 0바이트, reasoning-only, 잘린 stream, 토큰 예산 소진, 잘못된 tool JSON을 분리해야 합니다.
 
 ### 3.4 thinking과 도구 이력은 제공자 계약으로 처리
 
@@ -57,7 +57,7 @@ DSH의 DeepSeek 어댑터에는 thinking enabled/disabled, effort, context capac
 - [모델 설정](https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/llm/llm-deepseek/src/config.ts#L22)
 - [도구 이력·thinking 직렬화](https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/llm/llm-deepseek/src/serialize.ts#L118)
 
-Claude-Cheat 적용점: 현재 일반 모드는 외부 thinking을 끄고 Plan 재사용에 부적합한 reasoning을 제거합니다. 이것은 원본 reasoning 동등성에 제약입니다. 다만 DSH 어댑터를 내부 Local 엔드포인트에 그대로 복사해도 된다는 뜻은 아닙니다. 현재 서버의 실제 API 규격을 먼저 확인해야 합니다.
+RouteYard 적용점: 현재 일반 모드는 외부 thinking을 끄고 Plan 재사용에 부적합한 reasoning을 제거합니다. 이것은 원본 reasoning 동등성에 제약입니다. 다만 DSH 어댑터를 내부 Local 엔드포인트에 그대로 복사해도 된다는 뜻은 아닙니다. 현재 서버의 실제 API 규격을 먼저 확인해야 합니다.
 
 ### 3.5 재시도와 plugin 설계에서 가져올 것
 
@@ -78,7 +78,7 @@ subagent는 별도 자식 세션과 job을 갖습니다. foreground 호출은 �
 - [자식 세션·모델·취소](https://github.com/anomalyco/opencode/blob/c1b5f1b416c2bff799a4be6a75d640e9ba28d42f/packages/core/src/tool/plugin/subagent.ts#L174)
 - [subagent 수명 테스트](https://github.com/anomalyco/opencode/blob/c1b5f1b416c2bff799a4be6a75d640e9ba28d42f/packages/core/test/subagent-lifetime.test.ts#L55)
 
-Claude-Cheat 적용점: 원본 Claude의 자식 모델 설정·MCP 상속·권한을 보존하고, API에서 요청별 경로를 확인할 수 있어야 합니다. 프록시가 도구 이름만 보고 별도 자식 실행기를 만들면 안 됩니다.
+RouteYard 적용점: 원본 Claude의 자식 모델 설정·MCP 상속·권한을 보존하고, API에서 요청별 경로를 확인할 수 있어야 합니다. 프록시가 도구 이름만 보고 별도 자식 실행기를 만들면 안 됩니다.
 
 ### 4.2 무제한 도구 병렬 실행을 Local 부하 제어로 오해하면 안 됨
 
@@ -86,7 +86,7 @@ Claude-Cheat 적용점: 원본 Claude의 자식 모델 설정·MCP 상속·권�
 
 - [도구 병렬 실행과 결과 순서](https://github.com/anomalyco/opencode/blob/c1b5f1b416c2bff799a4be6a75d640e9ba28d42f/packages/ai/src/llm.ts#L73)
 
-Claude-Cheat 적용점: 병렬 기능 보존을 위해 Local 추론까지 무제한으로 푸는 것은 권장하지 않습니다. Claude의 에이전트 병렬성과 공유 서버의 처리 용량은 별도로 관리해야 합니다.
+RouteYard 적용점: 병렬 기능 보존을 위해 Local 추론까지 무제한으로 푸는 것은 권장하지 않습니다. Claude의 에이전트 병렬성과 공유 서버의 처리 용량은 별도로 관리해야 합니다.
 
 ### 4.3 오류 종류와 재실행 안전성에 따른 재시도
 
@@ -96,7 +96,7 @@ Claude-Cheat 적용점: 병렬 기능 보존을 위해 Local 추론까지 무제
 - [오류 분류](https://github.com/anomalyco/opencode/blob/c1b5f1b416c2bff799a4be6a75d640e9ba28d42f/packages/ai/src/provider-error.ts#L87)
 - [HTTP 힌트 해석](https://github.com/anomalyco/opencode/blob/c1b5f1b416c2bff799a4be6a75d640e9ba28d42f/packages/ai/src/route/executor.ts#L20)
 
-Claude-Cheat 적용점: CLI→프록시→모델 서버의 중첩 재시도를 계산하고 총 시간 예산을 정합니다. 일부 응답이 클라이언트에 전달된 뒤에는 재생·Plan 전환으로 도구 호출을 중복시키지 않습니다. 재시도 횟수만 늘려 빈 응답을 덮지 않습니다.
+RouteYard 적용점: CLI→프록시→모델 서버의 중첩 재시도를 계산하고 총 시간 예산을 정합니다. 일부 응답이 클라이언트에 전달된 뒤에는 재생·Plan 전환으로 도구 호출을 중복시키지 않습니다. 재시도 횟수만 늘려 빈 응답을 덮지 않습니다.
 
 ### 4.4 프로토콜 어댑터·모델 능력 선언
 
@@ -106,9 +106,9 @@ Claude-Cheat 적용점: CLI→프록시→모델 서버의 중첩 재시도를 �
 - [도구 스트림 테스트](https://github.com/anomalyco/opencode/blob/c1b5f1b416c2bff799a4be6a75d640e9ba28d42f/packages/ai/test/tool-stream.test.ts#L182)
 - [Local 제공자 모델 능력](https://github.com/anomalyco/opencode/blob/c1b5f1b416c2bff799a4be6a75d640e9ba28d42f/packages/core/src/plugin/provider/local.ts#L14)
 
-Claude-Cheat 적용점: Messages·tools·thinking·streaming·context·usage 각각을 설정/선언/실측으로 구분합니다. 제공자 변경만으로 모델 호환성을 가정하지 않습니다. MCP·skill·plugin은 OpenCode 자체 기능이므로 Claude 쪽 구현을 대체하지 않습니다.
+RouteYard 적용점: Messages·tools·thinking·streaming·context·usage 각각을 설정/선언/실측으로 구분합니다. 제공자 변경만으로 모델 호환성을 가정하지 않습니다. MCP·skill·plugin은 OpenCode 자체 기능이므로 Claude 쪽 구현을 대체하지 않습니다.
 
-## 5. Claude-Cheat와 요구사항 사이의 차이
+## 5. RouteYard와 요구사항 사이의 차이
 
 | 항목 | 현재 코드 근거 | 판단 |
 | --- | --- | --- |
@@ -130,7 +130,7 @@ Anthropic은 gateway를 통한 비-Claude 모델 사용을 공식 지원하지 �
 
 ### P0. 기능 동등성 검증을 완료 기준으로 고정
 
-원본 Claude Code와 Claude-Cheat를 동일 workspace·설정·권한으로 비교합니다. Agent tool이 목록에 존재하는 것만으로 통과하지 않습니다. 팀 생성→작업 배분→메시지 왕복→결과 합산→종료, subagent foreground/background, MCP 도구 발견·호출, SSH 읽기 작업, skill/plugin/hook 실행을 완료까지 검사합니다.
+원본 Claude Code와 RouteYard를 동일 workspace·설정·권한으로 비교합니다. Agent tool이 목록에 존재하는 것만으로 통과하지 않습니다. 팀 생성→작업 배분→메시지 왕복→결과 합산→종료, subagent foreground/background, MCP 도구 발견·호출, SSH 읽기 작업, skill/plugin/hook 실행을 완료까지 검사합니다.
 
 ### P1. Local 대기와 Plan 우회를 분리
 

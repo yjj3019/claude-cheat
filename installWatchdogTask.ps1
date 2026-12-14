@@ -30,7 +30,7 @@ Watchdog interval in seconds, 15..3600. Default 300.
 Interpreter to register. Default: resolve `python` from PATH.
 
 .PARAMETER TaskName
-Scheduled task name. Default OpenClaudeWatchdog.
+Scheduled task name. Default RouteYardWatchdog.
 
 .PARAMETER DryRun
 Print the resolved command, the task XML and the schtasks command line without changing
@@ -50,7 +50,7 @@ param(
     [string]$Action = 'Install',
     [int]$IntervalSeconds = 300,
     [string]$PythonPath,
-    [string]$TaskName = 'OpenClaudeWatchdog',
+    [string]$TaskName = 'RouteYardWatchdog',
     [switch]$DryRun
 )
 
@@ -172,7 +172,7 @@ function New-TaskXml([string]$Python, [int]$Interval, [string]$UserSid) {
 <?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>OpenClaude watchdog: tick due trigger slots without the dashboard.</Description>
+    <Description>RouteYard watchdog: tick due trigger slots without the dashboard.</Description>
   </RegistrationInfo>
   <Principals>
     <Principal id="Author">
@@ -245,6 +245,14 @@ if ($isWindowsHost) {
 # schtasks.exe /Query /TN <name> /XML
 # schtasks.exe /Delete /TN <name> /F
 
+# A task registered under the old product name is managed in place, so a reinstall never
+# leaves two watchdogs running.
+if (-not $DryRun -and -not $PSBoundParameters.ContainsKey('TaskName') -and
+        (Invoke-Schtasks @('/Query', '/TN', $TaskName)).ExitCode -ne 0 -and
+        (Invoke-Schtasks @('/Query', '/TN', 'OpenClaudeWatchdog')).ExitCode -eq 0) {
+    $TaskName = 'OpenClaudeWatchdog'
+}
+
 switch ($Action) {
     'Install' {
         $ResolvedPython = Resolve-Python $PythonPath
@@ -267,7 +275,7 @@ switch ($Action) {
         }
 
         $xmlPath = Join-Path ([System.IO.Path]::GetTempPath()) (
-            'openclaude-watchdog-' + [guid]::NewGuid().ToString('N') + '.xml')
+            'routeyard-watchdog-' + [guid]::NewGuid().ToString('N') + '.xml')
         $createArgs = @('/Create', '/F', '/TN', $TaskName, '/XML', $xmlPath)
 
         Write-Host "Task: $TaskName"

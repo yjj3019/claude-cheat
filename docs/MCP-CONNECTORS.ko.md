@@ -1,6 +1,6 @@
 # MCP 커넥터
 
-이 문서는 Claude-Cheat가 로컬 MCP 서버를 어떻게 등록·검사하고 세션에 전달하는지, 그
+이 문서는 RouteYard가 로컬 MCP 서버를 어떻게 등록·검사하고 세션에 전달하는지, 그
 보안 경계가 어디인지 정리합니다. 구현은 `mcpRegistry.py`, 대시보드 화면은
 `dashboard/connectors.html`·`connectors.js`, API는 `routeDashboard.py`의
 `GET·POST /api/mcp`입니다.
@@ -11,8 +11,8 @@
 기본값은 그대로입니다. 대신 대시보드에 **커넥터** 화면을 추가해, 사용자가 직접 등록한
 로컬 서버만 골라 새 로컬 세션에 전달할 수 있게 했습니다.
 
-- 정의 파일: 저장소 폴더의 `openclaude.mcp.json` (git 무시)
-- 예제: [`openclaude.mcp.example.json`](../openclaude.mcp.example.json) — 모든 커넥터와
+- 정의 파일: 저장소 폴더의 `routeyard.mcp.json` (git 무시)
+- 예제: [`routeyard.mcp.example.json`](../routeyard.mcp.example.json) — 모든 커넥터와
   세션 전달이 **꺼진 상태**로 배포
 - 세션 산출물: `.mcp-session.json` (git 무시, 세션 시작 때마다 다시 생성)
 - 적용 대상: `-LocalMode`의 격리 Local 실행만. 일반 실행은 원본 Claude Code의 MCP 설정을

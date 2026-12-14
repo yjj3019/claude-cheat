@@ -1,7 +1,14 @@
 # SPDX-License-Identifier: MIT
-param([ValidateRange(1, 65535)][int]$Port = 8787, [ValidateRange(1, 86400)][int]$Refresh = 3, [switch]$Open)
+# Compatibility shim: the command is now RouteYardDashboard.ps1.
+# Kept so existing shortcuts and notes keep working; it forwards every argument.
 $ErrorActionPreference = 'Stop'
-$dashArgs = @('--port', $Port, '--refresh', $Refresh)
-if ($Open) { $dashArgs += @('--open', 'settings') }
-& python (Join-Path $PSScriptRoot 'routeDashboard.py') @dashArgs
-if ($LASTEXITCODE -ne 0) { throw "Routing dashboard exited with code $LASTEXITCODE." }
+Write-Warning 'OpenClaudeDashboard.ps1 is now RouteYardDashboard.ps1 - this shim forwards to it.'
+try {
+    & (Join-Path $PSScriptRoot 'RouteYardDashboard.ps1') @args
+    $code = $LASTEXITCODE
+} catch {
+    Write-Error $_.Exception.Message
+    exit 1
+}
+if ($null -eq $code) { $code = 0 }
+exit $code

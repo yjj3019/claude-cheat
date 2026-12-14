@@ -336,7 +336,7 @@ class LauncherArgumentsTests(unittest.TestCase):
 
     def test_cli_saved_default_resolves_three_configured_services(self):
         with tempfile.TemporaryDirectory() as directory, mock.patch.object(route, "ROOT", Path(directory)), mock.patch.dict(os.environ, {}, clear=True):
-            store = route.routeConfig.Store(Path(directory) / "openclaude.config.yaml")
+            store = route.routeConfig.Store(Path(directory) / "routeyard.config.yaml")
             store.write_provider("openrouter", {"ANTHROPIC_AUTH_TOKEN": "sk-or-synthetic-key", "OPENROUTER_MODEL": "fixture/model"})
             store.write_provider("local", {"LOCAL_LLM_URL": "http://127.0.0.1:11434/v1/messages", "LOCAL_LLM_MODEL": "fixture/local"})
             store.write_provider("cli", {"CLI_KIND": "codex"})
@@ -365,7 +365,7 @@ class LauncherArgumentsTests(unittest.TestCase):
         self.assertEqual(result["event"], "claude_login_required")
         self.assertEqual(result["command"], "claude auth login")
         self.assertIn("claude auth status", stderr.getvalue())
-        self.assertIn("OpenClaude.ps1", stderr.getvalue())
+        self.assertIn("RouteYard.ps1", stderr.getvalue())
         self.assertIn("로그인이 필요", stderr.getvalue())
     def test_keep_instance_exits_when_the_instance_handoff_is_cleared(self):
         # Missing instance directory: nothing to hold, return immediately.

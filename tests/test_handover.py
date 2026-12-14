@@ -59,7 +59,7 @@ class HandoverTests(unittest.TestCase):
             shutil.copyfile(ROOT / filename, root / filename)
         wrapper = root / "launch.py"
         wrapper.write_text(WRAPPER, encoding="utf-8")
-        config = root / "openclaude.config.yaml"
+        config = root / "routeyard.config.yaml"
         settings = 'openrouter:\n  model: "fixture/model"\n  api_key: "sk-or-fixture"\n'
         config.write_text(settings, encoding="utf-8")
         env = {key: value for key, value in os.environ.items()

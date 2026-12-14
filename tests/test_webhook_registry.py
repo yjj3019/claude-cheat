@@ -266,9 +266,21 @@ class VerificationTest(WebhookTestCase):
     def test_the_signature_header_name_is_case_insensitive(self):
         self.add()
         result = registry.accept("ci-failure", BODY,
-                                 {"X-OpenClaude-Signature": sign(SECRET)}, path=self.path,
+                                 {"X-RouteYard-Signature": sign(SECRET)}, path=self.path,
                                  inbox=self.inbox, now=NOW)
         self.assertTrue(result["ok"])
+
+    def test_senders_still_using_the_old_header_names_are_accepted(self):
+        self.add()
+        headers = {"X-OpenClaude-Signature": sign(SECRET)}
+        self.assertEqual(self.accept(headers=headers)["code"], "accepted")
+
+    def test_the_old_timestamp_header_binds_a_signature(self):
+        self.add(hook(require_timestamp=True))
+        stamp = int(NOW.timestamp())
+        headers = {"x-openclaude-signature": sign_bound(SECRET, timestamp=stamp, embed=False),
+                   "x-openclaude-timestamp": str(stamp)}
+        self.assertEqual(self.accept(headers=headers)["code"], "accepted")
 
     def test_an_oversized_body_is_refused_before_the_signature_matters(self):
         self.add()

@@ -67,10 +67,10 @@ function fixture(overrides = {}) {
     generated_at: '2026-10-25T08:00:00+00:00', model: 'vendor/model', configured: true,
     refresh_ms: 2000, proxy_stale: false, summary: 'OpenRouter로 정상 처리 중 · 오늘 1,000토큰 · $0.01',
     insights: [{ level: 'warn', title: '실행기 코드가 오래됨', detail: '재시작하면 반영됩니다',
-      action: '.\\OpenClaude.ps1', evidence: ['재시작 필요'], score: 90, code: 'proxy_stale' }],
+      action: '.\\RouteYard.ps1', evidence: ['재시작 필요'], score: 90, code: 'proxy_stale' }],
     alerts: [
       { level: 'warn', title: '실행기 재시작 필요', detail: '오래된 코드', code: 'proxy_stale',
-        command: '.\\OpenClaude.ps1' },
+        command: '.\\RouteYard.ps1' },
       { level: 'critical', title: 'OpenRouter 잔액 부족', detail: '남은 금액 $1.00', code: 'low_balance' },
     ],
     routing: {
@@ -265,7 +265,7 @@ test('flow header and proxy share the observed state on the first snapshot', () 
   sandbox.render(fixture({active_session:{provider:'cli'},proxy_metrics:{startedAt:'session',requests:1,inflightRequests:1,configuration:{provider:'cli'}}}));
   const html=context.nodes.get('grid').innerHTML;
   assert.match(html, /class="flow-count">프록시 요청 진행 중/);
-  assert.match(html, /Claude-Cheat 프록시<\/b><span>프록시 요청 진행 중<\/span>/);
+  assert.match(html, /RouteYard 프록시<\/b><span>프록시 요청 진행 중<\/span>/);
 });
 
 test('settings describe next-session effects without inventing CLI actual model', () => {
@@ -367,7 +367,7 @@ test('dashboard renders the insights card with its evidence and copy action', ()
   assert.match(grid, /인사이트/);
   assert.match(grid, /실행기 코드가 오래됨/);
   assert.match(grid, /재시작 필요/);
-  assert.match(grid, /data-copy="\.\\OpenClaude\.ps1"/);
+  assert.match(grid, /data-copy="\.\\RouteYard\.ps1"/);
   assert.match(grid, /지금 상태/);
 });
 
@@ -627,7 +627,7 @@ test('flow distinguishes measured token deltas from unavailable usage and preser
   sandbox.render(stats(5,base));
   let html=context.nodes.get('grid').innerHTML;
   assert.match(html, /<svg class="flow-illustration"[^>]*aria-hidden="true"[^>]*focusable="false"/);
-  assert.match(html,/Claude-Cheat 프록시/); assert.match(html,/첫 관측 · 다음 갱신부터 비교/);
+  assert.match(html,/RouteYard 프록시/); assert.match(html,/첫 관측 · 다음 갱신부터 비교/);
   assert.match(html,/Local LLM/); assert.match(html,/Claude Plan/);
   assert.match(html,/첫 관측 · 다음 갱신 대기/);
   sandbox.render(stats(7,{responses:3,inputSamples:3,inputTokens:100,outputSamples:2,outputTokens:520}));
@@ -1737,7 +1737,7 @@ function loadDashboard() {
 test('the tab title carries a proactive attention badge', () => {
   const { context, sandbox } = loadDashboard();
   sandbox.render(fixture({ alerts: [], insights: [] }));
-  assert.equal(context.document.title, 'Claude-Cheat 라우팅 콘솔');
+  assert.equal(context.document.title, 'RouteYard 라우팅 콘솔');
   sandbox.render(fixture({ alerts: [{ level: 'warn', title: '주의', detail: 'd', code: 'w1' }], insights: [] }));
   assert.match(context.document.title, /^⚠ 1 · /);
   sandbox.render(fixture({ alerts: [{ level: 'critical', title: '위험', detail: 'd', code: 'c1' }], insights: [] }));

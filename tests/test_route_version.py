@@ -372,7 +372,7 @@ class VersionModuleTests(unittest.TestCase):
         self.assertIn("main", line)
         self.assertIn("앞섬", line)
         text = version.summarize(report)
-        self.assertIn("OpenClaude v1.0.0 (abcdef0)", text)
+        self.assertIn("RouteYard v1.0.0 (abcdef0)", text)
         self.assertIn("브랜치: main", text)
 
     def test_a_report_without_an_update_section_says_so(self):
@@ -484,7 +484,7 @@ class VersionCliTests(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()) as output:
             code = dash.main(["--version"])
         self.assertEqual(code, 0)
-        self.assertIn("OpenClaude v1.0.0 (abcdef0)", output.getvalue())
+        self.assertIn("RouteYard v1.0.0 (abcdef0)", output.getvalue())
         self.assertIn("업데이트", output.getvalue())
 
     def test_the_dashboard_cli_prints_json_on_request(self):
@@ -502,7 +502,7 @@ class VersionCliTests(unittest.TestCase):
                   "update": {"state": "current", "behind_by": 0, "ahead_by": 0,
                              "checked_at": None, "remote_commit": HEAD, "error": None}}
         with mock.patch.object(advisor.routeVersion, "version_report", return_value=report):
-            self.assertEqual(advisor.version_banner(), "OpenClaude v1.0.0 (abcdef0)")
+            self.assertEqual(advisor.version_banner(), "RouteYard v1.0.0 (abcdef0)")
         with mock.patch.object(advisor.routeVersion, "version_report",
                                return_value={**report, "update": {**report["update"], "state": "behind",
                                                                   "behind_by": 2}}):

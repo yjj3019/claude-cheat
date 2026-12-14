@@ -274,7 +274,7 @@ class DiscoveryTest(unittest.TestCase):
         return target
 
     def test_the_two_project_roots_are_scanned_in_order(self):
-        preferred = self.project / ".openclaude" / "skills"
+        preferred = self.project / ".routeyard" / "skills"
         compatible = self.project / ".claude" / "skills"
         self.write(preferred, "alpha")
         self.write(compatible, "beta")
@@ -282,7 +282,7 @@ class DiscoveryTest(unittest.TestCase):
         self.assertEqual(names, ["alpha", "beta"])
 
     def test_a_duplicate_in_the_second_root_is_marked_shadowed(self):
-        self.write(self.project / ".openclaude" / "skills", "dup", skill_text("dup", "preferred"))
+        self.write(self.project / ".routeyard" / "skills", "dup", skill_text("dup", "preferred"))
         self.write(self.project / ".claude" / "skills", "dup", skill_text("dup", "compatible"))
         skills = registry.discover(project=self.project)
         winners = [skill for skill in skills if not skill["shadowed_by"]]
@@ -293,7 +293,7 @@ class DiscoveryTest(unittest.TestCase):
         self.assertEqual(losers[0]["shadowed_by"], "dup")
 
     def test_a_broken_skill_is_reported_and_does_not_hide_the_others(self):
-        root = self.project / ".openclaude" / "skills"
+        root = self.project / ".routeyard" / "skills"
         self.write(root, "good")
         self.write(root, "broken", "---\nnot a mapping\n---\nbody")
         skills = registry.discover(project=self.project)
@@ -303,7 +303,7 @@ class DiscoveryTest(unittest.TestCase):
         self.assertEqual(skills[1].get("error"), None)
 
     def test_a_folder_without_a_skill_file_is_ignored(self):
-        root = self.project / ".openclaude" / "skills"
+        root = self.project / ".routeyard" / "skills"
         (root / "not-a-skill").mkdir(parents=True)
         (root / "not-a-skill" / "README.md").write_text("x", encoding="utf-8")
         self.assertEqual(registry.discover(project=self.project), [])
@@ -320,14 +320,14 @@ class DiscoveryTest(unittest.TestCase):
             self.assertEqual(registry.discover(project=self.project, roots=[]), [])
 
     def test_discovery_is_sorted_case_insensitively(self):
-        root = self.project / ".openclaude" / "skills"
+        root = self.project / ".routeyard" / "skills"
         for name in ("Zeta", "alpha", "Beta"):
             self.write(root, name)
         self.assertEqual([skill["name"] for skill in registry.discover(project=self.project)],
                          ["alpha", "Beta", "Zeta"])
 
     def test_the_index_hides_bodies_and_marks_usability(self):
-        root = self.project / ".openclaude" / "skills"
+        root = self.project / ".routeyard" / "skills"
         self.write(root, "good")
         self.write(root, "broken", "---\nnot a mapping\n---\nbody")
         entries = registry.index(registry.discover(project=self.project))
@@ -338,7 +338,7 @@ class DiscoveryTest(unittest.TestCase):
         self.assertTrue(good["usable"])
 
     def test_find_skill_is_case_insensitive(self):
-        root = self.project / ".openclaude" / "skills"
+        root = self.project / ".routeyard" / "skills"
         self.write(root, "Demo")
         skills = registry.discover(project=self.project)
         self.assertEqual(registry.find_skill(skills, "demo")["name"], "Demo")
@@ -432,7 +432,7 @@ class SessionTextTest(unittest.TestCase):
     def setUp(self):
         self.temp = self.enterContext(tempfile.TemporaryDirectory())
         self.project = Path(self.temp)
-        self.root = self.project / ".openclaude" / "skills"
+        self.root = self.project / ".routeyard" / "skills"
 
     def write(self, name, text=None):
         target = self.root / name
@@ -556,7 +556,7 @@ class InjectionAuditTest(unittest.TestCase):
     def setUp(self):
         self.temp = self.enterContext(tempfile.TemporaryDirectory())
         self.project = Path(self.temp)
-        self.root = self.project / ".openclaude" / "skills"
+        self.root = self.project / ".routeyard" / "skills"
 
     def write(self, name, text=None):
         target = self.root / name

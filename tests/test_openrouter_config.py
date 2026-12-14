@@ -29,7 +29,7 @@ class OpenRouterConfigTests(unittest.TestCase):
             f"ANTHROPIC_AUTH_TOKEN={key}\nOPENROUTER_MODEL={model}\n", encoding="utf-8")
 
     def test_self_test_isolated_from_existing_settings_and_environment(self):
-        (self.root / "openclaude.config.yaml").write_text("invalid: [\n", encoding="utf-8")
+        (self.root / "routeyard.config.yaml").write_text("invalid: [\n", encoding="utf-8")
         os.environ.update(MAX_THINKING_TOKENS="42", CLAUDE_CONFIG_DIR=str(self.root / "custom"),
                           CLAUDE_CODE_DISABLE_ADVISOR_TOOL="1")
         before = dict(os.environ)
@@ -72,11 +72,11 @@ class OpenRouterConfigTests(unittest.TestCase):
         with self.assertRaises(route.OpenRouterConfigError) as caught:
             route.provider_config("openrouter")
         message = str(caught.exception)
-        self.assertIn("OpenClaudeDashboard.ps1", message)
+        self.assertIn("RouteYardDashboard.ps1", message)
         self.assertIn("127.0.0.1:8787", message)
 
     def write_yaml(self, text):
-        (self.root / "openclaude.config.yaml").write_text(text, encoding="utf-8")
+        (self.root / "routeyard.config.yaml").write_text(text, encoding="utf-8")
 
     def test_settings_are_read_from_the_unified_file(self):
         self.write_yaml('openrouter:\n  model: "vendor/yaml-model"\n  api_key: "sk-or-synthetic-key"\n')
@@ -151,10 +151,10 @@ class OpenRouterConfigTests(unittest.TestCase):
         with self.assertRaises(route.OpenRouterConfigError) as caught:
             route.provider_config("openrouter")
         self.assertNotIn("sk-or-synthetic-key", str(caught.exception))
-        self.assertIn("openclaude.config.yaml", str(caught.exception))
+        self.assertIn("routeyard.config.yaml", str(caught.exception))
 
     def test_an_undecodable_unified_file_is_a_config_error_not_a_crash(self):
-        (self.root / "openclaude.config.yaml").write_bytes(b'openrouter:\n  model: "\xff"\n')
+        (self.root / "routeyard.config.yaml").write_bytes(b'openrouter:\n  model: "\xff"\n')
         with self.assertRaises(route.OpenRouterConfigError):
             route.provider_config("openrouter")
 
@@ -165,7 +165,7 @@ class OpenRouterConfigTests(unittest.TestCase):
         self.assertEqual(code, 1)
         text = stderr.getvalue()
         self.assertIn("[setup required]", text)
-        self.assertIn("OpenClaudeDashboard.ps1", text)
+        self.assertIn("RouteYardDashboard.ps1", text)
         payload = json.loads([line for line in text.splitlines() if line.startswith("{")][-1])
         self.assertEqual(payload["action"], "open_dashboard")
         self.assertEqual(payload["dashboard"], "http://127.0.0.1:8787/")

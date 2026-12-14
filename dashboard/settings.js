@@ -11,7 +11,7 @@ function settingsNotice(provider) {
     return `<div class="notice"><b>설정 파일 오류:</b> ${esc(entry.error.code)}${where}. 파일을 열어 고친 뒤 새로고침하세요.</div>`;
   }
   if (entry.source === 'legacy') {
-    return `<div class="notice"><b>기존 .env 파일에서 읽는 중입니다.</b> 저장하면 값이 openclaude.config.yaml로 옮겨지고 기존 파일은 그대로 남습니다.</div>`;
+    return `<div class="notice"><b>기존 .env 파일에서 읽는 중입니다.</b> 저장하면 값이 routeyard.config.yaml로 옮겨지고 기존 파일은 그대로 남습니다.</div>`;
   }
   return '';
 }
@@ -451,12 +451,12 @@ const GUIDE = `<section class="card col-12"><header class="card-h">
   <div class="card-b">
     <ol class="steps">
       <li>위에서 <b>사용할 서비스</b>를 고르고, 값을 입력한 뒤 <b>모델 확인</b>으로 검증하고 <b>저장</b>합니다.</li>
-      <li>진행 중인 요청을 마치고 세션을 종료한 뒤 <code>OpenClaude.ps1</code>을 다시 실행합니다.</li>
+      <li>진행 중인 요청을 마치고 세션을 종료한 뒤 <code>RouteYard.ps1</code>을 다시 실행합니다.</li>
       <li>대시보드에서 현재 세션과 최근 경로를 확인합니다. 연결 테스트에는 외부 호출과 비용이 발생할 수 있습니다.</li>
     </ol>
     <div class="hairline"></div>
     <div class="meta-line"><span class="k">보안</span><span>키는 브라우저로 다시 전송되지 않고, 저장에는 세션 토큰이 필요합니다.</span></div>
-    <div class="meta-line"><span class="k">백업</span><span>저장 전 내용은 <span class="mono">openclaude.config.yaml.bak</span>에 남습니다.</span></div>
+    <div class="meta-line"><span class="k">백업</span><span>저장 전 내용은 <span class="mono">routeyard.config.yaml.bak</span>에 남습니다.</span></div>
     <div class="actions"><a class="btn" href="/">대시보드로 이동</a></div>
   </div></section>`;
 
@@ -609,7 +609,7 @@ function renderDefaultProvider() {
   const active = CONFIG && CONFIG.active_session && CONFIG.active_session.provider;
   status.textContent = '저장된 기본값: ' + titles[select.value] +
     (active ? ' · 현재 세션: ' + (titles[active] || active) : '') +
-    ' · 실행 명령: .\\OpenClaude.ps1';
+    ' · 실행 명령: .\\RouteYard.ps1';
 }
 const renderPickerWithSettings = renderPicker;
 renderPicker = function () {

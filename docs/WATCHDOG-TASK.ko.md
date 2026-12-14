@@ -67,13 +67,13 @@ pwsh -NoProfile -File .\installWatchdogTask.ps1 -Action Install -DryRun
 ## 등록 결과 확인
 
 ```powershell
-schtasks /Query /TN OpenClaudeWatchdog
-schtasks /Query /TN OpenClaudeWatchdog /XML
+schtasks /Query /TN RouteYardWatchdog
+schtasks /Query /TN RouteYardWatchdog /XML
 
 # 요약해서 보려면 (PowerShell 5.1 이상)
-(Get-ScheduledTask -TaskName OpenClaudeWatchdog).Settings |
+(Get-ScheduledTask -TaskName RouteYardWatchdog).Settings |
     Select-Object ExecutionTimeLimit, DisallowStartIfOnBatteries, StopIfGoingOnBatteries
-(Get-ScheduledTask -TaskName OpenClaudeWatchdog).Actions | Format-List Execute, Arguments, WorkingDirectory
+(Get-ScheduledTask -TaskName RouteYardWatchdog).Actions | Format-List Execute, Arguments, WorkingDirectory
 ```
 
 기대값은 위 표와 같습니다. 특히 `ExecutionTimeLimit`이 `PT0S`(제한 없음), 배터리 두 값이
@@ -89,7 +89,7 @@ schtasks /Query /TN OpenClaudeWatchdog /XML
   스케줄러가 곧바로 다시 띄우지는 않습니다(`RestartOnFailure` 없음). **다음 로그온에서 다시
   시작**합니다.
 - **설치 시점에 워치독을 시작하지 않습니다.** `Install`은 작업만 등록하고, 실제 실행은
-  다음 로그온부터입니다. 바로 한 번 돌려 보려면 `schtasks /Run /TN OpenClaudeWatchdog`를
+  다음 로그온부터입니다. 바로 한 번 돌려 보려면 `schtasks /Run /TN RouteYardWatchdog`를
   쓰세요(끝내려면 `/End`).
 - **로그를 모으지 않습니다.** 작업 스케줄러가 띄운 프로세스에는 콘솔이 없어서
   `watchdog.py`의 JSON 한 줄 출력은 저장되지 않습니다. 출력을 보려면 터미널에서
@@ -112,7 +112,7 @@ OS에서 실행), Windows에서는 `-Action Install -DryRun`의 출력을 다시
 디렉터리가 해석된 값인지 확인합니다.
 
 실제 등록·조회·삭제까지 확인하려면 옵트인 테스트를 씁니다. 이 테스트는 그 PC의 작업 목록을
-바꾸므로 기본값으로는 건너뜁니다(`OpenClaudeWatchdogSelfTest`를 만들고 지웁니다).
+바꾸므로 기본값으로는 건너뜁니다(`RouteYardWatchdogSelfTest`를 만들고 지웁니다).
 
 ```powershell
 $env:CLAUDE_CHEAT_TASK_INSTALL = '1'

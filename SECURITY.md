@@ -7,7 +7,7 @@
 
 가능하면 다음을 포함해 주세요.
 
-- 영향받는 버전(`VERSION` 값 또는 `OpenClaude.ps1 -Version`)
+- 영향받는 버전(`VERSION` 값 또는 `RouteYard.ps1 -Version`)
 - 재현 절차와 기대 결과/실제 결과
 - 영향 범위(키 노출, 로컬 권한 상승, 요청 변조, 다른 프로세스 통제 등)
 - 관련 로그에서 **비밀을 제거한** 부분
@@ -25,7 +25,7 @@
 이 도구는 Claude Code와 모델 사이에 서서, 파일을 수정하고 명령을 실행할 수 있는
 에이전트의 트래픽을 중계합니다. 그래서 아래 네 곳이 위험 표면입니다.
 
-1. **설치·실행기** — `installLauncher.ps1`, `OpenClaude.ps1`, `OpenClaude.cmd`는
+1. **설치·실행기** — `installLauncher.ps1`, `RouteYard.ps1`, `RouteYard.cmd`는
    사용자 PATH와 사용자 프로필을 건드리고 `-ExecutionPolicy Bypass`로 실행됩니다.
    여기서 임의 코드 실행이나 경로 하이재킹이 가능하다면 심각한 문제입니다.
 2. **로컬 프록시** — 프록시는 기본적으로 `127.0.0.1`에만 바인딩하고 세션 토큰으로

@@ -33,11 +33,12 @@ import time
 from pathlib import Path
 
 import localProcessTree
+import brandNames
 import manifestStore
 
 ROOT = Path(__file__).resolve().parent
-MANIFEST_NAME = "openclaude.mcp.json"
-EXAMPLE_NAME = "openclaude.mcp.example.json"
+MANIFEST_NAME = "routeyard.mcp.json"
+EXAMPLE_NAME = "routeyard.mcp.example.json"
 MANIFEST_VERSION = 1
 
 MAX_MANIFEST_BYTES = 256 * 1024
@@ -100,7 +101,7 @@ class McpError(Exception):
 
 
 def manifest_path(path=None):
-    return Path(path) if path is not None else ROOT / MANIFEST_NAME
+    return Path(path) if path is not None else brandNames.data_path(ROOT, MANIFEST_NAME)
 
 
 # ---------------------------------------------------------------------------

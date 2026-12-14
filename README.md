@@ -1,4 +1,4 @@
-# Claude-Cheat
+# RouteYard
 
 **한국어** | [English](README.en.md) · [MIT License](LICENSE)
 
@@ -15,6 +15,8 @@ Claude Code를 실행하면서 호환되는 Sonnet 요청을 **Local LLM, OpenRo
 | **CLI** | 지원되는 Claude Code·Codex·Grok CLI를 모델 백엔드로 사용 | 설치·로그인과 지원 버전 확인. Grok 1.0.77 검증(웹검색·서브에이전트 차단, 파일시스템·터미널 도구 제거, 구조화 출력) |
 | **원본 Sonnet** | Claude Code를 프록시 없이 직접 실행 | Claude 로그인과 계정 정책 적용 |
 
+> 이전 이름은 OpenClaude입니다. `OpenClaude.ps1`·`OpenClaudeDashboard.ps1` 명령, `openclaude.config.yaml`을 비롯한 기존 설정 파일, `OPENCLAUDE_*` 환경 변수는 그대로 동작합니다. 기존 파일은 옮기지 않고 그 자리에서 읽고 씁니다. 전역 명령 `RouteYard`를 만들려면 `.\installLauncher.ps1`을 다시 실행하세요.
+
 ## 빠른 시작
 
 Claude Code, Node.js, Python을 설치하고 [준비 사항](#2-준비와-설정-파일-위치)을 확인합니다. 일반 라우팅 모드에는 Claude 로그인이 필요합니다. **Local LLM만 사용하면 OpenRouter 설정은 필요하지 않습니다.**
@@ -22,7 +24,7 @@ Claude Code, Node.js, Python을 설치하고 [준비 사항](#2-준비와-설정
 1. 저장소 폴더에서 설정 화면을 엽니다. 이 터미널은 대시보드 서버 실행용으로 유지합니다.
 
    ```powershell
-   .\OpenClaude.ps1 -Setup
+   .\RouteYard.ps1 -Setup
    ```
 
 2. 브라우저의 **설정**에서 사용할 서비스와 모델·접속 정보를 저장합니다. CLI를 사용할 때는 CLI 종류와 모델도 선택합니다. **모델 확인**은 목록 조회이며 추론 성공을 뜻하지 않습니다. 저장은 대시보드가 자동으로 여는 **`#token=…` 주소(write_url)에서만** 됩니다. 일반 주소(`http://127.0.0.1:8787/`)로 직접 연 탭은 읽기 전용이라 `token_required`로 거부됩니다. 모델 목록은 **API 키만 입력해도 조회**되며(모델 미선택이면 `model_not_selected`), 조회 전에 네트워크가 막혀 있으면 `connection_failed`로 표시됩니다.
@@ -30,7 +32,7 @@ Claude Code, Node.js, Python을 설치하고 [준비 사항](#2-준비와-설정
 4. **새 터미널**의 저장소 폴더에서 실행합니다. 이후에는 `-Provider`를 매번 입력하지 않아도 됩니다.
 
    ```powershell
-   .\OpenClaude.ps1
+   .\RouteYard.ps1
    ```
 
 5. 대시보드에서 경로와 모델을 확인합니다. AI나 별도 터미널에서는 다음 진단 API를 사용할 수 있습니다. 세션이 없으면 `session_not_running`, 외부 연결을 검사하지 않았으면 `upstream_not_checked`가 표시될 수 있습니다.
@@ -39,7 +41,7 @@ Claude Code, Node.js, Python을 설치하고 [준비 사항](#2-준비와-설정
    Invoke-RestMethod http://127.0.0.1:8787/api/diagnostics | ConvertTo-Json -Depth 8
    ```
 
-어느 폴더에서나 `OpenClaude`·`OpenClaudeDashboard`로 실행하려면 **체크아웃 폴더에서 한 번만** 설치합니다. 포워더 생성과 사용자 PATH 등록이 자동으로 처리되고, 이후에는 `installLauncher`로 어느 폴더에서나 갱신할 수 있습니다([전역 실행기 설치와 자동 PATH](#전역-실행기-설치와-자동-path)).
+어느 폴더에서나 `RouteYard`·`RouteYardDashboard`로 실행하려면 **체크아웃 폴더에서 한 번만** 설치합니다. 포워더 생성과 사용자 PATH 등록이 자동으로 처리되고, 이후에는 `installLauncher`로 어느 폴더에서나 갱신할 수 있습니다([전역 실행기 설치와 자동 PATH](#전역-실행기-설치와-자동-path)).
 
 ```powershell
 cd D:\AI-Codding\Claude\claude-cheat
@@ -108,18 +110,18 @@ claude --version
 claude auth status
 ```
 
-일반 실행에서 Claude Code 로그인이 필요하다는 안내가 나오면 같은 터미널에서 `claude auth login`을 실행해 로그인을 완료하세요. `claude auth status`로 상태를 확인한 뒤 `OpenClaude.ps1`을 다시 실행하면 됩니다. 이 과정은 Local LLM 설정을 변경하지 않습니다. 세션이 시작되지 않은 경우 자동화 프로그램에는 종료 코드 `1`이 전달됩니다.
+일반 실행에서 Claude Code 로그인이 필요하다는 안내가 나오면 같은 터미널에서 `claude auth login`을 실행해 로그인을 완료하세요. `claude auth status`로 상태를 확인한 뒤 `RouteYard.ps1`을 다시 실행하면 됩니다. 이 과정은 Local LLM 설정을 변경하지 않습니다. 세션이 시작되지 않은 경우 자동화 프로그램에는 종료 코드 `1`이 전달됩니다.
 
 **설정 파일은 현재 작업 폴더가 아니라 `openrouterAdvisor.py`가 있는 폴더에서 읽습니다.**
 
 | 실행 방식 | 읽는 설정 위치 |
 | --- | --- |
-| 내려받은 저장소에서 `.\OpenClaude.ps1` 실행 | 해당 저장소의 `openclaude.config.yaml` (예전 `.env.openrouter` / `.env.local-llm`은 읽기 전용 폴백) |
-| 기존 PC의 전역 `OpenClaude.ps1` 실행 | 전역 실행기가 가리키는 원본 실행기 폴더 |
+| 내려받은 저장소에서 `.\RouteYard.ps1` 실행 | 해당 저장소의 `routeyard.config.yaml` (예전 `.env.openrouter` / `.env.local-llm`은 읽기 전용 폴백) |
+| 기존 PC의 전역 `RouteYard.ps1` 실행 | 전역 실행기가 가리키는 원본 실행기 폴더 |
 
 전역 실행기를 따로 설치했다면 그 대상 폴더에서 설정을 읽습니다. 저장소를 clone해도 전역 명령이 자동 설치되거나 기존 실행기의 대상이 바뀌지 않습니다. 새 checkout은 해당 폴더의 실행기를 명시적으로 실행하세요.
 
-> 실행 스크립트는 **제품명 형태**입니다: `OpenClaude.ps1`(라우팅 세션), `OpenClaudeDashboard.ps1`(대시보드). 이전 이름 `startClaudeOpenRouter.ps1`·`startOpenClaude.ps1`·`startClaudeDashboard.ps1`·`startDashboard.ps1`은 **호환 shim**으로 남아 있어 기존 바로가기·별칭이 그대로 동작합니다(새 이름으로 인자를 넘기고 안내만 출력). 실행 정책이 서명을 요구하는 터미널에서는 같은 동작의 `OpenClaude.cmd`·`OpenClaudeDashboard.cmd`를 쓰면 됩니다.
+> 실행 스크립트는 **제품명 형태**입니다: `RouteYard.ps1`(라우팅 세션), `RouteYardDashboard.ps1`(대시보드). 이전 이름 `startClaudeOpenRouter.ps1`·`startOpenClaude.ps1`·`startClaudeDashboard.ps1`·`startDashboard.ps1`은 **호환 shim**으로 남아 있어 기존 바로가기·별칭이 그대로 동작합니다(새 이름으로 인자를 넘기고 안내만 출력). 실행 정책이 서명을 요구하는 터미널에서는 같은 동작의 `RouteYard.cmd`·`RouteYardDashboard.cmd`를 쓰면 됩니다.
 
 **어느 폴더에서나 이름만으로 실행하려면** 먼저 **체크아웃 폴더에서** 한 번 설치합니다.
 
@@ -133,10 +135,10 @@ cd D:\AI-Codding\Claude\claude-cheat
 정책이 허용되는 터미널이면 `.\installLauncher.ps1`도 같은 동작입니다. **첫 설치만 체크아웃 폴더에서** 실행하면 되고, 그 다음부터는 어느 폴더에서나 다음 명령을 쓸 수 있습니다.
 
 ```powershell
-OpenClaude                 # 라우팅 세션
-OpenClaudeDashboard        # 대시보드
+RouteYard                 # 라우팅 세션
+RouteYardDashboard        # 대시보드
 installLauncher            # 설치·갱신을 어느 폴더에서나 다시 실행
-OpenClaude -Help           # 세션을 시작하지 않고 옵션 확인
+RouteYard -Help           # 세션을 시작하지 않고 옵션 확인
 ```
 
 ### 전역 실행기 설치와 자동 PATH
@@ -152,34 +154,34 @@ OpenClaude -Help           # 세션을 시작하지 않고 옵션 확인
 
 | 단계 | 동작 | 조건·실패 시 |
 | --- | --- | --- |
-| 포워더 생성 | `%USERPROFILE%\.local\bin`에 `OpenClaude.cmd`·`OpenClaudeDashboard.cmd`·`installLauncher.cmd`와 이전 이름 포워더 생성 | 같은 이름의 파일이 이 스크립트가 만든 것이 아니면 덮어쓰지 않고 보존 |
+| 포워더 생성 | `%USERPROFILE%\.local\bin`에 `RouteYard.cmd`·`RouteYardDashboard.cmd`·`installLauncher.cmd`와 이전 이름 포워더 생성 | 같은 이름의 파일이 이 스크립트가 만든 것이 아니면 덮어쓰지 않고 보존 |
 | 구형 정리 | 같은 이름으로 남아 있던 생성된 `.ps1` 포워더를 제거 | 사용자가 직접 만든 `.ps1`은 보존 |
 | PATH 등록 | 기본 폴더가 **사용자 PATH**에 없으면 자동 추가(관리자 권한 불필요) | `-Target`을 지정했거나 `-NoPath`를 주면 생략 |
 | 즉시 반영 | 현재 프로세스 PATH에도 추가하고 새 터미널 안내 | 이미 열려 있던 다른 터미널은 새로 열어야 반영 |
 
 포워더는 `.cmd`라서 PowerShell 실행 정책의 영향을 받지 않고, 내부에서 `-ExecutionPolicy Bypass`로 실제 `.ps1`을 실행합니다. 이전 버전이 설치한 같은 이름의 `.ps1` 포워더는 설치 시 자동으로 제거됩니다(PowerShell이 `.ps1`을 먼저 찾아 다시 막히는 것을 방지). 포워더는 이 체크아웃의 경로를 담으므로, **저장소를 옮기면 다시 설치**하세요.
 
-**명령 해석 규칙** — `OpenClaude`가 인식되지 않을 때 확인하세요:
+**명령 해석 규칙** — `RouteYard`가 인식되지 않을 때 확인하세요:
 
 | 입력 | 결과 | 이유 |
 | --- | --- | --- |
-| `OpenClaude` | PATH의 `OpenClaude.cmd` 실행 | 확장자 없는 이름을 PATH에서 찾습니다 |
-| `OpenClaude.cmd` | 동일 | 명시적 파일명 |
-| `OpenClaudeDashboard` | PATH의 `OpenClaudeDashboard.cmd` 실행 | 대시보드 |
+| `RouteYard` | PATH의 `RouteYard.cmd` 실행 | 확장자 없는 이름을 PATH에서 찾습니다 |
+| `RouteYard.cmd` | 동일 | 명시적 파일명 |
+| `RouteYardDashboard` | PATH의 `RouteYardDashboard.cmd` 실행 | 대시보드 |
 | `installLauncher` | PATH의 `installLauncher.cmd` 실행(설치·갱신) | 첫 설치 후에는 어느 폴더에서나 갱신할 수 있습니다 |
-| `openClaude.ps1` / `installLauncher.ps1` | **인식 안 됨** | PATH에 `.ps1` 파일이 없습니다. `.ps1`은 체크아웃 폴더에만 있습니다 |
-| `.\OpenClaude.ps1` / `.\installLauncher.ps1` | 체크아웃 폴더에서만 실행 | 현재 폴더 기준 상대 경로 |
-| `OpenClaudeDashboard -Open` | 대시보드 + 설정 페이지 열기 | 쓰기 토큰이 포함된 `write_url`로 엽니다 |
+| `RouteYard.ps1` / `installLauncher.ps1` | **인식 안 됨** | PATH에 `.ps1` 파일이 없습니다. `.ps1`은 체크아웃 폴더에만 있습니다 |
+| `.\RouteYard.ps1` / `.\installLauncher.ps1` | 체크아웃 폴더에서만 실행 | 현재 폴더 기준 상대 경로 |
+| `RouteYardDashboard -Open` | 대시보드 + 설정 페이지 열기 | 쓰기 토큰이 포함된 `write_url`로 엽니다 |
 
 **동작 확인과 복구:**
 
 ```powershell
-Get-Command OpenClaude, OpenClaudeDashboard, installLauncher | Select-Object Name, Source
-# OpenClaude.cmd          C:\Users\<사용자>\.local\bin\OpenClaude.cmd
-# OpenClaudeDashboard.cmd C:\Users\<사용자>\.local\bin\OpenClaudeDashboard.cmd
+Get-Command RouteYard, RouteYardDashboard, installLauncher | Select-Object Name, Source
+# RouteYard.cmd          C:\Users\<사용자>\.local\bin\RouteYard.cmd
+# RouteYardDashboard.cmd C:\Users\<사용자>\.local\bin\RouteYardDashboard.cmd
 # installLauncher.cmd     C:\Users\<사용자>\.local\bin\installLauncher.cmd
 
-where.exe OpenClaude
+where.exe RouteYard
 $env:PATH -split ';' | Select-String '\.local\\bin'
 ```
 
@@ -193,34 +195,34 @@ $env:PATH -split ';' | Select-String '\.local\\bin'
 
 > `-Remove`는 포워더만 삭제하고 PATH 항목은 남깁니다. PATH에서도 빼려면 Windows **환경 변수**에서 직접 제거하세요.
 
-> **실행 정책으로 `.ps1`이 막히면**: 스크립트가 서명되지 않았으므로 `AllSigned`(또는 서명을 요구하는 관리 정책) 터미널에서는 `파일이 디지털 서명되지 않았습니다` 오류가 납니다. 이때는 `.cmd` 진입점을 사용하세요 — 설치(`.\installLauncher.cmd`), 체크아웃 직접 실행(`.\OpenClaude.cmd`·`.\OpenClaudeDashboard.cmd`), PATH의 `OpenClaude`/`OpenClaudeDashboard` 모두 정책과 무관하게 동작합니다. 그래도 막히면 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\installLauncher.ps1`처럼 실행하거나 현재 사용자 범위 정책을 `RemoteSigned`로 두세요(`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, 관리자 권한 불필요). 회사 GPO가 `AllSigned`를 강제하면 `-ExecutionPolicy Bypass`도 무시되므로 관리자에게 문의해야 합니다.
+> **실행 정책으로 `.ps1`이 막히면**: 스크립트가 서명되지 않았으므로 `AllSigned`(또는 서명을 요구하는 관리 정책) 터미널에서는 `파일이 디지털 서명되지 않았습니다` 오류가 납니다. 이때는 `.cmd` 진입점을 사용하세요 — 설치(`.\installLauncher.cmd`), 체크아웃 직접 실행(`.\RouteYard.cmd`·`.\RouteYardDashboard.cmd`), PATH의 `RouteYard`/`RouteYardDashboard` 모두 정책과 무관하게 동작합니다. 그래도 막히면 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\installLauncher.ps1`처럼 실행하거나 현재 사용자 범위 정책을 `RemoteSigned`로 두세요(`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, 관리자 권한 불필요). 회사 GPO가 `AllSigned`를 강제하면 `-ExecutionPolicy Bypass`도 무시되므로 관리자에게 문의해야 합니다.
 
-예전 `.env.*` 파일을 계속 읽는 경우 형식은 한 줄에 `KEY=VALUE` 하나입니다. 빈 줄·`#`으로 시작하는 주석·값 전체를 감싼 따옴표는 허용하며, 여러 줄 값·셸 변수 확장은 지원하지 않습니다. 키 뒤에 같은 줄 주석을 붙이지 마세요. 새 설정은 `openclaude.config.yaml`을 사용합니다. 실제 설정 파일은 Git에서 제외하며 예제에는 실제 인증값을 넣지 마세요.
+예전 `.env.*` 파일을 계속 읽는 경우 형식은 한 줄에 `KEY=VALUE` 하나입니다. 빈 줄·`#`으로 시작하는 주석·값 전체를 감싼 따옴표는 허용하며, 여러 줄 값·셸 변수 확장은 지원하지 않습니다. 키 뒤에 같은 줄 주석을 붙이지 마세요. 새 설정은 `routeyard.config.yaml`을 사용합니다. 실제 설정 파일은 Git에서 제외하며 예제에는 실제 인증값을 넣지 마세요.
 
 ## 3. OpenRouter 모델 시작하기
 
 **처음 한 번은 웹 콘솔에서 설정하는 것을 권합니다.** 콘솔은 라우팅 세션이 없어도 실행되고, 설정이 비어 있으면 화면에 시작 안내가 표시됩니다.
 
 ```powershell
-.\OpenClaudeDashboard.ps1        # http://127.0.0.1:8787/ (쓰기 주소는 출력된 write_url 사용, 포트 고정)
-.\OpenClaude.ps1 -Setup           # 같은 대시보드를 띄우고 설정 페이지를 브라우저로 엽니다
+.\RouteYardDashboard.ps1        # http://127.0.0.1:8787/ (쓰기 주소는 출력된 write_url 사용, 포트 고정)
+.\RouteYard.ps1 -Setup           # 같은 대시보드를 띄우고 설정 페이지를 브라우저로 엽니다
 ```
 
-`-Setup`은 설정 파일(`openclaude.config.yaml`과 예전 `.env.*`)을 만들거나 고치지 않고 세션도 시작하지 않습니다. 값은 웹 페이지에서 직접 저장합니다. 설정이 없을 때 `OpenClaude.ps1`이 출력하는 `[setup required]` 안내에도 이 명령이 포함됩니다.
+`-Setup`은 설정 파일(`routeyard.config.yaml`과 예전 `.env.*`)을 만들거나 고치지 않고 세션도 시작하지 않습니다. 값은 웹 페이지에서 직접 저장합니다. 설정이 없을 때 `RouteYard.ps1`이 출력하는 `[setup required]` 안내에도 이 명령이 포함됩니다.
 
-상단의 **설정할 서비스** 선택 상자에서 OpenRouter·Local LLM·CLI를 고르면 해당 서비스의 입력란만 표시됩니다(옵션에 `설정됨`/`설정 필요`가 함께 표시되고, 마지막 선택은 브라우저에 기억됩니다). OpenRouter라면 **모델 ID**와 **API 키**를 입력하고 **모델 확인** → **저장**을 누른 뒤 세션을 시작하세요. 모델 확인은 저장 전 값으로도 실행되며, `openclaude.config.yaml`이 없으면 저장 시 `openclaude.config.example.yaml`의 주석을 그대로 가져와 값만 채웁니다. API 키와 서버 주소는 화면에 일부만 표시되고 저장된 원문은 브라우저로 전송되지 않으므로, 바꿀 때만 전체를 입력합니다(비워 두면 유지, 선택 항목인 HTTP 예외·모델 목록 주소는 **지우기**로 삭제). 설정이 없거나 잘못된 상태로 실행기를 시작하면 세션을 열지 않고 콘솔 주소를 안내합니다.
+상단의 **설정할 서비스** 선택 상자에서 OpenRouter·Local LLM·CLI를 고르면 해당 서비스의 입력란만 표시됩니다(옵션에 `설정됨`/`설정 필요`가 함께 표시되고, 마지막 선택은 브라우저에 기억됩니다). OpenRouter라면 **모델 ID**와 **API 키**를 입력하고 **모델 확인** → **저장**을 누른 뒤 세션을 시작하세요. 모델 확인은 저장 전 값으로도 실행되며, `routeyard.config.yaml`이 없으면 저장 시 `routeyard.config.example.yaml`의 주석을 그대로 가져와 값만 채웁니다. API 키와 서버 주소는 화면에 일부만 표시되고 저장된 원문은 브라우저로 전송되지 않으므로, 바꿀 때만 전체를 입력합니다(비워 두면 유지, 선택 항목인 HTTP 예외·모델 목록 주소는 **지우기**로 삭제). 설정이 없거나 잘못된 상태로 실행기를 시작하면 세션을 열지 않고 콘솔 주소를 안내합니다.
 
 설정 파일을 직접 편집하는 방식도 지원합니다.
 
 ### ① 설정 파일 만들기
 
-모든 서비스의 설정은 실행기 폴더의 `openclaude.config.yaml` **한 파일**에 둡니다. 설정 화면에서 저장해도 같은 파일이 만들어집니다. 직접 만들려면 예제를 복사해 편집하세요. 이미 파일이 있으면 덮어쓰지 않습니다.
+모든 서비스의 설정은 실행기 폴더의 `routeyard.config.yaml` **한 파일**에 둡니다. 설정 화면에서 저장해도 같은 파일이 만들어집니다. 직접 만들려면 예제를 복사해 편집하세요. 이미 파일이 있으면 덮어쓰지 않습니다.
 
 ```powershell
-if (-not (Test-Path -LiteralPath 'openclaude.config.yaml')) {
-    Copy-Item -LiteralPath 'openclaude.config.example.yaml' -Destination 'openclaude.config.yaml'
+if (-not (Test-Path -LiteralPath 'routeyard.config.yaml')) {
+    Copy-Item -LiteralPath 'routeyard.config.example.yaml' -Destination 'routeyard.config.yaml'
 }
-notepad openclaude.config.yaml
+notepad routeyard.config.yaml
 ```
 
 OpenRouter 섹션 내용:
@@ -247,56 +249,56 @@ openrouter:
 
 ```powershell
 # 실행기 폴더에서 OpenRouter를 명시적으로 선택
-.\OpenClaude.ps1 -Provider OpenRouter
+.\RouteYard.ps1 -Provider OpenRouter
 ```
 
-Claude Code에서 `/model`로 **Sonnet**을 선택합니다. 호환되는 요청은 OpenRouter의 `https://openrouter.ai/api/v1/messages`로 보내며, 대체 모델은 `openclaude.config.yaml`의 `openrouter.model`로 지정합니다. 특정 모델을 기본값으로 선택하지 않습니다.
+Claude Code에서 `/model`로 **Sonnet**을 선택합니다. 호환되는 요청은 OpenRouter의 `https://openrouter.ai/api/v1/messages`로 보내며, 대체 모델은 `routeyard.config.yaml`의 `openrouter.model`로 지정합니다. 특정 모델을 기본값으로 선택하지 않습니다.
 
 기존 전역 실행기가 설치된 PC에서는 다른 작업 폴더에서도 다음처럼 실행할 수 있습니다.
 
 ```powershell
-OpenClaude.ps1 -Provider OpenRouter
+RouteYard.ps1 -Provider OpenRouter
 ```
 
 실행기는 해당 Claude 프로세스의 연결 주소만 로컬 라우터로 설정하고 기존 Plan 인증을 검사합니다. 저장된 로그인·사용자 설정을 API용 설정으로 덮어쓰지 않습니다. `/status`의 Plan 로그인 표시는 인증 상태이며 **현재 응답을 OpenRouter 모델이 만들었다는 증거는 아닙니다.**
 
 ### 기본 서비스를 저장하고 옵션 없이 실행하기
 
-Claude-Cheat는 프로젝트 이름이며, OpenRouter·Local LLM·CLI는 연결할 서비스입니다. 대시보드에는 **설정할 서비스**와 **기본 실행 서비스**가 구분되어 있습니다. 다른 서비스의 키나 모델을 편집하는 것만으로 기본 실행 대상이 바뀌지는 않습니다.
+RouteYard는 프로젝트 이름이며, OpenRouter·Local LLM·CLI는 연결할 서비스입니다. 대시보드에는 **설정할 서비스**와 **기본 실행 서비스**가 구분되어 있습니다. 다른 서비스의 키나 모델을 편집하는 것만으로 기본 실행 대상이 바뀌지는 않습니다.
 
-1. `.\OpenClaude.ps1 -Setup`으로 설정 화면을 엽니다.
+1. `.\RouteYard.ps1 -Setup`으로 설정 화면을 엽니다.
 2. **설정할 서비스**에서 OpenRouter·Local LLM·CLI 중 하나를 골라 모델·접속 설정을 입력하고 **저장**합니다.
 3. **기본 실행 서비스**에서 사용할 서비스를 고르고 **기본값 저장**을 누릅니다.
-4. 새 PowerShell 터미널에서 `.\OpenClaude.ps1`을 실행합니다. 이후에는 `-Provider`를 매번 입력할 필요가 없습니다.
+4. 새 PowerShell 터미널에서 `.\RouteYard.ps1`을 실행합니다. 이후에는 `-Provider`를 매번 입력할 필요가 없습니다.
 
-기본값은 브라우저가 아니라 실행기 폴더의 `openclaude.config.yaml`에 저장됩니다. 다른 브라우저·터미널에서도 같은 실행기와 설정 파일을 사용하면 같은 기본값을 읽습니다. 저장만으로 Claude 세션을 시작하거나 실행 중인 세션을 전환하지는 않습니다.
+기본값은 브라우저가 아니라 실행기 폴더의 `routeyard.config.yaml`에 저장됩니다. 다른 브라우저·터미널에서도 같은 실행기와 설정 파일을 사용하면 같은 기본값을 읽습니다. 저장만으로 Claude 세션을 시작하거나 실행 중인 세션을 전환하지는 않습니다.
 
 | 실행 상황 | 현재 동작 |
 | --- | --- |
-| `.\OpenClaude.ps1` 실행, 기본 서비스 저장됨 | 저장된 서비스 사용 |
+| `.\RouteYard.ps1` 실행, 기본 서비스 저장됨 | 저장된 서비스 사용 |
 | 기본값이 `auto`이거나 없는 기존 파일, 사용 가능한 서비스가 하나 | 해당 서비스 자동 선택 |
 | 기본값이 `auto`이거나 없는 기존 파일, 여러 서비스 사용 가능 | `provider_choice_required` 안내 후 종료 코드 `2`; 기본값 저장 또는 일회성 옵션 필요 |
 | `-Provider OpenRouter`, `-Provider Local`, `-Provider CLI` 지정 | 저장된 기본값보다 우선; 해당 실행에만 적용 |
-| `.\OpenClaude.ps1 -Takeover` | 기본값을 바꿨어도 기존 세션의 서비스를 유지하며 프록시 교체 |
+| `.\RouteYard.ps1 -Takeover` | 기본값을 바꿨어도 기존 세션의 서비스를 유지하며 프록시 교체 |
 | 대시보드에서 CLI 선택·저장 | Claude Code를 유지하고 선택한 CLI를 모델 백엔드로 사용; 새 세션부터 적용 |
 
 세 서비스의 설정은 함께 보관할 수 있습니다. 기본값을 저장하기 위해 다른 서비스 설정을 지울 필요는 없습니다. 서비스 설정을 먼저 저장해야 기본값으로 지정할 수 있으며, CLI도 기본 실행 서비스로 저장할 수 있습니다. CLI 종류와 모델을 먼저 저장하세요.
 
 ```powershell
 # 저장된 기본 서비스로 새 세션 시작
-.\OpenClaude.ps1
+.\RouteYard.ps1
 
 # 이번 실행만 OpenRouter 사용
-.\OpenClaude.ps1 -Provider OpenRouter
+.\RouteYard.ps1 -Provider OpenRouter
 
 # 이번 실행만 Local LLM 사용
-.\OpenClaude.ps1 -Provider Local
+.\RouteYard.ps1 -Provider Local
 
 # 설정 화면 열기 (세션을 시작하지 않음)
-.\OpenClaude.ps1 -Setup
+.\RouteYard.ps1 -Setup
 
 # 옵션·실행 예제·종료 코드 확인 (세션을 시작하지 않음)
-.\OpenClaude.ps1 -Help
+.\RouteYard.ps1 -Help
 ```
 
 직접 설정할 때는 다음 항목을 사용합니다. 허용값은 `auto`, `openrouter`, `local`, `cli`입니다.
@@ -308,11 +310,11 @@ routing:
 
 저장된 서비스의 설정이 잘못되면 다른 서비스로 자동 변경하지 않고 오류를 안내합니다. 기본값 자체가 잘못된 경우 설정 화면에서 올바른 값을 다시 저장하거나 **자동 선택**으로 돌릴 수 있습니다. `-LocalMode`·`-LocalCompat`·`-OpenRouterCompat`은 기존대로 명시적인 `-Provider`가 필요합니다.
 
-`startOpenClaude.ps1 is now OpenClaude.ps1` 경고는 예전 명령을 새 명령으로 연결했다는 뜻입니다. 새 명령을 사용하면 이 경고는 나오지 않습니다. `provider_choice_required`는 서비스 선택이 필요하다는 안내이며, 연결 실패나 API 키 오류를 뜻하지 않습니다. `-Provider`는 새로 실행할 세션에 적용되며 이미 실행 중인 세션을 전환하지 않습니다.
+`startOpenClaude.ps1 is now RouteYard.ps1` 경고는 예전 명령을 새 명령으로 연결했다는 뜻입니다. 새 명령을 사용하면 이 경고는 나오지 않습니다. `provider_choice_required`는 서비스 선택이 필요하다는 안내이며, 연결 실패나 API 키 오류를 뜻하지 않습니다. `-Provider`는 새로 실행할 세션에 적용되며 이미 실행 중인 세션을 전환하지 않습니다.
 
 서비스 선택 API는 `POST /api/default-provider`에 `{"provider":"local"}` 형태로 요청합니다. `GET /api/config`의 `default_provider`와 `default_provider_error`로 저장 상태를 확인할 수 있습니다. 읽기·저장에는 페이지의 세션 토큰이 필요하며, 저장에는 기존 Origin·Host·요청 크기·횟수 제한도 적용됩니다.
 
-이번 실행 흐름과 문서 개선은 Cursor의 [CLI 설계 지침](https://github.com/cursor/plugins/blob/main/cli-for-agent/skills/cli-for-agents/SKILL.md)과 [문서 신뢰성 검토 지침](https://github.com/cursor/plugins/blob/main/agent-compatibility/agents/docs-reliability-review.md)을 참고했습니다. 명시적 옵션·실행 예제·조치 가능한 오류·문서와 동작의 일치를 적용 대상으로 삼았습니다. Claude-Cheat는 Cursor 플러그인이나 해당 저장소 전체의 이식판이 아니며, 해당 저장소 전체를 이식했다고 주장하지 않습니다.
+이번 실행 흐름과 문서 개선은 Cursor의 [CLI 설계 지침](https://github.com/cursor/plugins/blob/main/cli-for-agent/skills/cli-for-agents/SKILL.md)과 [문서 신뢰성 검토 지침](https://github.com/cursor/plugins/blob/main/agent-compatibility/agents/docs-reliability-review.md)을 참고했습니다. 명시적 옵션·실행 예제·조치 가능한 오류·문서와 동작의 일치를 적용 대상으로 삼았습니다. RouteYard는 Cursor 플러그인이나 해당 저장소 전체의 이식판이 아니며, 해당 저장소 전체를 이식했다고 주장하지 않습니다.
 
 일반 CLI 백엔드 세션은 불필요한 Plan 우회를 줄이도록 Claude Code에 실험 beta 비활성화를 요청합니다. 일반 OpenRouter 세션도 beta와 Advisor 비활성화를 요청합니다. 일반 Local 단독 세션은 MCP ToolSearch가 동작하도록 beta를 강제로 끄지 않으며, 사용자가 별도로 설정한 beta 비활성화 값은 유지합니다. 기존 Advisor 비활성화 정책은 유지하고, 미지원 네이티브 요청은 Plan으로 보냅니다. Local과 OpenRouter를 함께 설정한 dual 세션은 OpenRouter의 안정 프로토콜을 적용합니다. 변경은 새 세션에 적용되며 실제 경로는 라우팅 로그에서 확인하세요. Plan 사용을 차단하려면 `-LocalCompat` 또는 `-OpenRouterCompat`을 사용하세요.
 
@@ -325,12 +327,12 @@ Local 단독 일반 세션에서는 이 두 비활성화 스위치를 설정하�
 ### OpenRouter 호환 모드: Plan 전환 차단
 
 ```powershell
-.\OpenClaude.ps1 -Provider OpenRouter -OpenRouterCompat
+.\RouteYard.ps1 -Provider OpenRouter -OpenRouterCompat
 ```
 
-Claude Code 2.1.304 이상에서 `openclaude.config.yaml`의 같은 OpenRouter 키와 `openrouter.model`을 사용합니다. 주 모델·빠른 모델·하위 에이전트의 Claude 모델 선택을 모두 지정한 같은 OpenRouter 모델로 전달하며, Plan 로그인과 Plan fallback은 사용하지 않습니다. 기존 일반 실행과 Local 모드는 유지합니다.
+Claude Code 2.1.304 이상에서 `routeyard.config.yaml`의 같은 OpenRouter 키와 `openrouter.model`을 사용합니다. 주 모델·빠른 모델·하위 에이전트의 Claude 모델 선택을 모두 지정한 같은 OpenRouter 모델로 전달하며, Plan 로그인과 Plan fallback은 사용하지 않습니다. 기존 일반 실행과 Local 모드는 유지합니다.
 
-**일반 OpenRouter 세션도 옵션 없이 동작합니다.** `OpenClaude`(또는 `-Provider OpenRouter`)로 시작한 일반 세션은 지원되는 요청을 설정한 OpenRouter 모델로 라우팅합니다. `-OpenRouterCompat`은 여기에 더해 **네이티브 예외의 Plan 전환도 차단**할 때 사용합니다.
+**일반 OpenRouter 세션도 옵션 없이 동작합니다.** `RouteYard`(또는 `-Provider OpenRouter`)로 시작한 일반 세션은 지원되는 요청을 설정한 OpenRouter 모델로 라우팅합니다. `-OpenRouterCompat`은 여기에 더해 **네이티브 예외의 Plan 전환도 차단**할 때 사용합니다.
 
 > 과거 `e075542`(CLI 백엔드 통합)에서 이 처리가 호환 모드에만 남도록 좁혀져 일반 OpenRouter 세션이 모든 요청을 Plan으로 보내는 회귀가 있었습니다. 기본 동작으로 복원했으며, 테스트가 다시 회귀하지 않도록 고정합니다.
 
@@ -358,10 +360,10 @@ LocalCompat과 같은 호환 처리로 플러그인·스킬·MCP·hooks·하위 
 
 ```powershell
 # 기존 설정은 덮어쓰지 않음
-if (-not (Test-Path -LiteralPath 'openclaude.config.yaml')) {
-    Copy-Item -LiteralPath 'openclaude.config.example.yaml' -Destination 'openclaude.config.yaml'
+if (-not (Test-Path -LiteralPath 'routeyard.config.yaml')) {
+    Copy-Item -LiteralPath 'routeyard.config.example.yaml' -Destination 'routeyard.config.yaml'
 }
-notepad openclaude.config.yaml
+notepad routeyard.config.yaml
 ```
 
 같은 PC의 서버 예시입니다. 모델 ID는 서버에 실제로 설치·제공된 값으로 바꾸세요.
@@ -405,7 +407,7 @@ URL 내 사용자명·비밀번호·쿼리·fragment, redirect, 잘못된 인증
 ### ② 모델 목록만 사전 점검
 
 ```powershell
-.\OpenClaude.ps1 -CheckLocal
+.\RouteYard.ps1 -CheckLocal
 ```
 
 이 명령은 Local 모델 목록에 **GET만** 보냅니다. Claude 실행·Plan 인증·추론·도구 실행·fallback을 하지 않습니다. 환경 프록시와 redirect를 사용하지 않으며 응답 크기는 1MiB, 소켓 타임아웃은 5초입니다. 전체 실행 시간이 반드시 5초 이하라는 뜻은 아닙니다.
@@ -430,19 +432,19 @@ URL 내 사용자명·비밀번호·쿼리·fragment, redirect, 잘못된 인증
 ### ③ Local 모드로 실행
 
 ```powershell
-.\OpenClaude.ps1 -Provider Local
+.\RouteYard.ps1 -Provider Local
 # 기존 전역 실행기가 설치된 PC에서는 다음 명령도 가능
-# OpenClaude.ps1 -Provider Local
+# RouteYard.ps1 -Provider Local
 ```
 
-다시 OpenRouter를 쓰려면 세션을 종료하고 `.\OpenClaude.ps1 -Provider OpenRouter`로 재실행합니다. 실행 중인 세션에서 `/model`은 기본적으로 Claude 모델을 선택하는 메뉴이고 OpenRouter/Local 제공자를 바꾸지 않습니다(아래 옵트인은 예외).
+다시 OpenRouter를 쓰려면 세션을 종료하고 `.\RouteYard.ps1 -Provider OpenRouter`로 재실행합니다. 실행 중인 세션에서 `/model`은 기본적으로 Claude 모델을 선택하는 메뉴이고 OpenRouter/Local 제공자를 바꾸지 않습니다(아래 옵트인은 예외).
 
 `-Provider`의 기본값은 **`Auto`** 입니다. 먼저 저장된 기본 실행 서비스를 사용합니다. 기본값이 없거나 `auto`이면 설정된 서비스가 하나일 때 자동 선택하며, 둘 다 유효하면 아래처럼 선택을 안내하고 종료합니다(종료 코드 2). 매번 옵션을 입력하는 대신 [기본 실행 서비스를 저장](#기본-서비스를-저장하고-옵션-없이-실행하기)할 수 있습니다.
 
 ```text
 Both OpenRouter and Local settings are configured. Choose one explicitly:
-  OpenClaude.ps1 -Provider OpenRouter
-  OpenClaude.ps1 -Provider Local
+  RouteYard.ps1 -Provider OpenRouter
+  RouteYard.ps1 -Provider Local
 ```
 
 설정 화면의 **설정할 서비스** 선택 상자에는 서비스별 설정 여부가 표시됩니다. **기본 실행 서비스** 영역에는 저장된 기본값과 현재 세션의 서비스가 표시됩니다(`/api/status`·`/api/snapshot`의 `providers`, `active_session`). `-Takeover`는 `-Provider`를 생략하면 저장된 기본값 대신 인수인계 대상 세션의 서비스를 그대로 따릅니다.
@@ -463,7 +465,7 @@ local:
 
 ### 한 세션에서 두 서비스 함께 쓰기 (옵트인)
 
-`openclaude.config.yaml`에 `routing: dual_provider: true`를 넣고 **두 서비스가 모두 설정돼 있으면**, 일반 세션이 Claude Code의 `/model` 목록에 다른 쪽 서비스를 항목 하나로 더 보여 줍니다(모델 id `claude-route-local` 또는 `claude-route-openrouter`, 예: `Local (qwen3-coder:latest)`).
+`routeyard.config.yaml`에 `routing: dual_provider: true`를 넣고 **두 서비스가 모두 설정돼 있으면**, 일반 세션이 Claude Code의 `/model` 목록에 다른 쪽 서비스를 항목 하나로 더 보여 줍니다(모델 id `claude-route-local` 또는 `claude-route-openrouter`, 예: `Local (qwen3-coder:latest)`).
 
 - 세션의 기본 provider(`-Provider`로 고른 쪽)는 그대로 기본값입니다. `/model`에서 다른 항목을 고른 **그 요청만** 다른 provider로 갑니다.
 - 네이티브 기능은 Plan(구독)으로 갈 수 있습니다. Local·OpenRouter 장애는 Plan으로 fallback하지 않습니다. 실패는 **그 provider의 서킷 브레이커**만 열고, 한쪽이 죽어도 다른 쪽 요청에는 영향이 없습니다.
@@ -476,7 +478,7 @@ local:
 ### Claude CLI Local 호환 모드
 
 ```powershell
-.\OpenClaude.ps1 -Provider Local -LocalCompat
+.\RouteYard.ps1 -Provider Local -LocalCompat
 ```
 
 Claude Code 2.1.304 이상에서 플러그인·스킬·MCP·hooks·하위 에이전트와 추론 설정을 사용하는 별도 선택 모드입니다. 일반 설정과 프로젝트 지침을 로드하며 기본 승인·거절 규칙을 유지합니다. API 키 helper는 비활성화하고, 실행 시 설정으로 프록시 주소와 임시 인증을 고정합니다. 기존 실행과 아래 `-LocalMode`의 제한은 바뀌지 않습니다. `-LocalCompat`은 `-LocalMode`·진단 옵션과 함께 사용할 수 없습니다.
@@ -488,7 +490,7 @@ Claude Code 2.1.304 이상에서 플러그인·스킬·MCP·hooks·하위 에이
 ### Claude CLI Local 전용 모드
 
 ```powershell
-.\OpenClaude.ps1 -Provider Local -LocalMode
+.\RouteYard.ps1 -Provider Local -LocalMode
 ```
 
 일반 Claude CLI를 Local 서버로 실행하는 별도 모드입니다. Claude Code **2.1.304 이상**이 필요하며, 2.1.304로 검증했습니다. 이전 버전은 프록시와 세션을 시작하기 전에 차단합니다. `--safe-mode`에서 Bash/Read/Edit/Write/Glob/Grep를 제공하며, 기본 권한 확인(`default`)과 기존 사용자·프로젝트의 deny/ask 규칙을 유지합니다. 권한 우회나 Auto 모드를 켜지 않습니다. 기존 실행 명령은 그대로 유지합니다.
@@ -501,7 +503,7 @@ Claude Code 2.1.304 이상에서 플러그인·스킬·MCP·hooks·하위 에이
 
 ### 대시보드 커넥터(MCP)
 
-대시보드의 **커넥터** 화면에서 로컬 MCP 서버를 등록·검사하고, 켠 경우 다음 `-LocalMode` 세션에 그 서버들을 전달합니다. 정의는 저장소 폴더의 `openclaude.mcp.json`(git 무시)에 남고, [예제](openclaude.mcp.example.json)는 모든 커넥터를 꺼 둔 채로 배포됩니다. 서버의 도구 목록과 실제 호출은 화면에서 바로 확인할 수 있습니다.
+대시보드의 **커넥터** 화면에서 로컬 MCP 서버를 등록·검사하고, 켠 경우 다음 `-LocalMode` 세션에 그 서버들을 전달합니다. 정의는 저장소 폴더의 `routeyard.mcp.json`(git 무시)에 남고, [예제](routeyard.mcp.example.json)는 모든 커넥터를 꺼 둔 채로 배포됩니다. 서버의 도구 목록과 실제 호출은 화면에서 바로 확인할 수 있습니다.
 
 - 자식 서버에는 `PATH`·`SYSTEMROOT` 같은 런타임 변수만 전달됩니다. 프록시의 제공자 키는 상속되지 않으며, 정의에 `${이름}`으로 적은 변수만 명시적으로 전달됩니다.
 - 화면은 환경 변수 **이름**과 인수 개수만 표시합니다. 값과 인수 원문은 브라우저로 돌려보내지 않으며, 편집 시 비워 둔 인수·환경 변수는 기존 값을 유지합니다.
@@ -512,7 +514,7 @@ Claude Code 2.1.304 이상에서 플러그인·스킬·MCP·hooks·하위 에이
 
 대시보드의 **스킬** 화면은 이 컴퓨터의 `SKILL.md` 폴더를 찾아 이름·설명·사용 시점을 보여주고, 필요한 스킬만 세션에 고정합니다. `-LocalMode` 세션은 safe 모드로 시작해 사용자·프로젝트 skills 자동 로딩을 생략하므로, 스킬은 이 화면을 통해서만 전달됩니다.
 
-- 검색 경로는 프로젝트의 `.openclaude/skills` → `.claude/skills` 순서이며 앞 경로가 이깁니다. 같은 이름이 뒤 경로에도 있으면 **가려짐**으로 표시하고 세션에는 넣지 않습니다.
+- 검색 경로는 프로젝트의 `.routeyard/skills` → `.claude/skills` 순서이며 앞 경로가 이깁니다. 같은 이름이 뒤 경로에도 있으면 **가려짐**으로 표시하고 세션에는 넣지 않습니다.
 - 세션 전달은 기본 **꺼짐**입니다. 켜면 다음 `-LocalMode` 세션이 이름·설명 목록(스킬당 ~1줄)을 받고, **고정한** 스킬만 본문이 들어갑니다. 안내 전체는 문자 상한(색인 4,000자·고정 본문 8,000자)이 있어 큰 스킬이 컨텍스트를 다 쓰지 못합니다.
 - 형식이 깨진 `SKILL.md`는 목록에 오류로 남고 나머지 스킬은 계속 보입니다. 본문 보기는 발견된 파일만 읽으므로 이름으로 임의 경로를 요청할 수 없습니다.
 - 설명·본문이 프롬프트 인젝션 패턴("이전 지시를 무시", `curl | sh`, 숨은 제어 문자, 비밀 값 형태)과 겹치면 그 스킬은 **세션에서만 제외**됩니다. 설치는 그대로 남고 화면에 `세션 제외 · <이유>`로 표시되며, 세션 블록에는 몇 개가 빠졌는지만 적힙니다.
@@ -521,7 +523,7 @@ Claude Code 2.1.304 이상에서 플러그인·스킬·MCP·hooks·하위 에이
 
 ### 대시보드 트리거
 
-대시보드의 **트리거** 화면은 사람이 없을 때 실행할 작업을 예약하고, 다음 `-LocalMode` 세션이 받을 대기열을 보여줍니다. 예약은 `openclaude.triggers.json`, 발화 기록은 SQLite 원장, 대기열은 `.openclaude-trigger-inbox.jsonl`(모두 git 무시)에 남습니다.
+대시보드의 **트리거** 화면은 사람이 없을 때 실행할 작업을 예약하고, 다음 `-LocalMode` 세션이 받을 대기열을 보여줍니다. 예약은 `routeyard.triggers.json`, 발화 기록은 SQLite 원장, 대기열은 `.openclaude-trigger-inbox.jsonl`(모두 git 무시)에 남습니다.
 
 - 한 슬롯은 **한 번만** 발화합니다(원장의 조건부 INSERT가 뮤텍스). 틱이 두 번 돌아도 중복되지 않습니다.
 - 오래 꺼져 있었어도 놓친 슬롯은 **가장 최근 1개**만 처리합니다. 몰아서 실행하지 않습니다.
@@ -536,7 +538,7 @@ Claude Code 2.1.304 이상에서 플러그인·스킬·MCP·hooks·하위 에이
 
 대시보드의 **오토파일럿** 화면은 대기열의 작업을 사람 없이 실행합니다. 트리거가 "대기열에 넣기"라면 오토파일럿은 "실행"이며, 실수로 돈이 나가지 않도록 **문 두 개**를 통과해야 합니다.
 
-- 정책 파일(`openclaude.autopilot.json`)의 `enabled`와 환경 변수 `OPENCLAUDE_AUTOPILOT=1`이 **둘 다** 있어야 실행됩니다. 어느 하나만으로는 아무것도 시작하지 않습니다.
+- 정책 파일(`routeyard.autopilot.json`)의 `enabled`와 환경 변수 `ROUTEYARD_AUTOPILOT=1`이 **둘 다** 있어야 실행됩니다. 어느 하나만으로는 아무것도 시작하지 않습니다.
 - 하루 실행 상한과 최소 간격은 메모리가 아니라 SQLite 행으로 셉니다. 크래시가 실행 횟수를 환불하지 않고, 두 프로세스가 마지막 한 칸을 동시에 노려도 실행은 하나입니다.
 - 승인은 작업 한 건에 1회용이며 만료됩니다. 화면의 `계획`은 실행기를 부르지 않고 "지금 돌면 허용인가"만 답합니다.
 - 제한 시간 초과로 결과를 알 수 없으면 `UNKNOWN`으로 남기고 **자동 재시도하지 않습니다.** 다시 돌리려면 새 승인이 필요합니다.
@@ -545,7 +547,7 @@ Claude Code 2.1.304 이상에서 플러그인·스킬·MCP·hooks·하위 에이
 
 ### 대시보드 웹훅
 
-대시보드의 **웹훅** 화면은 외부 이벤트로 대기열을 깨웁니다. 수신 주소는 `/hooks/<id>`이고, 훅 정의는 `openclaude.webhooks.json`(git 무시)에 둡니다.
+대시보드의 **웹훅** 화면은 외부 이벤트로 대기열을 깨웁니다. 수신 주소는 `/hooks/<id>`이고, 훅 정의는 `routeyard.webhooks.json`(git 무시)에 둡니다.
 
 - 요청은 **HMAC-SHA256 서명**으로 증명해야 합니다. 서명은 원문 바이트에 대한 값이라 보내는 쪽과 받는 쪽의 공백·키 순서가 달라도 검증됩니다.
 - 새로 만드는 훅은 기본으로 `require_timestamp`가 켜집니다. 서명은 `HMAC(secret, "<t>.<본문>")`이라 시각까지 덮고, ±300초 창 안에서 **같은 서명은 한 번만** 받습니다(재전송 보호). 본문만 서명하는 발신자(GitHub `x-hub-signature-256` 등)는 이 옵션을 끈 훅(`require_timestamp: false`)에만 쓸 수 있고, 키가 없는 예전 훅은 이 레거시 방식(재전송 보호 꺼짐)으로 읽힙니다. 본문 상한은 64 KiB입니다.
@@ -577,7 +579,7 @@ CLI의 후속 요청 때문에 최초 오류 대신 대기 안내가 마지막�
 |---|---|
 | `local_cli_not_found` / `local_node_not_found` | Claude Code·Node.js 설치와 PATH |
 | `local_cli_unsupported` / `local_cli_version_check_failed` | `claude --version`, 최소 2.1.304, 실행 권한 |
-| `local_configuration_invalid` | `openclaude.config.yaml`(또는 예전 `.env.local-llm`)과 환경변수의 URL·HTTP 허용·모델·키 형식·모델 목록 origin |
+| `local_configuration_invalid` | `routeyard.config.yaml`(또는 예전 `.env.local-llm`)과 환경변수의 URL·HTTP 허용·모델·키 형식·모델 목록 origin |
 | `local_output_budget_invalid` | `CLAUDE_CODE_MAX_OUTPUT_TOKENS`가 양의 정수인지 확인 |
 | `local_proxy_start_failed` | Node.js·프록시 파일·루프백 접근 권한. 준비 제한 시간은 기존 15초 유지 |
 | `local_cli_start_failed` | Claude Code 실행 권한과 설치 상태 |
@@ -596,7 +598,7 @@ Local 응답은 JSON으로 받아 설정한 모델을 검증한 뒤 CLI용 SSE�
 ### Local 실제 추론 진단
 
 ```powershell
-.\OpenClaude.ps1 -Provider Local -DiagnoseLocal
+.\RouteYard.ps1 -Provider Local -DiagnoseLocal
 ```
 
 기존 실행과 분리된 진단 모드입니다. Claude CLI를 실행하지 않고 beta·도구·대화 이력 없이 고정 합성 질문을 Local Messages API에 한 번 보냅니다. 출력은 최대 512토큰, 전체 요청은 60초로 제한하며 재시도·Plan fallback·리다이렉트를 하지 않습니다. 기존 주소 검증과 HTTP 허용 설정을 그대로 적용합니다. 실제 추론이므로 서버 자원을 사용합니다.
@@ -640,7 +642,7 @@ Local 응답은 JSON으로 받아 설정한 모델을 검증한 뒤 CLI용 SSE�
 ```powershell
 $env:ROUTE_LOCAL_CONCURRENCY = "4"
 $env:ROUTE_LOCAL_QUEUE_WAIT_MS = "300000"
-.\OpenClaude.ps1 -Provider Local -LocalCompat
+.\RouteYard.ps1 -Provider Local -LocalCompat
 ```
 
 4~5명의 teammate가 동시에 멈추는 버스트(10턴)도 기본 한계 내에서 전부 흡수되고, 12턴(6명)부터 초과분이 `local_busy`로 거절됩니다 — `tests/simulate_agent_teams_thinking.mjs`의 10라운드 시뮬레이션 결과입니다. teammate 수 × 동시 턴을 `concurrency + queue` 이상으로 유지하세요. 느린 GPU(턴당 수 초)에서는 대기 한도(`ROUTE_LOCAL_QUEUE_WAIT_MS`)도 함께 올려야 큐 대기 60초 초과가 `local_busy`가 되지 않습니다.
@@ -657,7 +659,7 @@ $env:ROUTE_LOCAL_QUEUE_WAIT_MS = "300000"
 프록시 코드를 바꾼 뒤에도 **실행 중인 세션의 포트를 그대로** 이어받을 수 있습니다.
 
 ```powershell
-OpenClaude -Takeover        # 다른 터미널에서 실행
+RouteYard -Takeover        # 다른 터미널에서 실행
 ```
 
 동작 순서:
@@ -778,9 +780,9 @@ python tests/bench_dashboard.py            # 10MB 로그 · 2,000개 세션 파�
 
 | 파일 | 역할 |
 | --- | --- |
-| [OpenClaude.ps1](OpenClaude.ps1) | 제공자 선택과 Python 실행기 호출 |
-| [OpenClaudeDashboard.ps1](OpenClaudeDashboard.ps1) | 대시보드·설정 화면 실행 |
-| [OpenClaude.cmd](OpenClaude.cmd)·[OpenClaudeDashboard.cmd](OpenClaudeDashboard.cmd) | 실행 정책이 서명을 요구하는 터미널용 `.cmd` 진입점(내부에서 `-ExecutionPolicy Bypass`) |
+| [RouteYard.ps1](RouteYard.ps1) | 제공자 선택과 Python 실행기 호출 |
+| [RouteYardDashboard.ps1](RouteYardDashboard.ps1) | 대시보드·설정 화면 실행 |
+| [RouteYard.cmd](RouteYard.cmd)·[RouteYardDashboard.cmd](RouteYardDashboard.cmd) | 실행 정책이 서명을 요구하는 터미널용 `.cmd` 진입점(내부에서 `-ExecutionPolicy Bypass`) |
 | [installLauncher.ps1](installLauncher.ps1) | 다른 폴더에서 사용할 전역 실행기 설치·갱신 + 사용자 PATH 자동 등록(`-NoPath`로 생략) |
 | [installLauncher.cmd](installLauncher.cmd) | 실행 정책이 `AllSigned`인 터미널에서도 설치·갱신(내부에서 `-ExecutionPolicy Bypass`) |
 | [openrouterAdvisor.py](openrouterAdvisor.py) | Plan 인증 검사·환경 격리·프록시 수명 관리·Local 목록 점검 |
@@ -795,13 +797,13 @@ python tests/bench_dashboard.py            # 10MB 로그 · 2,000개 세션 파�
 | [webhookRegistry.py](webhookRegistry.py) | 웹훅 정의·HMAC 서명 검증·레이트리밋·대기열 투입 |
 | [watchdog.py](watchdog.py) | 주기 틱 스레드: 슬롯 발화 → 대기열 → 오토파일럿 인계 |
 | [manifestStore.py](manifestStore.py) | 두 레지스트리가 공유하는 JSON 매니페스트 읽기·원자적 쓰기·잠금 |
-| [openclaude.mcp.example.json](openclaude.mcp.example.json) | 커넥터 정의 예제(모두 꺼짐, 세션 전달 꺼짐) |
-| [openclaude.skills.example.json](openclaude.skills.example.json) | 스킬 설정 예제(고정 없음, 세션 전달 꺼짐) |
-| [openclaude.autopilot.example.json](openclaude.autopilot.example.json) | 오토파일럿 정책 예제(꺼짐, 승인 필요) |
-| [openclaude.webhooks.example.json](openclaude.webhooks.example.json) | 웹훅 정의 예제(수신 꺼짐, 훅 없음) |
+| [routeyard.mcp.example.json](routeyard.mcp.example.json) | 커넥터 정의 예제(모두 꺼짐, 세션 전달 꺼짐) |
+| [routeyard.skills.example.json](routeyard.skills.example.json) | 스킬 설정 예제(고정 없음, 세션 전달 꺼짐) |
+| [routeyard.autopilot.example.json](routeyard.autopilot.example.json) | 오토파일럿 정책 예제(꺼짐, 승인 필요) |
+| [routeyard.webhooks.example.json](routeyard.webhooks.example.json) | 웹훅 정의 예제(수신 꺼짐, 훅 없음) |
 | [localProcessTree.py](localProcessTree.py) | Windows Local 전용 진입점의 Job 소유권·프로세스 트리 종료 감시 |
 | [claudeRouteProxy.mjs](claudeRouteProxy.mjs) | 모델별 라우팅·응답 검증·재시도·fallback·복구 |
-| [openclaude.config.example.yaml](openclaude.config.example.yaml) | 키가 없는 통합 설정 예제 (OpenRouter·Local) |
+| [routeyard.config.example.yaml](routeyard.config.example.yaml) | 키가 없는 통합 설정 예제 (OpenRouter·Local) |
 | [.env.local-llm.example](.env.local-llm.example) | 키가 없는 Local 설정 예제 (폐기 예정, 위 파일로 대체) |
 | [tests/claudeRouteProxy.test.mjs](tests/claudeRouteProxy.test.mjs) | 프록시 합성 회귀 검사 |
 | [tests/localLlmIntegration.test.mjs](tests/localLlmIntegration.test.mjs) | loopback HTTP 서버를 사용하는 합성 통합 검사 |

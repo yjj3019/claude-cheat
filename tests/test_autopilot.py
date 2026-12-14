@@ -20,7 +20,7 @@ import autopilot
 import runLedger
 import triggerRegistry
 
-ARMED = "OPENCLAUDE_AUTOPILOT"
+ARMED = "ROUTEYARD_AUTOPILOT"
 DEFAULT_POLICY = object()
 
 

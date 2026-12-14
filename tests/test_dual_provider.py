@@ -25,7 +25,7 @@ BOTH = ('openrouter:\n  model: "vendor/new"\n  api_key: "sk-or-dual0000000000000
 
 
 def write_config(root, text):
-    (root / "openclaude.config.yaml").write_text(text, encoding="utf-8")
+    (root / "routeyard.config.yaml").write_text(text, encoding="utf-8")
 
 
 class DualProviderTestCase(unittest.TestCase):

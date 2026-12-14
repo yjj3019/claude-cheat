@@ -64,7 +64,7 @@ async function setup(t, options = {}) {
 
 test('a read of a SKILL.md is recorded as a skill name, never as a path', async t => {
   const f = await setup(t);
-  const response = await f.send(body(readCall('C:\\work\\.openclaude\\skills\\demo\\SKILL.md'),
+  const response = await f.send(body(readCall('C:\\work\\.routeyard\\skills\\demo\\SKILL.md'),
     readResult()));
   assert.equal(response.status, 200);
   const rows = await waitRows(f.skills, 1);
@@ -77,7 +77,7 @@ test('a read of a SKILL.md is recorded as a skill name, never as a path', async 
   assert.equal(rows[0].name, 'demo');
   assert.equal(rows[0].via, 'read');
   assert.match(rows[0].at, /^\d{4}-\d{2}-\d{2}T/);
-  assert.doesNotMatch(JSON.stringify(rows), /PRIVATE|openclaude\\skills|sk-ant|nonce-fixture/);
+  assert.doesNotMatch(JSON.stringify(rows), /PRIVATE|routeyard\\skills|sk-ant|nonce-fixture/);
 });
 
 test('a Skill tool call is the stronger evidence and keeps its own event', async t => {

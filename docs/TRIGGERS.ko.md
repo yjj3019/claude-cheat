@@ -12,7 +12,7 @@
 | `runLedger.py` | 발화 기록 SQLite 원장. 슬롯 선점·펜스·미확정(`UNKNOWN`)·사람 확인 |
 | `scheduler.py` | 틱 루프, 대기열(JSONL), 세션에 넘길 텍스트 |
 | `dashboard/triggers.*` | `/triggers` 페이지 |
-| `openclaude.triggers.json` | 예약 정의(git 무시) |
+| `routeyard.triggers.json` | 예약 정의(git 무시) |
 | `.openclaude-trigger-runs.sqlite3` | 발화 기록(git 무시) |
 | `.openclaude-trigger-inbox.jsonl` | 다음 세션이 받을 작업(git 무시) |
 
@@ -99,7 +99,7 @@
   python -B watchdog.py                    # 60초마다 틱, Ctrl+C로 종료
   python -B watchdog.py --interval 300     # 5분마다
   python -B watchdog.py --once             # 한 번만 (cron/작업 스케줄러용)
-  python -B watchdog.py --path <폴더>/openclaude.triggers.json   # 다른 폴더의 정의를 사용
+  python -B watchdog.py --path <폴더>/routeyard.triggers.json   # 다른 폴더의 정의를 사용
   ```
 
   `--path`를 주면 대기열·원장·오토파일럿 정책도 그 폴더에서 찾으므로 폴더 하나가

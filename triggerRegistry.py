@@ -23,11 +23,12 @@ import re
 from datetime import datetime, time as clock_time, timedelta
 from pathlib import Path
 
+import brandNames
 import manifestStore
 
 ROOT = Path(__file__).resolve().parent
-MANIFEST_NAME = "openclaude.triggers.json"
-EXAMPLE_NAME = "openclaude.triggers.example.json"
+MANIFEST_NAME = "routeyard.triggers.json"
+EXAMPLE_NAME = "routeyard.triggers.example.json"
 MANIFEST_VERSION = 1
 INBOX_NAME = ".openclaude-trigger-inbox.jsonl"
 
@@ -59,7 +60,7 @@ class TriggerError(Exception):
 
 
 def manifest_path(path=None):
-    return Path(path) if path is not None else ROOT / MANIFEST_NAME
+    return Path(path) if path is not None else brandNames.data_path(ROOT, MANIFEST_NAME)
 
 
 def _text(value, field, limit):

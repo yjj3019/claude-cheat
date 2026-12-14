@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Loopback dashboard and settings for Claude-Cheat routing sessions.
+"""Loopback dashboard and settings for RouteYard routing sessions.
 
 Read-only view built from data this launcher already produces:
 
@@ -95,7 +95,7 @@ BYTES_CAP = 65536
 # Endpoints users configure by hand; any other model-list path is treated as opaque (masked).
 SAFE_URL_PATHS = {"/v1/messages", "/v1/models", "/api/tags"}
 SOURCE_LABELS = {"external": "외부 서비스", "plan": "Plan(Anthropic)"}
-# Writing settings is limited to the one settings file (openclaude.config.yaml) and these keys.
+# Writing settings is limited to the one settings file (routeyard.config.yaml) and these keys.
 CONFIG_FILES = {
     "openrouter": {"path": routeConfig.CONFIG_PATH,
                    "secret": {"ANTHROPIC_AUTH_TOKEN"},
@@ -215,7 +215,7 @@ HELP_SECTION = {
         ["python routeDashboard.py --status --pretty", "읽기 좋게 들여쓰기"],
         ["python routeDashboard.py --status --usage", "토큰·비용까지 집계 (느림)"],
         ["python routeDashboard.py --status --offline", "OpenRouter 호출·로컬 프록시 생존 확인 생략"],
-        ["powershell -File OpenClaudeDashboard.ps1", "고정 포트(8787)로 이 페이지 열기"],
+        ["powershell -File RouteYardDashboard.ps1", "고정 포트(8787)로 이 페이지 열기"],
         ["python routeDashboard.py --stop", "대시보드만 종료 (실행기 세션은 유지)"],
     ],
     "endpoints": [
@@ -1780,7 +1780,7 @@ def build_alerts(routing, usage, account, pricing):
     if proxy_stale(routing):
         alerts.append({"level": "warn", "title": "실행기 재시작 필요",
                        "detail": "마지막 실행 기록의 코드와 현재 소스가 다릅니다. 새로 실행하면 현재 코드가 적용됩니다. 실행 중인 세션이 있다면 재시작하세요.",
-                       "command": ".\\OpenClaude.ps1"})
+                       "command": ".\\RouteYard.ps1"})
     if account.get("ok"):
         limit, remaining = account.get("limit_usd"), account.get("remaining_usd")
         if all(isinstance(value, (int, float)) for value in (limit, remaining)) and limit > 0:
@@ -1849,7 +1849,7 @@ def build_insights(routing, usage, account, pricing, metrics=None, now=None):
         add("warn", "실행기 코드가 오래됨",
             "마지막 실행 기록의 코드가 현재 소스와 다릅니다. "
             "새로 실행하면 현재 코드가 적용됩니다. 실행 중인 세션이 있다면 재시작하세요.",
-            ".\\OpenClaude.ps1", ["재시작 후 proxy_stale 해제"], score=90)
+            ".\\RouteYard.ps1", ["재시작 후 proxy_stale 해제"], score=90)
 
     opens = short.get("circuit_opens") or 0
     if opens:
@@ -1880,7 +1880,7 @@ def build_insights(routing, usage, account, pricing, metrics=None, now=None):
         label, count = rejected[0]
         add("warn", "외부 요청 거부",
             f"{label} 응답이 {count}건 발생했습니다. 요청 형식이나 모델 한도가 원인일 수 있어 실행기 갱신이 필요합니다.",
-            ".\\OpenClaude.ps1", [f"{label}: {count}건"], score=70)
+            ".\\RouteYard.ps1", [f"{label}: {count}건"], score=70)
 
     today = usage.get("today") or {}
     prompt_tokens = (today.get("external") or [0, 0, 0, 0])[0]
@@ -4334,11 +4334,11 @@ TRIGGERS_BODY = _asset("triggers.html")
 AUTOPILOT_BODY = _asset("autopilot.html")
 WEBHOOKS_BODY = _asset("webhooks.html")
 
-_PAGE_TITLES = {"dashboard": "Claude-Cheat 라우팅 콘솔", "settings": "Claude-Cheat 서비스 설정",
-                "blackbox": "Claude-Cheat 블랙박스", "usage": "Claude-Cheat 사용량",
-                "connectors": "Claude-Cheat MCP 커넥터", "skills": "Claude-Cheat 스킬",
-                "triggers": "Claude-Cheat 트리거", "autopilot": "Claude-Cheat 오토파일럿",
-                "webhooks": "Claude-Cheat 웹훅"}
+_PAGE_TITLES = {"dashboard": "RouteYard 라우팅 콘솔", "settings": "RouteYard 서비스 설정",
+                "blackbox": "RouteYard 블랙박스", "usage": "RouteYard 사용량",
+                "connectors": "RouteYard MCP 커넥터", "skills": "RouteYard 스킬",
+                "triggers": "RouteYard 트리거", "autopilot": "RouteYard 오토파일럿",
+                "webhooks": "RouteYard 웹훅"}
 _PAGE_NAV = (("dashboard", "/", "대시보드"), ("settings", "/settings", "설정"),
              ("usage", "/usage", "사용량"), ("blackbox", "/blackbox", "블랙박스"),
              ("connectors", "/connectors", "커넥터"), ("skills", "/skills", "스킬"), ("triggers", "/triggers", "트리거"),
@@ -6290,7 +6290,7 @@ def proactive_alerts(providers, session, metrics, routing_values=None, cli_value
         label = PROACTIVE_SERVICE_LABEL.get(preferred, preferred)
         add("critical", "저장된 기본 서비스 미설정",
             f"기본 실행 서비스({label})의 필수 설정이 비어 있습니다. 설정을 저장하거나 기본값을 바꾸세요.",
-            "default_provider_not_configured", ".\\OpenClaude.ps1 -Setup")
+            "default_provider_not_configured", ".\\RouteYard.ps1 -Setup")
 
     configuration = (metrics or {}).get("configuration") if isinstance(metrics, dict) else None
     configuration = configuration if isinstance(configuration, dict) else {}
@@ -6299,7 +6299,7 @@ def proactive_alerts(providers, session, metrics, routing_values=None, cli_value
         if preferred in ROUTING_PROVIDERS and configuration.get("provider") not in (None, running):
             add("warn", "세션 서비스 불일치",
                 "실행 중인 세션의 서비스가 저장된 기본값과 다릅니다. 진행 중 작업을 마치고 재시작하면 반영됩니다.",
-                "session_provider_mismatch", ".\\OpenClaude.ps1")
+                "session_provider_mismatch", ".\\RouteYard.ps1")
         elif running == "cli":
             try:
                 cli = cli_values if cli_values is not None else read_settings("cli")
@@ -6313,7 +6313,7 @@ def proactive_alerts(providers, session, metrics, routing_values=None, cli_value
                     (live_model and saved_model and live_model != saved_model):
                 add("warn", "CLI 설정 변경됨",
                     "저장된 CLI 종류/모델과 실행 중 프록시의 값이 다릅니다. 진행 중 작업을 마치고 재시작하면 반영됩니다.",
-                    "cli_settings_changed", ".\\OpenClaude.ps1")
+                    "cli_settings_changed", ".\\RouteYard.ps1")
     rate_limit = (metrics or {}).get("rateLimit") if isinstance(metrics, dict) else None
     if session and isinstance(rate_limit, dict) and isinstance(rate_limit.get("at"), str):
         at = _attention_time(rate_limit["at"])
@@ -6485,7 +6485,7 @@ def status_exit_code(report):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Loopback dashboard and settings for Claude-Cheat")
+    parser = argparse.ArgumentParser(description="Loopback dashboard and settings for RouteYard")
     parser.add_argument("--host", default="127.0.0.1", help="Loopback address to bind")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Port to listen on")
     parser.add_argument("--refresh", type=int, default=3, help="Seconds between background scans")

@@ -29,7 +29,7 @@ class SkillActionTest(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.project = Path(self.directory.name)
-        self.roots = [self.project / ".openclaude" / "skills"]
+        self.roots = [self.project / ".routeyard" / "skills"]
         self.path = self.project / skillRegistry.MANIFEST_NAME
 
     def write(self, name, text=None):
