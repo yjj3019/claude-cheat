@@ -1436,3 +1436,68 @@ for (const localOnly of [true, false]) {
     assert.doesNotMatch(text, /private-upstream-body/);
   });
 }
+
+const events = list => (_req, res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.end(list); };
+const toolStream = (input, partial) => frame('message_start', { message: { model: MODEL } }) +
+  frame('content_block_start', { index: 0, content_block: { type: 'tool_use', id: 'bad', name: 'Read', input } }) +
+  (partial === undefined ? '' : frame('content_block_delta', { index: 0, delta: { type: 'input_json_delta', partial_json: partial } })) +
+  frame('content_block_stop', { index: 0 }) + frame('message_delta', { delta: { stop_reason: 'tool_use' } }) + frame('message_stop');
+const toolJson = input => (_req, res) => json(res, { ...message(MODEL, [{ type: 'tool_use', id: 'bad', name: 'Read', input }]), stop_reason: 'tool_use' });
+const BAD_INPUTS = [
+  ['a JSON reply with a string input', false, toolJson('{bad')],
+  ['a JSON reply with a list input', false, toolJson(['a.txt'])],
+  ['a JSON reply with no input', false, toolJson(undefined)],
+  ['a stream that starts with a string input', true, events(toolStream('a.txt'))],
+  ['streamed arguments that are a number', true, events(toolStream({}, '7'))],
+  ['streamed arguments that are not JSON', true, events(toolStream({}, '{bad'))],
+];
+for (const [label, stream, bad] of BAD_INPUTS)
+  for (const [mode, localOnly, status] of [['ordinary', false, 503], ['Local-only', true, 400]])
+    test(`${mode}: ${label} is rejected without opening the Local circuit`, async t => {
+      let broken = true;
+      const f = await fixture(t, (req, res) => broken ? bad(req, res) : json(res, message()),
+        { localOnly, ...(stream && { localStream: '1' }) });
+      const first = await f.request({ stream, tools: [{ name: 'Read', input_schema: { type: 'object' } }] });
+      assert.equal(first.status, status);
+      const failure = await first.text();
+      assert.match(failure, /local_upstream_error/);
+      assert.doesNotMatch(failure, /"tool_use"|Wait \d+ seconds/);
+      assert.equal(f.localCalls.length, 1);
+      broken = false;
+      const second = await f.request({});
+      assert.equal(second.status, 200);
+      assert.match(await second.text(), /local fixture answer/);
+      assert.equal(f.proCalls.length, 0);
+    });
+
+test('a JSON reply from the wrong model stays a server fault even with a bad tool input', async t => {
+  const f = await fixture(t, (_req, res) => json(res, { ...message('other-model',
+    [{ type: 'tool_use', id: 'bad', name: 'Read', input: 'x' }]), stop_reason: 'tool_use' }), { localOnly: true });
+  await (await f.request({})).text();
+  assert.match(await (await f.request({})).text(), /local_cooldown|Wait \d+ seconds/);
+});
+
+for (const localOnly of [false, true])
+  test(`bad tool arguments after text was sent end the stream without opening the Local circuit (localOnly=${localOnly})`, async t => {
+    const partly = frame('message_start', { message: { model: MODEL } }) +
+      frame('content_block_start', { index: 0, content_block: { type: 'text', text: '' } }) +
+      frame('content_block_delta', { index: 0, delta: { type: 'text_delta', text: 'reading now' } }) +
+      frame('content_block_stop', { index: 0 }) +
+      frame('content_block_start', { index: 1, content_block: { type: 'tool_use', id: 'bad', name: 'Read', input: {} } }) +
+      frame('content_block_delta', { index: 1, delta: { type: 'input_json_delta', partial_json: '{bad' } }) +
+      frame('content_block_stop', { index: 1 });
+    let broken = true;
+    const f = await fixture(t, (req, res) => broken ? events(partly)(req, res) : json(res, message()),
+      { localOnly, localStream: '1', streamPassthrough: '1' });
+    const first = await f.request({ stream: true, tools: [{ name: 'Read', input_schema: { type: 'object' } }] });
+    assert.equal(first.status, 200);
+    const text = await first.text();
+    assert.match(text, /reading now/);
+    assert.match(text, /event: error/);
+    broken = false;
+    const second = await f.request({});
+    assert.equal(second.status, 200);
+    assert.match(await second.text(), /local fixture answer/);
+    assert.equal(f.localCalls.length, 2);
+    assert.equal(f.proCalls.length, 0);
+  });
