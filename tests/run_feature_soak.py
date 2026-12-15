@@ -137,7 +137,7 @@ FEATURES = {
             "tests/suite_runner.test.mjs",
         ],
         "python": [
-            "tests.test_suite_runner", "tests.test_release_consistency",
+            "tests.test_suite_runner", "tests.test_isolation", "tests.test_release_consistency",
             "tests.test_user_requirements", "tests.test_audit_regressions",
             "tests.test_atomic_replace", "tests.test_owner_only_acl",
         ],

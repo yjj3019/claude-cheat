@@ -58,6 +58,10 @@ def run_child(modules, report_path, verbose, tests_dir=TESTS):
     for path in (str(ROOT), str(tests_dir)):
         if path not in sys.path:
             sys.path.insert(0, path)
+    # Before any project module is imported: some resolve their paths at import.
+    import isolation
+    isolation.start()
+    opened = isolation.watch()
     loader = unittest.TestLoader()
     suite = unittest.TestSuite()
     for name in modules:
@@ -65,12 +69,14 @@ def run_child(modules, report_path, verbose, tests_dir=TESTS):
     runner = unittest.TextTestRunner(verbosity=2 if verbose else 1)
     started = time.monotonic()
     result = runner.run(suite)
+    for name, test in sorted(set(opened)):
+        print(f"user file opened at the repository root: {name} by {test}", file=sys.stderr)
     report = {
         "completed": True,
         "modules": modules,
         "tests": result.testsRun,
         "failures": len(result.failures),
-        "errors": len(result.errors),
+        "errors": len(result.errors) + len(set(opened)),
         "skipped": len(result.skipped),
         "expected_failures": len(getattr(result, "expectedFailures", [])),
         "unexpected_successes": len(getattr(result, "unexpectedSuccesses", [])),
@@ -78,7 +84,7 @@ def run_child(modules, report_path, verbose, tests_dir=TESTS):
     }
     # Written last on purpose: an aborted child never reaches this line.
     Path(report_path).write_text(json.dumps(report), encoding="utf-8")
-    return EXIT_OK if result.wasSuccessful() else EXIT_FAILED
+    return EXIT_OK if result.wasSuccessful() and not opened else EXIT_FAILED
 
 
 def read_report(report_path, expected_modules):

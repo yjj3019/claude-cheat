@@ -77,6 +77,17 @@ class SuiteRunnerTest(unittest.TestCase):
         self.assertEqual(done.returncode, EXIT_OK, (done.stdout or "") + (done.stderr or ""))
         self.assertIn("ran 1 test(s)", done.stdout)
 
+    def test_opening_a_user_file_at_the_repository_root_fails_the_shard(self):
+        target = ROOT / "routeyard.guard-probe.json"
+        self.write("test_touch.py", "import unittest\n\nclass T(unittest.TestCase):\n"
+                                    "    def test_touch(self):\n"
+                                    "        with self.assertRaises(FileNotFoundError):\n"
+                                    f"            open({str(target)!r})\n")
+        done = self.run_runner()
+        self.assertEqual(done.returncode, EXIT_FAILED, done.stderr)
+        self.assertIn("user file opened at the repository root: routeyard.guard-probe.json", done.stderr)
+        self.assertFalse(target.exists())
+
     def test_shard_index_out_of_range_is_a_usage_error(self):
         self.write("test_ok.py", "import unittest\n\nclass T(unittest.TestCase):\n"
                                 "    def test_a(self):\n        pass\n")
