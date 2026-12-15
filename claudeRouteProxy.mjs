@@ -608,6 +608,10 @@ function validContentBlock(block) {
     typeof block.name === 'string' && block.name.trim().length > 0 && block.input !== null && typeof block.input === 'object' && !Array.isArray(block.input);
   return false;
 }
+// A tool call with an id and a name but unusable arguments is the model's mistake. The mark lets
+// a Local answer be rejected without opening the circuit; other providers keep their handling.
+const badToolInput = block => block?.type === 'tool_use' && !validContentBlock(block) && validContentBlock({ ...block, input: {} });
+const markToolInput = error => Object.assign(error, { badToolInput: true });
 
 const MAX_RESPONSE = 32 * 1024 * 1024;
 // Token counting carries a model and a prompt, not a full turn; a smaller per-request cap
@@ -1425,8 +1429,11 @@ function streamValidator(model, clientModel, strictMeta, rejectThinking = false,
         event.message.model = clientModel;
       } else if (event.type !== 'ping' && !started) throw new Error('Missing start');
       if (event.type === 'content_block_start') {
-        if (!Number.isInteger(event.index) || event.index < 0 || indices.has(event.index) || delta ||
-            !validContentBlock(event.content_block)) throw new Error('Invalid content block');
+        if (!Number.isInteger(event.index) || event.index < 0 || indices.has(event.index) || delta) throw new Error('Invalid content block');
+        if (!validContentBlock(event.content_block)) {
+          const error = new Error('Invalid content block');
+          throw badToolInput(event.content_block) ? markToolInput(error) : error;
+        }
         // Ordinary mode never accepts reasoning blocks from the external provider; the
         // buffered path caught these with a text scan, which a stream cannot rely on.
         if (thinking(event.content_block)) {
@@ -1474,7 +1481,8 @@ function streamValidator(model, clientModel, strictMeta, rejectThinking = false,
         if (!block) throw new Error('Unknown content block');
         if (block.type === 'tool_use' && !block.hasJson) publishable = true;
         if (block.hasJson && block.json.trim()) {
-          const input = JSON.parse(block.json);
+          let input;
+          try { input = JSON.parse(block.json); } catch (error) { throw block.type === 'tool_use' ? markToolInput(error) : error; }
           if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Invalid tool input');
           if (block.type === 'tool_use') publishable = true;
           if (block.hold) {
@@ -1617,7 +1625,7 @@ async function bufferedResponse(upstream, model, clientModel, stream, signal, on
       observeUsage(() => reported, response?.usage);
     }
     if (response.type !== 'message' || response.model !== model || !Array.isArray(response.content) ||
-        !response.content.every(validContentBlock) || !STOP_REASONS.has(response.stop_reason) ||
+        !response.content.every(block => validContentBlock(block) || badToolInput(block)) || !STOP_REASONS.has(response.stop_reason) ||
         (response.stop_reason === 'tool_use' && !response.content.some(block => block.type === 'tool_use')) ||
         (response.stop_reason === 'end_turn' && response.content.some(block => block.type === 'tool_use'))) throw new Error('Invalid message response');
     if (strictMeta && !validMessageMeta(response)) {
@@ -1633,6 +1641,7 @@ async function bufferedResponse(upstream, model, clientModel, stream, signal, on
         'json', response.stop_reason, counts, response.usage);
     }
     if (!validCacheUsage(response.usage)) throw new InvalidCacheUsage();
+    if (response.content.some(badToolInput)) throw markToolInput(new Error('Invalid message response'));
     const seenIds = new Set();
     for (const block of response.content) {
       if (block.type !== 'tool_use') continue;
@@ -3517,7 +3526,7 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
             }
             const toolErrors = new Map([['Unsupported tool schema','unsupported_tool_schema'], ['Invalid tool input','invalid_tool_input'],
               ['Duplicate tool call id','duplicate_tool_id'], ['Undeclared tool call','undeclared_tool'], ['Invalid tool selection','invalid_tool_selection'], ['Text tool call','text_tool_call']]);
-            const toolError = toolErrors.get(error?.message);
+            const toolError = toolErrors.get(error?.badToolInput && target.name === 'local' ? 'Invalid tool input' : error?.message);
             if (toolError) requestRejected = true;
             // Headers on the wire means the client already has part of the answer: retrying
             // would duplicate it and falling back is impossible, so finish the stream. The
