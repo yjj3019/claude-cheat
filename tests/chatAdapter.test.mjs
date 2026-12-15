@@ -169,7 +169,6 @@ test('translation refuses what chat completions cannot carry instead of dropping
   assert.deepEqual(image.messages[0].content, [{ type: 'image_url', image_url: { url: 'data:image/png;base64,AAA' } }]);
   assert.deepEqual(image.stop, ['x']);
   assert.deepEqual(image.tool_choice, { type: 'function', function: { name: 'Read' } });
-  assert.throws(() => fromChatReply(chatReply(SEEK, { content: null, tool_calls: [{ id: 'c', function: { name: 'Read', arguments: '{bad' } }] })), /arguments/);
 });
 
 test('the startup check accepts a chat-only model', async t => {
@@ -248,4 +247,44 @@ for (const [name, extra] of [['ordinary', {}], ['Local-only', { localOnly: true 
     const text = await (await f.request({ tools: [READ] })).text();
     assert.doesNotMatch(text, /local_cooldown/);
     assert.match(text, /from chat/);
+  });
+
+const BAD_CALLS = {
+  'arguments that are not JSON': { id: 'c', function: { name: 'Read', arguments: '{bad' } },
+  'arguments that are a list': { id: 'c', function: { name: 'Read', arguments: '["a.txt"]' } },
+  'arguments that are a number': { id: 'c', function: { name: 'Read', arguments: '7' } },
+  'arguments that are null': { id: 'c', function: { name: 'Read', arguments: 'null' } },
+  'no function': { id: 'c' },
+  'no name': { id: 'c', function: { arguments: '{}' } },
+  'no id': { function: { name: 'Read', arguments: '{}' } },
+};
+
+test('a malformed tool call is reported as invalid tool input and never becomes a call', () => {
+  for (const [label, call] of Object.entries(BAD_CALLS))
+    assert.throws(() => fromChatReply(chatReply(SEEK, { content: null, tool_calls: [call] })), { message: 'Invalid tool input' }, label);
+});
+
+test('arguments already sent as an object are accepted', () => {
+  const reply = fromChatReply(chatReply(SEEK, { content: null,
+    tool_calls: [{ id: 'c', function: { name: 'Read', arguments: { file_path: 'a.txt' } } }] }, 'tool_calls'));
+  assert.deepEqual(reply.content, [{ type: 'tool_use', id: 'c', name: 'Read', input: { file_path: 'a.txt' } }]);
+});
+
+for (const [name, extra, status] of [['ordinary', {}, 503], ['Local-only', { localOnly: true }, 400]])
+  test(`${name}: a malformed tool call does not open the Local circuit`, async t => {
+    let bad = true;
+    const f = await fixture(t, (req, res, body) => req.url !== '/v1/chat/completions' ? send(res, 404, {})
+      : send(res, 200, bad ? chatReply(body.model, { content: null, tool_calls: [BAD_CALLS['arguments that are not JSON']] }, 'tool_calls')
+        : chatReply(body.model)), extra);
+    const first = await f.request({ tools: [READ] });
+    assert.equal(first.status, status);
+    const failure = await first.text();
+    assert.match(failure, /local_upstream_error/);
+    assert.doesNotMatch(failure, /"tool_use"|Wait \d+ seconds/);
+    bad = false;
+    const second = await f.request({ tools: [READ] });
+    assert.equal(second.status, 200);
+    assert.match(await second.text(), /from chat/);
+    assert.equal((await f.metrics()).circuitOpens, 0);
+    assert.equal(f.pro.length, 0);
   });
