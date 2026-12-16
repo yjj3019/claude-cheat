@@ -470,14 +470,18 @@ const isPro = model => typeof model === 'string' && /^claude-(opus|haiku|fable)-
 const isSonnet = model => typeof model === 'string' && /^claude-sonnet-[0-9][a-zA-Z0-9.-]*$/.test(model);
 // Measurement only: coarse request shape (booleans/enums, never content or identifiers).
 const modelFamily = model => isSonnet(model) ? 'sonnet' : isPro(model) ? model.split('-')[1] : 'other';
-function requestShape(body) {
+export function requestShape(body) {
   let tool_blocks = false, media = false;
   for (const message of body.messages) {
     if (!Array.isArray(message && message.content)) continue;
     for (const block of message.content) {
       const type = block && block.type;
-      if (type === 'tool_use' || type === 'tool_result') tool_blocks = true;
-      else if (type !== 'text' && type !== 'thinking' && type !== 'redacted_thinking') media = true;
+      if (type === 'tool_use' || type === 'tool_result') {
+        tool_blocks = true;
+        // A tool result carries its own content, and a read image arrives nested inside it.
+        if (type === 'tool_result' && Array.isArray(block.content) &&
+            block.content.some(item => item && item.type === 'image')) media = true;
+      } else if (type !== 'text' && type !== 'thinking' && type !== 'redacted_thinking') media = true;
       if (tool_blocks && media) return { tool_blocks, media };
     }
   }
@@ -903,6 +907,24 @@ function rejectionKindOf(text) {
   if (typeof text !== 'string' || !text) return 'other';
   for (const [kind, pattern] of REJECTION_KINDS) if (pattern.test(text)) return kind;
   return 'other';
+}
+
+// A Local model that refuses image input fails the same way on every later turn, because the image
+// stays in the history. The images become one short text note so the rest of the turn still runs.
+const IMAGE_OMITTED_NOTE = '[image omitted: the Local model rejected image input]';
+function withoutImages(messages) {
+  let removed = 0;
+  const note = () => { removed++; return { type: 'text', text: IMAGE_OMITTED_NOTE }; };
+  const swap = block => block && block.type === 'image' ? note() : block;
+  const next = (Array.isArray(messages) ? messages : []).map(message => {
+    if (!Array.isArray(message?.content)) return message;
+    return { ...message, content: message.content.map(block => {
+      if (block?.type === 'tool_result' && Array.isArray(block.content))
+        return { ...block, content: block.content.map(swap) };
+      return swap(block);
+    }) };
+  });
+  return { messages: next, removed };
 }
 
 // Repairs a local model's tool call from the request's own tool definitions, never from
@@ -2037,6 +2059,8 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
   const chatOnlyModels = new Set();
   // Local models seen to spend a tiny output budget without answering: later ones start larger.
   const reasoningModels = new Set();
+  // Local models that answered an image with a refusal; later requests send a text note instead.
+  const imageRefusingModels = new Set();
   const primaryCircuit = circuits[provider];
   let cliReportedModel = null, cliUsageMeasured = false;
   // Proxy-side in-flight requests, not the CLI process count. The bridge rejects
@@ -3231,6 +3255,19 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
         // Serialize once: the retry loop reuses the same payload, and a large history would
         // otherwise be stringified up to four times.
         let externalPayload = JSON.stringify(externalBody);
+        let mediaStripped = false;
+        const stripImages = () => {
+          const result = withoutImages(externalBody.messages);
+          if (!result.removed) return 0;
+          externalBody.messages = result.messages;
+          externalPayload = JSON.stringify(externalBody);
+          mediaStripped = true;
+          return result.removed;
+        };
+        if (target.name === 'local' && imageRefusingModels.has(target.model)) {
+          const images = stripImages();
+          if (images) logEvent({ event: 'local_media_stripped', provider: 'local', images });
+        }
         if (process.env.ROUTE_SIZE_DIAGNOSTICS === '1') {
           const bytes = value => value === undefined ? 0 : Buffer.byteLength(JSON.stringify(value));
           logEvent({ event: 'payload_size', provider: target.name, tools_bytes: bytes(externalBody.tools),
@@ -3658,6 +3695,18 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
             controller.abort('attempt_failed');
             // This attempt is discarded, so its first byte is not the response's.
             firstByteMs = null;
+            // A Local model that refuses image input would refuse the same history again. Ask once
+            // more with the images replaced by a text note, and remember it for later requests.
+            if (target.name === 'local' && rejectionKind === 'media' && !mediaStripped && !countTokens) {
+              const images = stripImages();
+              if (images) {
+                imageRefusingModels.add(target.model);
+                attempts = Math.max(attempts, attempt + 2);
+                adapting = true;
+                logEvent({ event: 'local_media_retry', provider: 'local', images });
+                continue;
+              }
+            }
             // A gateway can serve a model on chat/completions while Messages answers 404.
             if (target.name === 'local' && status === 404 && !useChat && !countTokens) {
               useChat = adapting = true;
