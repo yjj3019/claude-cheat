@@ -889,6 +889,22 @@ function contextOverflowOf(status, text) {
   return { tokens: null, limit: null };
 }
 
+// Names why a Local server rejected a request with one fixed word, so a bare HTTP 400 can be told
+// apart in the log. Only the label leaves this function: the server's wording is matched, never kept.
+const REJECTION_KINDS = [
+  ['context', CONTEXT_OVERFLOW],
+  ['model', /model[^.]{0,60}(?:not found|not loaded|does not exist|unknown)|unknown model|no such model/i],
+  ['media', /image|vision|multi-?modal|media|audio|video/i],
+  ['tool_schema', /\btools?\b|function|schema|grammar|tool_choice|parameters/i],
+  ['template', /chat template|jinja|template|alternat|\brole\b/i],
+  ['parse', /json|parse|malformed|unexpected token|invalid body/i],
+];
+function rejectionKindOf(text) {
+  if (typeof text !== 'string' || !text) return 'other';
+  for (const [kind, pattern] of REJECTION_KINDS) if (pattern.test(text)) return kind;
+  return 'other';
+}
+
 // Repairs a local model's tool call from the request's own tool definitions, never from
 // a guess: a name that differs only in case (when exactly one tool matches), and an
 // argument sent as a string where the schema declares one plain scalar/array/object type.
@@ -2831,7 +2847,7 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
       if (!compatAlias && !configuredAlias && !altRequested && !isPro(model) && !isSonnet(model) && model !== DEEPSEEK) return reject(403, 'Model blocked');
       const oauthOK = /^Bearer\s+sk-ant-oat/.test(req.headers.authorization || '') && !req.headers['x-api-key'] &&
         (req.headers['anthropic-beta'] || '').includes('oauth-');
-      let planBlocker = null, blockerDetail = null, contextOverflow = null;
+      let planBlocker = null, blockerDetail = null, contextOverflow = null, rejectionKind = null;
       const sendPro = async (reason = 'native_feature', detail) => {
         const selectedProvider = altRequested ? altProvider : provider;
         const providerFailureOnly = !noPlan && reason !== 'native_feature';
@@ -3312,6 +3328,7 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
               recordTiming('externalHeaders', performance.now() - attemptStarted);
               phaseMs.externalHeaders = Number((performance.now() - attemptStarted).toFixed(2));
               status = response.status;
+              rejectionKind = null;
               if (target.name === 'cli') {
                 const reported = response.headers.get('x-cli-usage-fields');
                 if (reported !== null) {
@@ -3364,6 +3381,7 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
                   }
                 } else await response.body?.cancel();
                 if (readsOverflow) contextOverflow = contextOverflowOf(status, errorText);
+                if (readsOverflow && target.name === 'local') rejectionKind = rejectionKindOf(errorText);
                 if (readsQuota && quotaExhaustedOf(status, errorText)) {
                   logEvent({ event: 'quota_exhausted', provider: target.name, status });
                   // Billing failure: no retry and no wait, and not a rate limit, exactly like a 402.
@@ -3588,7 +3606,8 @@ export function createProxy({ key, nonce, fetchImpl = process.env.ROUTE_UPSTREAM
                 effort: ['low', 'medium', 'high'].includes(externalBody.output_config?.effort)
                   ? externalBody.output_config.effort : null,
               } } : {}),
-              ...(Number.isInteger(status) ? { status } : {}), ...(validation ? { validation } : {}),
+              ...(Number.isInteger(status) ? { status } : {}), ...(rejectionKind ? { rejection_kind: rejectionKind } : {}),
+              ...(validation ? { validation } : {}),
               ...(toolError === 'undeclared_tool' ? { tool_kind: error.toolKind, callable_count: allowedTools.size } : {}),
               ...(timeoutKind ? { timeout_stage: receivedBody ? 'stream' : receivedHeaders ? 'body' : 'headers' } : {}),
               ...(['missing_body', 'empty_body', 'empty_content', 'content_without_usable_output',
