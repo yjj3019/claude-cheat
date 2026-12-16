@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createProxy } from '../claudeRouteProxy.mjs';
+import { createProxy, requestShape } from '../claudeRouteProxy.mjs';
 import { listenSafe } from './listenSafe.mjs';
 
 const MODEL = 'shared-local';
@@ -30,6 +30,7 @@ async function fixture(t, fetchImpl, options = {}) {
   const base = `http://127.0.0.1:${server.address().port}`;
   return {
     send: signal => fetch(base + '/v1/messages', { method: 'POST', headers, body: JSON.stringify(body), signal }),
+    post: payload => fetch(base + '/v1/messages', { method: 'POST', headers, body: JSON.stringify(payload) }),
     metrics: async () => (await fetch(base + '/api/metrics', { headers })).json(),
   };
 }
@@ -374,3 +375,85 @@ for (const [kind, upstreamBody] of [
     assert.ok(!lines.some(line => line.includes(upstreamBody.slice(0, 12))), 'the upstream wording is never logged');
   });
 }
+
+const PNG = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } };
+const withImage = { ...body, messages: [{ role: 'user', content: [{ type: 'text', text: 'look at this' }, PNG] }] };
+const nestedImage = { ...body, tools: [{ name: 'Read', description: 'read', input_schema: { type: 'object', properties: {} } }],
+  messages: [{ role: 'user', content: 'open it' },
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name: 'Read', input: {} }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: [PNG] }] }] };
+const imageRefusal = () => Response.json({ error: { message: 'image input is not supported by this model' } }, { status: 400 });
+const hasImage = payload => JSON.stringify(payload).includes('"type":"image"');
+
+test('request_shape counts an image nested in a tool result as media', () => {
+  assert.equal(requestShape(nestedImage).media, true);
+  assert.equal(requestShape(nestedImage).tool_blocks, true);
+  assert.equal(requestShape(body).media, false);
+  const textOnly = { messages: [{ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'x', content: [{ type: 'text', text: 'ok' }] }] }] };
+  assert.equal(requestShape(textOnly).media, false);
+});
+
+test('A Local image refusal is retried once with the images replaced by a text note', async t => {
+  const sent = [];
+  const { post } = await fixture(t, async (url, options) => {
+    if (url === PLAN) throw new Error('unexpected Plan');
+    const payload = JSON.parse(options.body); sent.push(payload);
+    return hasImage(payload) ? imageRefusal() : response(options);
+  });
+  const result = await post(withImage);
+  assert.equal(result.status, 200);
+  await result.text();
+  assert.equal(sent.length, 2);
+  assert.ok(hasImage(sent[0]));
+  assert.ok(!hasImage(sent[1]));
+  assert.match(JSON.stringify(sent[1]), /image omitted/);
+  assert.match(JSON.stringify(sent[1]), /look at this/, 'the surrounding text is kept');
+});
+
+test('An image nested in a tool result is also replaced on the retry', async t => {
+  const sent = [];
+  const { post } = await fixture(t, async (url, options) => {
+    if (url === PLAN) throw new Error('unexpected Plan');
+    const payload = JSON.parse(options.body); sent.push(payload);
+    return hasImage(payload) ? imageRefusal() : response(options);
+  });
+  assert.equal((await post(nestedImage)).status, 200);
+  assert.equal(sent.length, 2);
+  assert.ok(!hasImage(sent[1]));
+  const result = sent[1].messages.at(-1).content[0];
+  assert.equal(result.type, 'tool_result');
+  assert.equal(result.tool_use_id, 'toolu_1');
+});
+
+test('After an image refusal later requests drop the images without a failed first try', async t => {
+  const sent = [];
+  const { post } = await fixture(t, async (url, options) => {
+    if (url === PLAN) throw new Error('unexpected Plan');
+    const payload = JSON.parse(options.body); sent.push(payload);
+    return hasImage(payload) ? imageRefusal() : response(options);
+  });
+  assert.equal((await post(withImage)).status, 200);
+  const before = sent.length;
+  assert.equal((await post(withImage)).status, 200);
+  assert.equal(sent.length - before, 1, 'the second request needs one attempt');
+  assert.ok(!hasImage(sent.at(-1)));
+});
+
+test('A 400 about images with no image in the request is not retried', async t => {
+  let calls = 0;
+  const { post } = await fixture(t, async url => {
+    if (url === PLAN) throw new Error('unexpected Plan');
+    calls++;
+    return imageRefusal();
+  });
+  assert.equal((await post(body)).status, 400);
+  assert.equal(calls, 1);
+});
+
+test('The original request body is not changed by the image replacement', async t => {
+  const { post } = await fixture(t, async (url, options) =>
+    hasImage(JSON.parse(options.body)) ? imageRefusal() : response(options));
+  const original = JSON.stringify(withImage);
+  await (await post(withImage)).text();
+  assert.equal(JSON.stringify(withImage), original);
+});
