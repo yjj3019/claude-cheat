@@ -349,3 +349,28 @@ test('A later transport failure does not reuse an earlier Local Retry-After hint
   await (await send()).text();
   assert.equal(calls, 8, 'short generic cooldown expired; earlier 50ms hint must not be reused');
 });
+
+for (const [kind, upstreamBody] of [
+  ['media', 'image input is not supported by this model'],
+  ['tool_schema', 'invalid schema for tools[3].input_schema'],
+  ['context', 'maximum context length is 8192 tokens, however you requested 9000 tokens'],
+  ['model', 'model "shared-local" not found'],
+  ['other', 'zzq private diagnostic wording'],
+]) {
+  test(`A Local HTTP 400 is logged as ${kind} without exposing the upstream body`, async t => {
+    const logs = t.mock.method(console, 'error', () => {});
+    const { send } = await fixture(t, async url => {
+      if (url === PLAN) throw new Error('unexpected Plan');
+      return Response.json({ error: { message: upstreamBody, code: 'bad_request' } }, { status: 400 });
+    });
+    const result = await send();
+    assert.equal(result.status, 400);
+    const text = await result.text();
+    assert.doesNotMatch(text, new RegExp(upstreamBody.slice(0, 12)));
+    const lines = logs.mock.calls.map(call => String(call.arguments[0]));
+    const failures = lines.map(line => JSON.parse(line)).filter(entry => entry.event === 'external_attempt_failed');
+    assert.ok(failures.length >= 1);
+    for (const failure of failures) { assert.equal(failure.status, 400); assert.equal(failure.rejection_kind, kind); }
+    assert.ok(!lines.some(line => line.includes(upstreamBody.slice(0, 12))), 'the upstream wording is never logged');
+  });
+}
